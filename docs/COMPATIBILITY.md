@@ -33,7 +33,8 @@ The table describes the Rust crate. The separate [Blood reader](BLOOD-USAGE.md)
 selects transport by exact build, thirteen in all from 15.15.701.6241 to
 16.24.846.9498, and never decodes packets. It includes three builds of 16.21
 and 16.24 whose changed framing the Rust crate rejects. Its scoreboard commands
-are verified on 16.24.846.9498 only.
+are verified on 16.24.846.9498 only. The README has a
+[summary of what it supports](../README.md#what-it-supports).
 
 ## The 16.19 binary is packed
 

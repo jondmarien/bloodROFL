@@ -196,8 +196,9 @@ python -B scripts/bench/run.py "$out\rofl-bench.exe" $corpus
 ```
 
 The separate [transport benchmark](benchmarks/transport/contract.md) has its
-own entry and keeps its own frozen block and frame rules. No Blood timing has
-been published.
+own entry and keeps its own frozen block and frame rules. The
+[Rust and Blood comparison](benchmarks/after/README.md) holds the timings, raw
+observations and limits.
 
 ```powershell
 Push-Location blood
@@ -205,7 +206,7 @@ blood build replay.transport_bench.main --release -o "$out\transport-bench.exe"
 Pop-Location
 ```
 
-Read any later comparison with these points in mind:
+Read that comparison, and any later one, with these points in mind:
 
 * **Report inflation and framing separately, beside any overall figure.** Both
   sides use Zstandard 1.5.7, but Blood makes one `ZSTD_decompress` call per

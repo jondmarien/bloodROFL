@@ -1,5 +1,75 @@
 # ROFL-X
 
+This fork adds a native Windows reader for League of Legends replays, written
+in Blood. The upstream Rust parser is kept unchanged and is
+[documented below](#the-upstream-rust-parser).
+
+## Blood reader for Windows
+
+`rofl.exe` runs offline on Windows x64. It reads replay files from your disk
+and never touches the game or its client. It can print a player's scoreboard
+row, total a folder of replays as JSON or CSV, rename replay copies, and check
+that a replay's records and blocks are intact.
+
+```powershell
+.\rofl.exe inspect 'QA-1.rofl'
+.\rofl.exe summary 'QA-1.rofl' --player 'Example#TEST'
+.\rofl.exe batch '.\Replay copies' --player 'Example#TEST' --format csv
+.\rofl.exe rename '.\Replay copies' --player 'Example#TEST' --dry-run
+.\rofl.exe transport 'QA-1.rofl'
+```
+
+There is no published download. [Build it from source](docs/BLOOD-USAGE.md#build).
+
+| Looking for | Go to |
+|---|---|
+| Building, commands, output and errors | [docs/BLOOD-USAGE.md](docs/BLOOD-USAGE.md) |
+| Source code | [blood/](blood) |
+| How the format was worked out | [16.24](docs/research/16.24.md), [older builds](docs/research/legacy-builds.md) |
+| Rust and Blood timings | [comparison](docs/benchmarks/after/README.md), [original Rust metadata run](docs/benchmarks/README.md), [original Rust transport run](docs/benchmarks/transport/README.md) |
+| Licenses and credits | [LICENSE](LICENSE), [CREDITS.md](CREDITS.md), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) |
+
+### What it supports
+
+| Replay | Scoreboard commands | `transport` |
+|---|---|---|
+| 16.24.846.9498 | verified against an independent record of seven games | checked |
+| 12 other exact builds, 15.15 to 16.24 | work if the metadata is valid, `inspect` reports `unverified` | checked |
+| Any other ROFL2 build | work if the metadata is valid, `inspect` reports `unverified` | reported as `unverified`, nothing is walked |
+| Other containers, including format 0 | refused | refused |
+
+The [exact build list](docs/BLOOD-USAGE.md#check-transport) is fixed. A nearby
+patch is not assumed to work.
+
+### Limits
+
+* It does not decode packets or events. There are no kill feeds, positions,
+  wards or timelines.
+* `transport` checks structure. These replays carry no checksum, so changed
+  payload bytes can go unnoticed.
+* A 16.24 replay is refused by `transport` from about 67 minutes of play. This
+  is a cautious limit on a clock rule studied only in shorter games.
+* `rename --apply` can stop partway through a folder. Work on copies and run
+  `--dry-run` first.
+* Windows x64 only, with the Microsoft Visual C++ 2015–2022 runtime.
+
+### Speed
+
+On one Windows PC, against Rust comparators doing the same work, Blood's median
+was 1.12 to 1.15 times as fast for one scoreboard and 1.41 times for a batch of
+seven. Checking legacy transport was 1.17 to 1.48 times as fast. Part of the
+transport difference comes from how each side calls the same Zstandard library.
+The [comparison](docs/benchmarks/after/README.md) has the stage timings, memory,
+slow samples and limits.
+
+---
+
+## The upstream Rust parser
+
+Everything from here on describes the Rust crate from
+[Toastaspiring/ROFL-X](https://github.com/Toastaspiring/ROFL-X), which builds on
+[Mowokuma's ROFL](https://github.com/Mowokuma/ROFL).
+
 A documented parser for League of Legends replay files (`.rofl`), written in
 Rust. Extends [Mowokuma's ROFL](https://github.com/Mowokuma/ROFL) (an
 already-excellent parser) and pairs it with a **written packet catalog** so
@@ -289,6 +359,7 @@ Read in this order:
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Phase-by-phase project plan with stop points |
 | [docs/DATASETS.md](docs/DATASETS.md) | Fetch + profile Henry Zhu's public Hugging Face corpus |
 | [docs/BLOOD-USAGE.md](docs/BLOOD-USAGE.md) | Separate native Windows reader in Blood: scoreboard summaries, safe renaming and a transport check |
+| [docs/benchmarks/after/README.md](docs/benchmarks/after/README.md) | Rust and Blood timed on one Windows machine, with raw observations |
 
 ---
 
