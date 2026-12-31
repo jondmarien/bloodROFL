@@ -6,7 +6,7 @@
 
 One small Windows program that turns `.rofl` files into scoreboards, match totals and tidy filenames. No game client, no network, no Python or Rust at run time.
 
-[![Release v0.2.0](https://img.shields.io/badge/release-v0.2.0-8b5cf6)](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.2.0)
+[![Release v0.3.0](https://img.shields.io/badge/release-v0.3.0-8b5cf6)](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.3.0)
 [![Blood 0.0.28](https://img.shields.io/badge/lang-Blood_0.0.28-b91c1c)](https://github.com/anomalyco/blood)
 [![Windows x64](https://img.shields.io/badge/runs_on-Windows_x64-0078d4)](#-quick-start)
 [![Zstandard 1.5.7](https://img.shields.io/badge/zstd-1.5.7-4a5568)](THIRD-PARTY-NOTICES.md)
@@ -93,7 +93,7 @@ A `null` killer means no champion was named, usually an execute by a turret, min
 
 ### Download
 
-1. Get `rofl-blood-windows-x64.zip` from the [v0.2.0 release](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.2.0) and extract it.
+1. Get `rofl-blood-windows-x64.zip` from the [v0.3.0 release](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.3.0) and extract it.
 2. Compare `rofl.exe` with the included `SHA256SUMS.txt`:
 
 ```powershell
