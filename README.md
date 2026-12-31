@@ -6,7 +6,7 @@
 
 One small Windows program that turns `.rofl` files into scoreboards, match totals and tidy filenames. No game client, no network, no Python or Rust at run time.
 
-[![Release v0.1.0](https://img.shields.io/badge/release-v0.1.0-8b5cf6)](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.1.0)
+[![Release v0.2.0](https://img.shields.io/badge/release-v0.2.0-8b5cf6)](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.2.0)
 [![Blood 0.0.28](https://img.shields.io/badge/lang-Blood_0.0.28-b91c1c)](https://github.com/anomalyco/blood)
 [![Windows x64](https://img.shields.io/badge/runs_on-Windows_x64-0078d4)](#-quick-start)
 [![Zstandard 1.5.7](https://img.shields.io/badge/zstd-1.5.7-4a5568)](THIRD-PARTY-NOTICES.md)
@@ -48,7 +48,7 @@ This is a fork of [Toastaspiring/ROFL-X](https://github.com/Toastaspiring/ROFL-X
 | `summary FILE --player NAME#TAG` | One player's scoreboard row as JSON |
 | `batch DIR --player NAME#TAG --format json\|csv` | A row for every replay in a folder |
 | `rename DIR --player NAME#TAG --dry-run\|--apply` | Plans or applies descriptive filenames |
-| `deaths FILE` | Every champion death with time and killer, 16.24 only (newer than v0.1.0, build from source) |
+| `deaths FILE` | Every champion death with time and killer, 16.24 only |
 | `transport FILE` | Checks the structure of every record and block |
 
 ```powershell
@@ -85,7 +85,7 @@ A `null` killer means no champion was named, usually an execute by a turret, min
 
 ### Download
 
-1. Get `rofl-blood-windows-x64.zip` from the [v0.1.0 release](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.1.0) and extract it.
+1. Get `rofl-blood-windows-x64.zip` from the [v0.2.0 release](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.2.0) and extract it.
 2. Compare `rofl.exe` with the included `SHA256SUMS.txt`:
 
 ```powershell
@@ -167,7 +167,7 @@ Every output was checked for correctness and no sample was dropped, including on
 
 - **Deaths are the only event.** No positions, wards, assists or objectives over time from the Blood reader, and no deaths outside 16.24.
 - **Structure, not content.** These replays carry no checksum, so changed payload bytes can go unnoticed.
-- **Long 16.24 games.** `transport` refuses them from about 67 minutes of play. The clock rule was only studied in shorter games.
+- **Long 16.24 games.** `transport` and `deaths` refuse them from about 67 minutes of play. The clock rule was only studied in shorter games.
 - **Windows x64 only,** and the released program is unsigned.
 
 It will also never read a running game, unpack Riot's client or work around anti-cheat. It only reads replay files you already have.

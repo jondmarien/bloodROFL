@@ -154,8 +154,8 @@ decoded stats string.
 ```
 
 Lists every champion death in time order, with the killer. It works on builds
-16.24.845.1217 and 16.24.846.9498 only, and needs no match token. The command
-is newer than the v0.1.0 download, so build it from source.
+16.24.845.1217 and 16.24.846.9498 only, and needs no match token. Like `transport`,
+it refuses games from about 67 minutes of play. It was added in v0.2.0.
 
 | Field | Meaning |
 |---|---|
