@@ -1,0 +1,39 @@
+namespace replay
+
+test "legacy record bounds and quota" {
+    let header: Vec<u8> = [1,0,0,0,0,0,0,0,1, 0,1,0,0, 11,0,0,0]
+    for n in 0..17 {
+        assert (try record(header[0..n], 0, 28)).is_err()
+    }
+    assert (try record(header, 0, 27)).is_err()
+    assert record(header, 0, 28)?.end == 28
+    assert (try reserve_chunk(1073741824, 1, 0)).is_err()
+    assert (try reserve_chunk(0, 67108865, 0)).is_err()
+    assert (try reserve_chunk(0, 0, 0)).is_err()
+    assert reserve_chunk(1006632960, 67108864, 0)? == 1073741824
+}
+
+test "single segment RLE frame exact input and output" {
+    provide { Win } {
+        let frame: Vec<u8> = [40,181,47,253,96,0,0,3,8,0,42,0]
+        for n in 0..11 {
+            assert (try inflate(frame[0..n], 256, 0)).is_err()
+        }
+        assert inflate(frame[0..11], 256, 0)?[255] == 42
+        assert (try inflate(frame, 256, 0)).is_err()
+        assert (try inflate(frame[0..11], 257, 0)).is_err()
+        frame[7] = 11
+        assert (try inflate(frame[0..11], 256, 0)).is_err()
+    }
+}
+
+test "truncated legacy fields, zero payload and signed wrap" {
+    let bytes: Vec<u8> = [1,0,0,128,63, 2,0,0,0, 12,0, 0,0,0,0, 42,42, 241,50,0,255]
+    for n in 0..bytes.len() {
+        if n != 17 { assert (try blocks(bytes[0..n], 0)).is_err() }
+    }
+    let b = blocks(bytes, 0)?
+    assert b.count == 2 && b.payload == 2
+    assert b.packet == 12 && b.param == std.u32.MAX
+    assert b.time > 1.049 && b.time < 1.051
+}

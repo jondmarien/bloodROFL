@@ -3,7 +3,7 @@ namespace replay
 @derive(std.Show, Copy)
 priv enum Kind {
     Io, Magic, Format, Version, Length, Limit, Utf8, OuterJson, InnerJson,
-    Field, MissingPlayer, AmbiguousPlayer, Conflict, Unsupported, MatchId, Usage,
+    Field, MissingPlayer, AmbiguousPlayer, Conflict, Unsupported, MatchId, Usage, Compression,
 }
 
 priv struct Fault {

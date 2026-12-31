@@ -1,0 +1,7 @@
+namespace replay.transport_bench
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, replay.Win } {
+        replay.transport_benchmark()
+    }
+}

@@ -5,7 +5,8 @@ Package {
     ffi: Ffi {
         symbols: ["CreateFileW", "CloseHandle", "GetFileInformationByHandle", "ReadFile",
                   "SetFilePointerEx", "FindFirstFileW", "FindNextFileW", "FindClose",
-                  "GetFileInformationByHandleEx", "GetLastError", "SetFileInformationByHandle", "GetFullPathNameW"]
-        windows: Link { libs: ["kernel32"] }
+                  "GetFileInformationByHandleEx", "GetLastError", "SetFileInformationByHandle", "GetFullPathNameW",
+                  "ZSTD_versionNumber", "ZSTD_findFrameCompressedSize", "ZSTD_getFrameContentSize", "ZSTD_decompress"]
+        windows: Link { libs: ["kernel32", "zstd"] }
     }
 }

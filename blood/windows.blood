@@ -2,6 +2,10 @@ namespace replay
 
 // Windows x64 ABI. Keep all range checks, parsing and policy in Blood.
 pub extern service Win {
+    fn zstd_version() -> u32 = "ZSTD_versionNumber"
+    fn frame_size(@ptr src: [u8], n: u64) -> u64 = "ZSTD_findFrameCompressedSize"
+    fn content_size(@ptr src: [u8], n: u64) -> u64 = "ZSTD_getFrameContentSize"
+    fn decompress(@ptr mut dst: [u8], capacity: u64, @ptr src: [u8], n: u64) -> u64 = "ZSTD_decompress"
     fn open(@ptr path: [u16], access: u32, share: u32, sa: u64, creation: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
     fn close(handle: u64) -> i32 = "CloseHandle"
     fn info(handle: u64, @ptr mut data: [u32]) -> i32 = "GetFileInformationByHandle"

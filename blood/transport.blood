@@ -1,0 +1,90 @@
+namespace replay
+
+// ROFL-X / Mowokuma legacy framing. All offsets are file-relative except
+// the block cursor, which is local to the current decoded record.
+priv struct Record {
+    counter: u64
+    tag: u8
+    decoded: u64
+    compressed: u64
+    start: u64
+    end: u64
+}
+
+priv fn record(header: [u8], at: u64, end: u64) -> Record fails { Fault } {
+    if header.len() < 17 || at > end || end - at < 17 { fail at_byte(.Length, "record", at) }
+    let tag = header[8]
+    if tag < 1 || tag > 4 { fail at_byte(.Unsupported, "stream", at + 8) }
+    let decoded = std.bytes.load_u32_le(header, 9).to_u64()
+    let compressed = std.bytes.load_u32_le(header, 13).to_u64()
+    let n = if compressed == 0 { decoded } else { compressed }
+    let start = at + 17
+    if n > end - start { fail at_byte(.Length, "body", start) }
+    Record { counter: std.bytes.load_u32_le(header, 0).to_u64(), tag, decoded, compressed, start, end: start + n }
+}
+
+priv fn reserve_chunk(total: u64, n: u64, at: u64) -> u64 fails { Fault } {
+    if n == 0 { fail at_byte(.Length, "empty", at) }
+    if n > 67108864 || total > 1073741824 - n { fail at_byte(.Limit, "inflation", at) }
+    total + n
+}
+
+// Single-segment frames have window == content size. Error sentinels
+// returned by libzstd cannot equal any of these bounded lengths.
+priv fn inflate(body: [u8], n: u64, at: u64) -> Vec<u8> needs { Win } fails { Fault } {
+    if n == 0 || n > 67108864 || body.len() < 5 || std.bytes.load_u32_le(body, 0) != 0xfd2fb528 ||
+       (body[4] != 0x60 && body[4] != 0xa0) {
+        fail at_byte(.Compression, "descriptor", at)
+    }
+    if Win.frame_size(body, body.len()) != body.len() || Win.content_size(body, body.len()) != n {
+        fail at_byte(.Compression, "frame", at)
+    }
+    let out: Vec<u8> = Vec.filled(n, 0)
+    if Win.decompress(mut out, n, body, body.len()) != n { fail at_byte(.Compression, "inflate", at) }
+    move out
+}
+
+priv struct BlockState {
+    count: u64 = 0
+    payload: u64 = 0
+    packet: u16 = 0
+    param: u32 = 0
+    time: f32 = 0.0
+}
+
+@overflow(wrap)
+priv fn param_step(previous: u32, delta: u8) -> u32 {
+    if delta < 128 { previous + delta.to_u32() } else { previous - (256 - delta.to_u32()) }
+}
+
+priv fn blocks(body: [u8], at: u64) -> BlockState fails { Fault } {
+    if body.is_empty() { fail at_byte(.Length, "blocks", at) }
+    let state = BlockState {}
+    let pos: u64 = 0
+    while pos < body.len() {
+        let marker = body[pos]
+        pos += 1
+        let t: u64 = if (marker & 128) != 0 { 1 } else { 4 }
+        let l: u64 = if (marker & 16) != 0 { 1 } else { 4 }
+        let p: u64 = if (marker & 64) != 0 { 0 } else { 2 }
+        let d: u64 = if (marker & 32) != 0 { 1 } else { 4 }
+        if t + l + p + d > body.len() - pos { fail at_byte(.Length, "block-header", at) }
+        if t == 1 {
+            state.time += body[pos].to_f32() * 0.001
+        } else {
+            state.time = std.f32.from_bits(std.bytes.load_u32_le(body, pos))
+        }
+        pos += t
+        let n = if l == 1 { body[pos].to_u64() } else { std.bytes.load_u32_le(body, pos).to_u64() }
+        pos += l
+        if p != 0 { state.packet = std.bytes.load_u16_le(body, pos) }
+        pos += p
+        state.param = if d == 1 { param_step(state.param, body[pos]) } else { std.bytes.load_u32_le(body, pos) }
+        pos += d
+        if n > body.len() - pos { fail at_byte(.Length, "block-payload", at) }
+        pos += n
+        state.count += 1
+        state.payload += n
+    }
+    state
+}
