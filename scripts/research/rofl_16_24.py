@@ -14,6 +14,7 @@ import argparse
 import json
 import math
 import struct
+import subprocess
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -274,6 +275,17 @@ def walk_outcome(data, start, end, lead, read):
 
 def spread(old, value):
     return (value, value) if old is None else (min(old[0], value), max(old[1], value))
+
+
+def ask(exe, command, path, timeout=60):
+    """What a rofl.exe command prints as JSON. An error does not show the path, because its name holds the match id."""
+    try:
+        done = subprocess.run([Path(exe).resolve(), command, path], capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        sys.exit(f"rofl.exe {command} did not finish: {type(e).__name__}")
+    if done.returncode:
+        sys.exit(f"rofl.exe {command} failed: {done.stderr.decode(errors='replace').strip()}")
+    return json.loads(done.stdout)
 
 
 def study(path):

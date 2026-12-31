@@ -452,7 +452,14 @@ def main():
 
     if args.exe:
         def run(job):
-            return json.loads(subprocess.run([args.exe.resolve(), job[0], job[1]["path"]], capture_output=True, timeout=60, check=True).stdout)
+            # The errors of subprocess show the command, and with it the match id in the file name.
+            try:
+                p = subprocess.run([args.exe.resolve(), job[0], job[1]["path"]], capture_output=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                sys.exit(f"rofl.exe {job[0]} did not finish on replay {games.index(job[1])}: {type(e).__name__}")
+            if p.returncode:
+                sys.exit(f"rofl.exe {job[0]} failed on replay {games.index(job[1])}: {p.stderr.decode(errors='replace').strip()}")
+            return json.loads(p.stdout)
         with ThreadPoolExecutor(3) as pool:
             damage = list(pool.map(run, [("damage", g) for g in games]))
             casts = list(pool.map(run, [("casts", g) for g in games]))

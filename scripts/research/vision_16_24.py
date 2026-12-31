@@ -14,7 +14,6 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 import json
 from pathlib import Path
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -148,8 +147,7 @@ def main():
     if args.exe:
         same = 0
         for g in games:
-            report = json.loads(subprocess.run([args.exe.resolve(), "vision", g["path"]], capture_output=True,
-                                               timeout=30, check=True).stdout)
+            report = rofl.ask(args.exe, "vision", g["path"])
             same += report["timeline"] == "ok" and [p["windows"] for p in report["players"]] == g["windows"]
         check("rofl.exe windows equal to these", same, len(games))
     sys.exit(bool(bad))

@@ -17,7 +17,6 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import json
 from math import floor, sqrt
 from pathlib import Path
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -499,7 +498,7 @@ def main():
 
     if args.exe:
         def run(g):
-            return json.loads(subprocess.run([args.exe.resolve(), "units", g["path"]], capture_output=True, timeout=60, check=True).stdout)
+            return rofl.ask(args.exe, "units", g["path"])
         with ThreadPoolExecutor(3) as pool:
             got = list(pool.map(run, games))
         same = 0

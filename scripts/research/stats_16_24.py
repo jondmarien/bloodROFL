@@ -12,15 +12,14 @@ import argparse
 from bisect import bisect_right
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-import json
 from math import floor, isfinite
 from pathlib import Path
 import struct
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
 import economy_16_24 as economy
+import rofl_16_24 as rofl
 from deaths_16_24 import multikill, spree
 
 PLACES = range(3, 1263, 4)
@@ -217,7 +216,7 @@ def main():
 
     if args.exe:
         def run(command, g):
-            return json.loads(subprocess.run([args.exe.resolve(), command, g["path"]], capture_output=True, timeout=60, check=True).stdout)
+            return rofl.ask(args.exe, command, g["path"])
         with ThreadPoolExecutor(2) as pool:
             falls = list(pool.map(lambda g: [(d["timeMs"] / 1000, d["victim"], d["killer"]) for d in run("deaths", g)["deaths"]], games))
             wards = list(pool.map(lambda g: run("wards", g)["wards"], games))

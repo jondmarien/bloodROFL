@@ -18,7 +18,6 @@ from itertools import permutations
 import json
 from pathlib import Path
 import struct
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -326,7 +325,7 @@ def main():
     if args.exe:
         same = 0
         for g, (totals, steps, feed) in zip(games, feeds):
-            out = json.loads(subprocess.run([args.exe.resolve(), "score", g["path"]], capture_output=True, timeout=60, check=True).stdout)
+            out = rofl.ask(args.exe, "score", g["path"])
             ends = [iter(of(g, back, s)) for s in range(10)]
             want = []
             for t, v, k, a in feed:

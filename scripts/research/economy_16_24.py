@@ -19,7 +19,6 @@ import json
 from math import floor
 from pathlib import Path
 import struct
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -561,7 +560,7 @@ def main():
 
     if args.exe:
         def run(g):
-            return json.loads(subprocess.run([args.exe.resolve(), "economy", g["path"]], capture_output=True, timeout=60, check=True).stdout)
+            return rofl.ask(args.exe, "economy", g["path"])
         with ThreadPoolExecutor(2) as pool:
             reports = list(pool.map(run, games))
         reader = ids | PRICED | RULED

@@ -14,11 +14,9 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from functools import partial
-import json
 from math import exp, floor, isfinite, log, sqrt
 from pathlib import Path
 import struct
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -226,7 +224,7 @@ def follow(table, game):
 
 
 def report(exe, path):
-    return json.loads(subprocess.run([exe.resolve(), "positions", path], capture_output=True, timeout=60, check=True).stdout)
+    return rofl.ask(exe, "positions", path)
 
 
 def main():

@@ -13,7 +13,6 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 import json
 from pathlib import Path
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -152,7 +151,7 @@ def main():
 
     if args.exe:
         def run(g):
-            return json.loads(subprocess.run([args.exe.resolve(), "deaths", g["path"]], capture_output=True, timeout=30, check=True).stdout)
+            return rofl.ask(args.exe, "deaths", g["path"])
         same = 0
         for g in games:
             report = run(g)

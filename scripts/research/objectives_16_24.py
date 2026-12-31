@@ -18,7 +18,6 @@ from itertools import permutations
 import json
 from math import floor, hypot
 from pathlib import Path
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -494,7 +493,7 @@ def main():
 
     if args.exe:
         def run(g):
-            return json.loads(subprocess.run([args.exe.resolve(), "objectives", g["path"]], capture_output=True, timeout=60, check=True).stdout)
+            return rofl.ask(args.exe, "objectives", g["path"])
         order = lambda o: (o["timeMs"], o["kind"], str(o["lane"]))
         with ThreadPoolExecutor(3) as pool:
             reports = list(pool.map(run, every))

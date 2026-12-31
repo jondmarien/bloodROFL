@@ -320,7 +320,8 @@ class TestDeaths(Feed):
                      ["economy"], ["economy", self.file, "x"], ["economy", self.file],
                      ["stats"], ["stats", self.file, "x"], ["stats", self.file],
                      ["damage"], ["damage", self.file, "x"], ["damage", self.file],
-                     ["casts"], ["casts", self.file, "x"], ["casts", self.file]):
+                     ["casts"], ["casts", self.file, "x"], ["casts", self.file],
+                     ["health"], ["health", self.file, "x"], ["health", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
@@ -1541,6 +1542,109 @@ class TestCasts(Feed):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
             report = self.call(deaths, **fields)
             self.assertEqual((report["timeline"], report["players"], report["missing"], report["casts"]), ("unverified", None, None, None))
+
+
+# Plain to hidden byte in packet 693, and a plain header value.
+STATE = bytes(cross(rotl(rotl(x ^ 0x0f, 2) + 0x74 & 255, 3)) ^ 0xfb for x in range(256))
+
+
+def number(value):
+    """A float as the packet writes it: zero is one byte, and a first byte from fe up gets another before it."""
+    raw = pack("<f", value)
+    return b"\xff" if value == 0 else b"\xfe" + raw if raw[0] >= 0xfe else raw
+
+
+# Each unit is (id, {group: (mask, data)}).
+def health_of(who, groups):
+    return bytes([sum(1 << g for g in groups)]) + pack("<I", who) + b"".join(
+        pack("<IB", mask, len(data)) + data for _, (mask, data) in sorted(groups.items()))
+
+
+def state(*units, head=9, size=None, count=None):
+    plain = b"".join(units)
+    n = len(plain) if size is None else size
+    half = (len(plain) + 1) // 2
+    mixed = bytearray(len(plain))
+    mixed[::2], mixed[1::2] = plain[:half], plain[half:][::-1]
+    tail = (b"\x5c" if len(units) > 2 else b"") if count is None else b"\x5c" * count
+    return b"\x9c\x07" + b"\x42" * (head - 2) + varint(n).translate(STATE) + bytes(mixed).translate(STATE) + tail
+
+
+class TestHealth(Feed):
+    COMMAND = "health"
+
+    # Each value is (seconds, player, current, maximum), None for not sent. Deaths add a zero unless `falls` says no.
+    def vitals(self, *values, base=0x40000151, falls=True, others=(), **fields):
+        rows = [(1, s, 600.0, 600.0) for s in range(10)] + list(values)
+        if falls:
+            rows += [(t + 0.03, v, 0.0, None) for t, v, _ in self.FEED]
+        blocks = []
+        for t, player, current, most in rows:
+            mask = (current is not None) + 2 * (most is not None)
+            data = b"".join(number(v) for v in (current, most) if v is not None)
+            blocks.append((t, 693, 0, state(health_of(base + player, {5: (mask, data)}))))
+        return self.call(self.FEED, others=blocks + list(others), base=base, **fields)
+
+    def path(self, report, player):
+        return [(h["timeMs"], h["current"], h["maximum"]) for h in report["players"][player]["health"]]
+
+    def test_path(self):
+        for base in KILLERS:
+            for version in (VERSION, b"16.24.845.1217"):
+                report = self.vitals((5, 2, 512.346, None), (6, 2, None, 650.5), (7, 2, 0.004, 700), (8, 2, 0.004, 700), base=base, version=version)
+                self.assertEqual([(p["slot"], p["champion"], p["team"]) for p in report["players"]], [(i, f"Hero{i}", 100 if i < 5 else 200) for i in range(10)])
+                self.assertEqual(report["timeline"], "ok")
+                # A value that repeats is not listed twice.
+                self.assertEqual(self.path(report, 2), [(1000, 600, 600), (5000, 512.35, 600), (6000, 512.35, 650.5), (7000, 0, 700)])
+                self.assertEqual(self.path(report, 0), [(1000, 600, 600), (61530, 0, 600)])
+
+    def test_every_byte(self):
+        values = [unpack("<f", bytes([i, 255 - i, i * 7 & 127, 0x44]))[0] for i in range(256)]
+        got = self.path(self.vitals(*[(2 + i / 8, 3, a, 5000) for i, a in enumerate(values)]), 3)[1:]
+        self.assertEqual(len(got), 256)
+        self.assertTrue(all(abs(b - a) <= 0.00501 for (_, b, _), a in zip(got, values, strict=True)))
+
+    def test_forms(self):
+        me, filler = 0x40000151, {0: (0x0fffffff, b"\xff" * 28), 3: (5, b"\x07\x81\x02"), 5: (0xffffffff, number(300) + number(600) + b"\xff" * 30)}
+        far = [health_of(0x4001e300 + i, {3: (1, number(70 + i))}) for i in range(60)]
+        for units in ([health_of(me, filler)], [far[0], health_of(me, filler)], [health_of(me, filler), *far[:2]], [*far, health_of(me, filler)]):
+            for head in range(7, 13 if len(units) < 4 else 12):
+                report = self.vitals(others=[(5, 693, 0, state(*units, head=head))])
+                self.assertEqual(self.path(report, 0)[:2], [(1000, 600, 600), (5000, 300, 600)])
+        # Values of other groups, of other fields and of other units say nothing about a champion.
+        report = self.vitals(others=[(5, 693, 0, state(health_of(me, {3: (1, number(9)), 5: (4, number(9))}), health_of(0x40000900, {5: (3, number(9) + number(9))})))])
+        self.assertEqual(self.path(report, 0), [(1000, 600, 600), (61530, 0, 600)])
+
+    def test_malformed(self):
+        me = health_of(0x40000151, {5: (3, number(5) + number(6))})
+        def refuse(payload, stage=b"health"):
+            self.assertIn(b"Unsupported stage=" + stage, self.vitals(others=[(5, 693, 0, payload)]))
+        whole = state(me)
+        for payload in (b"", whole[:9], whole[:-1], whole + b"\0", state(me, size=17), state(me, count=1), state(me, me, me, count=0),
+                        state(me[:-1]), state(b"\0" + me[1:]), state(me[:4] + b"\x41" + me[5:]), state(health_of(0x40000151, {5: (0, b"")})),
+                        state(health_of(0x40000151, {5: (3, number(5))})), state(health_of(0x40000151, {5: (1, b"\1\2")}))):
+            refuse(payload)
+        for value in (float("nan"), float("inf"), -1.0):
+            refuse(state(health_of(0x40000151, {5: (1, number(value))})))
+
+    def test_conflicts(self):
+        def refuse(*values, **fields):
+            result = self.vitals(*values, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"Conflict stage=health", result)
+        refuse((5, 2, 601, None))  # More than the maximum.
+        refuse((5, 2, None, 599))
+        refuse(falls=False)  # Champions that die without losing their health.
+        # Not every death shows it in time. One of five may miss.
+        late = [(t + 0.03, v, 0.0, None) for t, v, _ in self.FEED]
+        self.assertEqual(self.vitals(*late[:4], falls=False)["timeline"], "ok")
+        refuse(*late[:3], falls=False)
+        self.assertIn(b"stage=health", self.call(self.FEED))  # No values at all.
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["players"]), ("unverified", None))
 
 
 class TestLinkage(unittest.TestCase):

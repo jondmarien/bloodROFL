@@ -18,7 +18,6 @@ import json
 from math import floor, isfinite, sqrt
 from pathlib import Path
 import struct
-import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -219,7 +218,7 @@ def main():
 
     if args.exe:
         def run(g):
-            return json.loads(subprocess.run([args.exe.resolve(), "wards", g["path"]], capture_output=True, timeout=60, check=True).stdout)
+            return rofl.ask(args.exe, "wards", g["path"])
         with ThreadPoolExecutor(4) as pool:
             reports = list(pool.map(run, games))
         want = [[dict(placedMs=w["placedMs"], endedMs=w["endedMs"], owner=w["owner"], kind=w["kind"],
