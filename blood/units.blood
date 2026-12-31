@@ -1,0 +1,331 @@
+namespace replay
+
+// Units on 16.24 besides champions and wards: lane minions from packet 1225,
+// jungle monsters from 627, the rest from 1248. A unit dies in packet 1137 and
+// is removed in packet 612. How this was proved: docs/research/16.24-units.md
+// Never extend this to another build or roster without the same evidence.
+
+// Most units seen in one replay: 7,809.
+priv const MAX_UNITS: u64 = 65536
+
+priv struct Born {
+    time: f64
+    unit: u32
+    name: str = ""
+    category: str = ""
+    team: Option<u64> = .None
+    owner: Option<u8> = .None
+    x: Option<f64> = .None
+    z: Option<f64> = .None
+}
+
+@derive(Copy)
+priv struct Lane {
+    at: u64
+    time: f64
+    unit: u32
+    barrack: u8
+    kind: u8
+}
+
+priv struct Census {
+    lanes: Vec<Lane> = []
+    monsters: Vec<Born> = []
+    others: Vec<Born> = []
+    died: Map<u32, f64> = Map.new()
+    gone: Map<u32, f64> = Map.new()
+    seen: u64 = 0
+    unnamed: u64 = 0
+}
+
+// The category of a name, empty for wards and for helpers no viewer would see.
+priv fn category(name: str) -> str {
+    match name {
+        "ShenSpirit" | "MilioMinion" | "NaafiriPackmate" | "KledMount" | "MaokaiSproutling" | "YorickGhoulMelee" |
+        "YorickBigGhoul" | "YorickWGhoul" | "ZyraThornPlant" | "ZyraGraspingPlant" | "SRU_Horde_Mini" |
+        "SRU_RiftHerald_Mercenary" | "ViegoSoul" | "KindredWolf" | "QuinnValor" => "pet",
+        "CaitlynTrap" | "JhinTrap" | "TeemoMushroom" | "ShacoBox" | "ZyraSeed" | "NunuSnowball" | "LockeTotem" => "trap",
+        "GangplankBarrel" | "TaliyahWallChunk" | "YorickWInvisible" | "Sru_CrabWard" => "object",
+        "SRU_KrugMiniMini" => "monster",
+        "SRU_Plant_Satchel" | "SRU_Plant_Vision" | "SRU_Plant_Health" => "plant",
+        _ => "",
+    }
+}
+
+// Longest first, so that no name is taken for a shorter one it starts with.
+priv fn by_length(names: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names.split(" ") { out.push(name.clone()) }
+    out.sort_by { a, b => b.len().cmp(a.len()) }
+    move out
+}
+
+// The letter of `name` that the given way of writing puts at place i: as it is,
+// reversed, or taking letters from both ends in turn.
+priv fn letter(name: str, way: u64, i: u64) -> u8 {
+    let n = name.len()
+    if way == 0 { return name.byte(i) }
+    if way == 1 { return name.byte(n - 1 - i) }
+    let half = (n + 1) / 2
+    if i % 2 == 0 { name.byte(i / 2) } else { name.byte(half + (n / 2 - 1 - i / 2)) }
+}
+
+// Whether the bytes from `at` spell `name`. An unknown byte has letter 0.
+priv fn spells(payload: [u8], at: u64, table: [u8; 256], way: u64, name: str) -> bool {
+    if at + name.len() > payload.len() { return false }
+    for i in 0..name.len() {
+        if table[payload[at + i].to_u64()] != letter(name, way, i) { return false }
+    }
+    true
+}
+
+priv fn keep_unit(mut c: Census, packet: u16, unit: u32, payload: [u8], time: f64, at: u64, names: Vec<str>, monsters: Vec<str>) fails { Fault } {
+    if packet == 1137 || packet == 612 {
+        if c.died.len() >= MAX_UNITS || c.gone.len() >= MAX_UNITS { fail problem(.Limit, "units") }
+        // Six bytes of 1137 tick on some units again and again: no death.
+        if packet == 1137 {
+            if payload.len() <= 6 { return }
+            if c.died.lookup(unit) is .None { c.died.insert(unit, time) }
+        } else if c.gone.lookup(unit) is .None {
+            c.gone.insert(unit, time)
+        }
+        return
+    }
+    if packet != 1225 && packet != 627 && packet != 1248 { return }
+    if c.seen >= MAX_UNITS { fail problem(.Limit, "units") }
+    c.seen += 1
+    if packet == 1225 {
+        c.lanes.push(lane(unit, payload, time, at)?)
+    } else if packet == 627 {
+        c.monsters.push(Born { time, unit, name: monster_name(payload, monsters), category: "monster" })
+    } else {
+        let name = unit_name(payload, names)
+        if name.is_empty() {
+            c.unnamed += 1
+            return
+        }
+        let kind = category(name)
+        if kind.is_empty() { return }
+        c.others.push(listed(name, kind, unit, payload, time, at)?)
+    }
+}
+
+// The barrack is the fifth byte. The type is the fifth byte from the end, or the
+// one before it when another field follows.
+priv fn lane(unit: u32, payload: [u8], time: f64, at: u64) -> Lane fails { Fault } {
+    let n = payload.len()
+    if n < 11 { fail at_byte(.Length, "minion", at) }
+    let barrack = payload[4]
+    let last = payload[n - 5]
+    let kind = if last == 0x40 || last == 0x07 || last == 0x5d || last == 0x47 { last } else { payload[n - 6] }
+    Lane { at, time, unit, barrack, kind }
+}
+
+// Another mode has other barracks, so this waits until the roster is known.
+priv fn check_lanes(lanes: Vec<Lane>) fails { Fault } {
+    for l in lanes {
+        let b = l.barrack
+        if b != 0x23 && b != 0xf3 && b != 0xd9 && b != 0xbb && b != 0xd7 && b != 0x5a { fail at_byte(.Unsupported, "minion-lane", l.at) }
+        let k = l.kind
+        if k != 0x40 && k != 0x07 && k != 0x5d && k != 0x47 { fail at_byte(.Unsupported, "minion-kind", l.at) }
+    }
+}
+
+// The name is at byte 8, and the low five bits of the first byte tell its way.
+priv fn unit_name(payload: [u8], names: Vec<str>) -> str {
+    if payload.len() <= 8 { return "" }
+    let low = payload[0] & 31
+    for name in names {
+        let found = if low == 0x0e { spells(payload, 8, UNIT_0, 0, name) }
+            else if low == 0x16 { spells(payload, 8, UNIT_1, 1, name) }
+            else if low == 0x06 { spells(payload, 8, UNIT_2, 2, name) }
+            else { false }
+        if found { return name.clone() }
+    }
+    ""
+}
+
+// The name is the last field before `ef a2 28`, which one byte may follow, and
+// up to five bytes may stand between them.
+priv fn monster_name(payload: [u8], names: Vec<str>) -> str {
+    let n = payload.len()
+    let end = n
+    for i in 0..2 {
+        if n >= i + 3 && payload[n - i - 3] == 0xef && payload[n - i - 2] == 0xa2 && payload[n - i - 1] == 0x28 {
+            end = n - i - 3
+            break
+        }
+    }
+    for name in names {
+        for k in 0..6 {
+            if end < name.len() + k { continue }
+            let from = end - name.len() - k
+            if spells(payload, from, MONSTER_A, 1, name) || spells(payload, from, MONSTER_B, 1, name) ||
+               spells(payload, from, MONSTER_C, 2, name) { return name.clone() }
+        }
+    }
+    ""
+}
+
+priv fn listed(name: str, kind: str, unit: u32, payload: [u8], time: f64, at: u64) -> Born fails { Fault } {
+    let n = payload.len()
+    if n < 36 { fail at_byte(.Length, "unit", at) }
+    let x = coordinate(payload, n - 12)
+    let z = coordinate(payload, n - 8)
+    if !(x >= -120.0 && x <= 15120.0 && z >= -120.0 && z <= 15120.0) { fail at_byte(.Unsupported, "unit-place", at) }
+    let wild = kind == "plant" || kind == "monster"
+    let side = payload[n - 20]
+    let team: Option<u64> = if wild { .None } else if side == 0xaf { .Some(100) } else if side == 0x82 { .Some(200) } else { .None }
+    let owned = !wild && (side == 0xaf || side == 0x82 || side == 0x71)
+    let owner: Option<u8> = if owned { .Some(payload[n - 19]) } else { .None }
+    Born { time, unit, name: name.clone(), category: kind.clone(), team, owner, x: .Some(x), z: .Some(z) }
+}
+
+@derive(std.Json)
+priv struct Unit {
+    kind: Option<str>
+    category: str
+    team: Option<u64>
+    owner: Option<u64>
+    spawnMs: u64
+    endMs: Option<u64>
+    x: Option<i64>
+    z: Option<i64>
+}
+
+// One barrack's share of a wave: when each minion ended, by kind.
+@derive(std.Json)
+priv struct Wave {
+    spawnMs: u64
+    team: u64
+    lane: str
+    melee: Vec<Option<u64>> = []
+    caster: Vec<Option<u64>> = []
+    siege: Vec<Option<u64>> = []
+    super: Vec<Option<u64>> = []
+}
+
+@derive(std.Json)
+priv struct UnitReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    unnamed: u64 = 0
+    players: Option<Vec<Placer>> = .None
+    units: Option<Vec<Unit>> = .None
+    waves: Option<Vec<Wave>> = .None
+}
+
+priv fn ended(c: Census, unit: u32) -> Option<u64> {
+    if c.died.lookup(unit) is .Some(time) { return .Some(to_ms(time)) }
+    if c.gone.lookup(unit) is .Some(time) { return .Some(to_ms(time)) }
+    .None
+}
+
+priv fn row(c: Census, b: Born, base: u32) -> Unit {
+    let owner: Option<u64> = if b.owner is .Some(byte) { owner_slot(byte, base) } else { .None }
+    let x: Option<i64> = if b.x is .Some(v) { .Some(whole(v)) } else { .None }
+    let z: Option<i64> = if b.z is .Some(v) { .Some(whole(v)) } else { .None }
+    let kind: Option<str> = if b.name.is_empty() { .None } else { .Some(b.name.clone()) }
+    Unit { kind, category: b.category.clone(), team: b.team, owner, spawnMs: to_ms(b.time), endMs: ended(c, b.unit), x, z }
+}
+
+// Both lists are in the order of the file, so merging keeps spawn order.
+priv fn merged(c: Census, base: u32) -> Vec<Unit> {
+    let out: Vec<Unit> = []
+    let m: u64 = 0
+    for b in c.others {
+        while m < c.monsters.len() && to_ms(c.monsters[m].time) < to_ms(b.time) {
+            out.push(row(c, c.monsters[m], base))
+            m += 1
+        }
+        out.push(row(c, b, base))
+    }
+    while m < c.monsters.len() {
+        out.push(row(c, c.monsters[m], base))
+        m += 1
+    }
+    move out
+}
+
+// A gap of more than ten seconds starts the next wave.
+priv fn waves_of(c: Census) -> Vec<Wave> {
+    let out: Vec<Wave> = []
+    let first: u64 = 0
+    let barracks: Vec<u8> = []
+    let last: f64 = -99.0
+    for l in c.lanes {
+        if l.time - last > 10.0 {
+            first = out.len()
+            barracks.clear()
+        }
+        last = l.time
+        let at: u64 = 0
+        while at < barracks.len() && barracks[at] != l.barrack { at += 1 }
+        if at == barracks.len() {
+            barracks.push(l.barrack)
+            let team: u64 = if l.barrack == 0x23 || l.barrack == 0xf3 || l.barrack == 0xd9 { 100 } else { 200 }
+            let lane = if l.barrack == 0x23 || l.barrack == 0xbb { "bot" } else if l.barrack == 0xf3 || l.barrack == 0xd7 { "mid" } else { "top" }
+            out.push(Wave { spawnMs: to_ms(l.time), team, lane })
+        }
+        let end = ended(c, l.unit)
+        if l.kind == 0x40 { out[first + at].melee.push(end) }
+        else if l.kind == 0x07 { out[first + at].caster.push(end) }
+        else if l.kind == 0x5d { out[first + at].siege.push(end) }
+        else { out[first + at].super.push(end) }
+    }
+    move out
+}
+
+// The scoreboard counts who killed each epic monster, and each player's minions.
+priv fn check_units(stats: str, c: Census) fails { Fault, std.json.Bad } {
+    let barons: u64 = 0
+    let dragons: u64 = 0
+    let grubs: u64 = 0
+    let minions: u64 = 0
+    for fields in entries(stats)? {
+        let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() }
+        barons = add(barons, number(m, "BARON_KILLS")?)?
+        dragons = add(dragons, number(m, "DRAGON_KILLS")?)?
+        grubs = add(grubs, number(m, "HORDE_KILLS")?)?
+        minions = add(minions, number(m, "MINIONS_KILLED")?)?
+    }
+    for b in c.monsters {
+        if c.died.lookup(b.unit) is .None { continue }
+        if b.name == "SRU_Baron" {
+            if barons == 0 { fail problem(.Conflict, "epic-count") }
+            barons -= 1
+        } else if b.name == "SRU_Horde" {
+            if grubs == 0 { fail problem(.Conflict, "epic-count") }
+            grubs -= 1
+        } else if b.name.starts_with("sru_dragon") {
+            if dragons == 0 { fail problem(.Conflict, "epic-count") }
+            dragons -= 1
+        }
+    }
+    if barons != 0 || dragons != 0 || grubs != 0 { fail problem(.Conflict, "epic-count") }
+    let dead: u64 = 0
+    for l in c.lanes {
+        if c.died.lookup(l.unit) is .Some(_) { dead += 1 }
+    }
+    if minions > dead { fail problem(.Conflict, "minion-count") }
+}
+
+priv fn units(path: str) -> UnitReport needs { Win } fails { Fault } {
+    let s = study(path, Events { want_units: true })?
+    let .Some(base) = s.base else { return UnitReport { version: s.version.clone() } }
+    // The barracks and the owner bytes were learned with one roster only.
+    if base != 0x40000151 { return UnitReport { version: s.version.clone() } }
+    check_lanes(s.events.census.lanes)?
+    check_units(s.stats, s.events.census) catch {
+        std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
+        _ => ?,
+    }
+    let players: Vec<Placer> = []
+    for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
+    UnitReport {
+        version: s.version.clone(), timeline: "ok", unnamed: s.events.census.unnamed,
+        players: .Some(move players), units: .Some(merged(s.events.census, base)), waves: .Some(waves_of(s.events.census)),
+    }
+}
