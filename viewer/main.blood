@@ -138,7 +138,9 @@ fn heroes(f: replay.Film, at: f64, side: f32, mut c: ui.canvas.Ctx) {
         disc(mut c, p, 9.5, ui.Color.srgb(14, 15, 18, 1.0))
         disc(mut c, p, 8.0, ink_of(f.actors[i].team))
         circle(mut c, p, 12.0, 3.0, dim())
-        c.ring(p, 12.0, -1.5708, 4.7124, vigor(f, i, at).to_f32(), ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.srgb(88, 214, 120, 1.0) })
+        let ends = bar_of(vigor(f, i, at), guard(f, i, at).1)
+        if ends.1 > ends.0 { c.ring(p, 12.0, -1.5708, 4.7124, ends.1, ui.canvas.StrokeStyle { width: 3.0, ink: pale() }) }
+        c.ring(p, 12.0, -1.5708, 4.7124, ends.0, ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.srgb(88, 214, 120, 1.0) })
         if homeward(f, i, at) is .Some(done) {
             circle(mut c, p, 17.0, 3.0, dim())
             c.ring(p, 17.0, -1.5708, 4.7124, done.to_f32(), ui.canvas.StrokeStyle { width: 3.0, ink: cyan() })

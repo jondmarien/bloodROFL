@@ -410,8 +410,8 @@ it says so and shows the rest.
 
 | Where | What it shows | What you can do |
 |---|---|---|
-| Map | Champions with a green ring for health and a cyan one while they recall | |
-| Teams | Level, kills / deaths / assists, CS, and health, `recalling` or the time until the respawn | Click a champion for its items and gold |
+| Map | Champions with a green ring for health, a white part for shields, and a cyan ring while they recall | |
+| Teams | Level, kills / deaths / assists, CS, and health with shields, `recalling` or the time until the respawn | Click a champion for its items and gold |
 | Events | Every kill and objective, gray if still to come | Click one to go to ten seconds before it. The wheel holds the list until you click or seek |
 | Graph | Gold earned by blue less that of red. Above the line blue leads | Click or drag to go there |
 | Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay |
@@ -423,6 +423,8 @@ What to know when reading it:
 - Gold and CS are known about once a minute, so the text says when the number is from.
 - An unfinished recall has no end in the file. Its ring stops when the champion walks, dies or starts
   again, and after eight seconds at the latest. [The study](research/16.24-recalls.md) has the counts.
+- Shields against all damage and those against magic damage count together. A shield against physical
+  damage only may be missing. [The study](research/16.24-shields.md) has the evidence.
 - `Unknown item` is a slot that holds something whose id was not understood. If the inventory of a
   champion could not be rebuilt to its final items, none is shown.
 - Item names come from Riot's public Data Dragon list. `scripts/item-names.py` makes the table.

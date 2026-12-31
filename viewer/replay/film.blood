@@ -37,6 +37,8 @@ pub struct Film {
     actors: Vec<Actor>
     // Health of each champion, by slot. Empty if it could not be read.
     health: Vec<Vec<Vigor>>
+    // The same for shields. A champion without one has none listed.
+    shields: Vec<Vec<Guard>> = []
     buildings: Vec<Building>
     wards: Vec<Stake>
     // Kills and objectives in time order.
@@ -155,6 +157,8 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
             vigor.push(move row)
         }
     }
+    let shields: Vec<Vec<Guard>> = []
+    if body.players is .Some(all) { for p in all { shields.push(guards(s.events.vitals, base + p.slot.to_u32())) } }
     let stakes: Vec<Stake> = []
     let placed = wards(s) catch { Fault { .. } => {
         refused.push("wards")
@@ -185,7 +189,7 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
     let books = ledgers(s, base, money, tally)
     let lead = lead_of(books)
     Film {
-        version: s.version.clone(), seconds: end, actors: move cast, health: move vigor,
+        version: s.version.clone(), seconds: end, actors: move cast, health: move vigor, shields: move shields,
         buildings: buildings(s.events.notes), wards: move stakes, events: events(kills, taken.objectives ?? []),
         ledgers: move books, lead: move lead, recalls: move channels, refused: move refused,
     }

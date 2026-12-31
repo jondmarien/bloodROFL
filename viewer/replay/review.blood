@@ -50,6 +50,14 @@ pub struct Ledger {
     bag: Option<Vec<Satchel>> = .None
 }
 
+// What the shields of a champion hold from then on. `share` is that of its maximum health.
+@derive(Copy)
+pub struct Guard {
+    time: f64
+    amount: f64
+    share: f64
+}
+
 // A recall from its start until it succeeds or is cut short.
 @derive(Copy)
 pub struct Recalling {
@@ -169,6 +177,25 @@ priv fn lead_of(books: Vec<Ledger>) -> Vec<(f64, f64)> {
             gold += if slot < 5 { own } else { -own }
         }
         out.push((books[0].purse[i].time, gold))
+    }
+    move out
+}
+// Shields against all damage and those against magic damage, together.
+priv fn guards(vitals: Vec<Vital>, unit: u32) -> Vec<Guard> {
+    let out: Vec<Guard> = []
+    let all: f64 = 0.0
+    let magic: f64 = 0.0
+    let maximum: f64 = 0.0
+    let last: f64 = 0.0
+    for v in vitals {
+        if v.unit != unit { continue }
+        all = v.shield ?? all
+        magic = v.magic ?? magic
+        maximum = v.maximum ?? maximum
+        let amount = all + magic
+        if amount == last || maximum <= 0.0 { continue }
+        out.push(Guard { time: v.time, amount, share: amount / maximum })
+        last = amount
     }
     move out
 }

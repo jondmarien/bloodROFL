@@ -19,11 +19,11 @@ a player review it. **Branch:** `viewer`. **Then:** a pull request to `main`, wh
 | 6 | Clickable list of kills and objectives, follows the match | done |
 | 7 | Gold graph, click or drag to seek | done |
 | 8 | README, usage guide, all checks, push | done, but no picture: see below |
-| 9 | Research: shields | **next** |
-| 10 | Research: where a spell is aimed | open |
+| 9 | Research: shields, and showing them | done, [study](docs/research/16.24-shields.md) |
+| 10 | Research: where a spell is aimed | **next** |
 | 11 | Pull request to `main` (ask first), then a release only if the owner asks | open |
 
-**Working on now:** step 9.
+**Working on now:** step 10.
 
 **Open from the finished steps**
 
@@ -32,7 +32,7 @@ a player review it. **Branch:** `viewer`. **Then:** a pull request to `main`, wh
   that looks at the windows of the viewer finds nothing and the viewer seems to hang while it waits. It does not. The
   dialog of Windows itself has not been tried.
 - The README has no picture. Every replay here is private, so a picture of one needs the owner's word.
-- Checked after step 8: 19 viewer tests, every `rofl.exe` check, 474 of 474 outputs as before, and 9 of 10 replays
+- Checked after step 9: 22 viewer tests, every `rofl.exe` check, 474 of 474 outputs as before, and 9 of 10 replays
   of 16.24 played with nothing refused (the tenth is a game mode that cannot be shown).
 
 **Where the review tools are:** `viewer/replay/review.blood` (the model, tests beside it), `viewer/review.blood` (what is
@@ -42,11 +42,9 @@ drawn beside the map), `viewer/items.blood` (names, made by `scripts/item-names.
 
 Test first in every step, run the checks below, commit, update this file, push the branch.
 
-**9 and 10. Research:** see [what is known](docs/research/16.24-packets.md). Shields may be bit 3 in group 5 of
-packet 693, see [health](docs/research/16.24-health.md). A cast (901) has a direction and a place, see
+**10. Spell aim.** See [what is known](docs/research/16.24-packets.md). A cast (901) has a direction and a place, see
 [casts](docs/research/16.24-combat.md). Learn on one replay and test on the others, or against another packet. If
 it cannot be proved, write that down and do not show it.
-
 ## Review focus
 
 Things that would bite a user. Each has a test: a replay whose items are unresolved, a game without a kill, a

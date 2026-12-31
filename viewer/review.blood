@@ -35,6 +35,25 @@ fn homeward(f: replay.Film, slot: u64, at: f64) -> Option<f64> {
     .None
 }
 
+// What the shields of a champion hold, and that as a share of its maximum health.
+fn guard(f: replay.Film, slot: u64, at: f64) -> (f64, f64) {
+    if slot >= f.shields.len() { return (0.0, 0.0) }
+    let low: u64 = 0
+    let high = f.shields[slot].len()
+    while low < high {
+        let mid = (low + high) / 2
+        if f.shields[slot][mid].time <= at { low = mid + 1 } else { high = mid }
+    }
+    if low == 0 { return (0.0, 0.0) }
+    (f.shields[slot][low - 1].amount, f.shields[slot][low - 1].share)
+}
+
+// Where health ends on a bar and where the shield behind it does. More than a full bar shrinks both.
+fn bar_of(health: f64, shield: f64) -> (f32, f32) {
+    let whole = std.f64.max(1.0, health + shield)
+    ((health / whole).to_f32(), ((health + shield) / whole).to_f32())
+}
+
 fn thousands(gold: f64) -> str {
     let tenths = (gold / 100.0 + 0.5).to_u64()
     "${tenths / 10}.${tenths % 10}k"
@@ -85,6 +104,8 @@ fn roster(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
         let wait: f64 = -1.0
         for d in a.dead { if at >= d.0 && at < d.1 { wait = d.1 - at } }
         let share = if wait >= 0.0 { 0.0 } else { vigor(f, i, at) }
+        let shield: (f64, f64) = if wait >= 0.0 { (0.0, 0.0) } else { guard(f, i, at) }
+        let ends = bar_of(share, shield.1)
         let home = wait < 0.0 && homeward(f, i, at) is .Some(_)
         let name = v.style(ui.Style { color: .Some(if wait >= 0.0 { gray() } else { ink_of(a.team) }), font: ui.Font { size_pt: 13.0 } })
         let card = v.style(ui.Style {
@@ -96,7 +117,7 @@ fn roster(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
             v.describe_label(a.name)
             v.row("line", ui.Box { justify: .SpaceBetween }) { mut v =>
                 v.text("name", a.name, name)
-                v.text("state", if wait >= 0.0 { "back in ${wait.to_u64() + 1}" } else if home { "recalling" } else { "${(share * 100.0 + 0.5).to_u64()}%" }, if home { going } else { quiet })
+                v.text("state", if wait >= 0.0 { "back in ${wait.to_u64() + 1}" } else if home { "recalling" } else if shield.0 >= 1.0 { "${(share * 100.0 + 0.5).to_u64()}% + ${(shield.0 + 0.5).to_u64()} shield" } else { "${(share * 100.0 + 0.5).to_u64()}%" }, if home { going } else { quiet })
             }
             if i < f.ledgers.len() {
                 let l = f.ledgers[i]
@@ -110,7 +131,8 @@ fn roster(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
             let full = ROSTER - 28.0
             v.canvas("health", ui.Size { w: full + 4.0, h: 5.0 }) { mut c, _ =>
                 c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full, 2.5), stroke(4.0, dim()))
-                if share > 0.0 { c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full * share.to_f32(), 2.5), stroke(4.0, ui.Color.srgb(88, 214, 120, 1.0))) }
+                if ends.1 > ends.0 { c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full * ends.1, 2.5), stroke(4.0, pale())) }
+                if share > 0.0 { c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full * ends.0, 2.5), stroke(4.0, ui.Color.srgb(88, 214, 120, 1.0))) }
             }
         }
     }

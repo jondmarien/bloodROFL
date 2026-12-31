@@ -75,3 +75,46 @@ test "the lead is the gold of blue less that of red" {
     books[3].purse.truncate(1)
     assert lead_of(books).len() == 2 && lead_of([]).len() == 1
 }
+// A block as the game writes it: hidden, and from both ends in turn.
+priv fn hidden_units(plain: Vec<u8>) -> Vec<u8> {
+    let raw: Vec<u8> = Vec.filled(plain.len(), 0)
+    let n = plain.len()
+    for i in 0..n {
+        for b in 0u32..256 {
+            if plain_state(b.to_u8()) != plain[i] { continue }
+            if i < (n + 1) / 2 { raw[2 * i] = b.to_u8() } else { raw[2 * (n - 1 - i) + 1] = b.to_u8() }
+        }
+    }
+    move raw
+}
+
+test "shields are read beside health, and health stands without them" {
+    // Champion 2, group 5: health 100, a field that is not used, shield 50, magic shield 0.
+    let plain: Vec<u8> = [0x20, 0x53, 0x01, 0x00, 0x40, 0x2d, 0, 0, 0, 13, 0, 0, 0xc8, 0x42, 0, 0, 0x80, 0x3f, 0, 0, 0x48, 0x42, 0xff]
+    let found: Vec<Vital> = []
+    assert read_units(hidden_units(plain), 7.0, mut found) == 1 && found.len() == 1
+    assert found[0].current == .Some(100.0) && found[0].maximum is .None
+    assert found[0].shield == .Some(50.0) && found[0].magic == .Some(0.0)
+    // Only a shield, and one that is cut off.
+    let alone: Vec<Vital> = []
+    assert read_units(hidden_units([0x20, 0x53, 0x01, 0x00, 0x40, 0x08, 0, 0, 0, 4, 0, 0, 0x48, 0x42]), 7.0, mut alone) == 1
+    assert alone[0].current is .None && alone[0].shield == .Some(50.0)
+    let cut: Vec<Vital> = []
+    assert read_units(hidden_units([0x20, 0x53, 0x01, 0x00, 0x40, 0x09, 0, 0, 0, 6, 0, 0, 0xc8, 0x42, 0, 0]), 7.0, mut cut) == 1
+    assert cut[0].current == .Some(100.0) && cut[0].shield is .None
+}
+
+test "a shield grows, wears off and is a share of the maximum health" {
+    let vitals: Vec<Vital> = [
+        Vital { time: 1.0, unit: 5, current: .Some(500.0), maximum: .Some(500.0) },
+        Vital { time: 2.0, unit: 5, current: .None, maximum: .None, shield: .Some(100.0) },
+        Vital { time: 2.5, unit: 6, current: .None, maximum: .None, shield: .Some(900.0) },
+        Vital { time: 3.0, unit: 5, current: .None, maximum: .None, magic: .Some(50.0) },
+        Vital { time: 4.0, unit: 5, current: .Some(400.0), maximum: .None },
+        Vital { time: 5.0, unit: 5, current: .None, maximum: .None, shield: .Some(0.0), magic: .Some(0.0) },
+    ]
+    let all = guards(vitals, 5)
+    assert all.len() == 3 && all[0].time == 2.0 && all[0].amount == 100.0 && all[0].share == 0.2
+    assert all[1].time == 3.0 && all[1].amount == 150.0 && all[2].time == 5.0 && all[2].amount == 0.0
+    assert guards(vitals, 7).is_empty()
+}
