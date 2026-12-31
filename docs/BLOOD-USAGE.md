@@ -85,7 +85,7 @@ $player = 'Example#TEST'
   text if the replay is untrusted. A spreadsheet may evaluate formula-like
   text even when quoted.
 
-Except for `transport`, `deaths`, `vision` and `positions`, the reader opens each file once and reads only the 15-byte prefix, version,
+Except for `transport`, `deaths`, `vision`, `positions` and `wards`, the reader opens each file once and reads only the 15-byte prefix, version,
 four-byte trailer and footer. The limits are 256 MiB per file, 4 MiB per
 footer, 64 players and JSON depth 128. Directory commands examine up to
 1,024 entries without recursion and accept 1–64 regular files with a
@@ -213,6 +213,28 @@ A movement packet that does not read to its last byte, leaves the map or makes t
 champions jump around gives exit 1 and no output.
 [The study](research/16.24-positions.md) has the evidence and limits.
 
+## Wards
+
+```powershell
+& $exe wards $file
+```
+
+Lists every ward in the order they were placed. Builds, limits and first checks are
+the same as for `deaths`. Added in v0.5.0.
+
+| Field | Meaning |
+|---|---|
+| `players` | `slot`, `champion` and `team` |
+| `placedMs`, `endedMs` | Game times. `endedMs` is `null` if no end was seen |
+| `owner` | Slot of the player who placed it |
+| `kind` | `YellowTrinket`, `SightWard`, `BlueTrinket` or `JammerDevice`, which is the control ward |
+| `x`, `z` | Place in map units, as in `positions` |
+
+Before printing, the wards and control wards of every player are compared with the
+scoreboard. A difference gives exit 1, `Conflict` and no output. The output does
+not say who destroyed a ward. [The study](research/16.24-wards.md) has the evidence
+and limits.
+
 ## Rename copies
 
 ```powershell
@@ -258,6 +280,7 @@ python -I scripts/research/transport_diff.py "$out\rofl.exe" --corpus $corpus $l
 python -I scripts/research/deaths_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 python -I scripts/research/vision_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 python -I scripts/research/positions_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
+python -I scripts/research/wards_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 Push-Location blood
 blood build replay.bench.main --release -o "$out\rofl-bench.exe"
 Pop-Location
@@ -295,9 +318,9 @@ a loaded host took up to 2.9 seconds. The timing drivers keep their own limits.
 
 Windows x64 verification used Blood 0.0.28 (#905363dd, store #b6a0044a).
 Check and all three release builds passed. Lint reported zero findings and
-all 17 Blood tests passed, one of them also over 500 generated seeds. All 41
+all 17 Blood tests passed, one of them also over 500 generated seeds. All 46
 release process tests passed, seven of them for transport, six for deaths, four
-for vision and five for positions. The metadata tests
+for vision, five for positions and five for wards. The metadata tests
 include 960 truncations, invalid Unicode and JSON, dates in filenames, path and
 directory limits, locked files, hard links, junctions, four competing
 apply processes and a late collision after 15 moves.

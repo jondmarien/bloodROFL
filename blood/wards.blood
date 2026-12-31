@@ -1,0 +1,190 @@
+namespace replay
+
+// Wards on 16.24, from packet 1248 that creates every unit. How the names, the
+// owner byte and the table were proved: docs/research/16.24-wards.md
+// Never extend this to another build without the same evidence.
+
+// Plain byte for each hidden byte of the coordinates.
+priv const PLACE: [u8; 256] = [
+    0x7b, 0x7d, 0x7f, 0x79, 0x73, 0x75, 0x77, 0x71, 0x0b, 0x0d, 0x0f, 0x09, 0x03, 0x05, 0x07, 0x01,
+    0x1b, 0x1d, 0x1f, 0x19, 0x13, 0x15, 0x17, 0x11, 0x2b, 0x2d, 0x2f, 0x29, 0x23, 0x25, 0x27, 0x21,
+    0x3b, 0x3d, 0x3f, 0x39, 0x33, 0x35, 0x37, 0x31, 0xca, 0xcc, 0xce, 0xc8, 0xc2, 0xc4, 0xc6, 0xc0,
+    0xda, 0xdc, 0xde, 0xd8, 0xd2, 0xd4, 0xd6, 0xd0, 0xea, 0xec, 0xee, 0xe8, 0xe2, 0xe4, 0xe6, 0xe0,
+    0xfa, 0xfc, 0xfe, 0xf8, 0xf2, 0xf4, 0xf6, 0xf0, 0x8a, 0x8c, 0x8e, 0x88, 0x82, 0x84, 0x86, 0x80,
+    0x9a, 0x9c, 0x9e, 0x98, 0x92, 0x94, 0x96, 0x90, 0xaa, 0xac, 0xae, 0xa8, 0xa2, 0xa4, 0xa6, 0xa0,
+    0xba, 0xbc, 0xbe, 0xb8, 0xb2, 0xb4, 0xb6, 0xb0, 0x4a, 0x4c, 0x4e, 0x48, 0x42, 0x44, 0x46, 0x40,
+    0x5a, 0x5c, 0x5e, 0x58, 0x52, 0x54, 0x56, 0x50, 0x6a, 0x6c, 0x6e, 0x68, 0x62, 0x64, 0x66, 0x60,
+    0x7a, 0x7c, 0x7e, 0x78, 0x72, 0x74, 0x76, 0x70, 0x0a, 0x0c, 0x0e, 0x08, 0x02, 0x04, 0x06, 0x00,
+    0x1a, 0x1c, 0x1e, 0x18, 0x12, 0x14, 0x16, 0x10, 0x2a, 0x2c, 0x2e, 0x28, 0x22, 0x24, 0x26, 0x20,
+    0x3a, 0x3c, 0x3e, 0x38, 0x32, 0x34, 0x36, 0x30, 0xcd, 0xcf, 0xc9, 0xcb, 0xc5, 0xc7, 0xc1, 0xc3,
+    0xdd, 0xdf, 0xd9, 0xdb, 0xd5, 0xd7, 0xd1, 0xd3, 0xed, 0xef, 0xe9, 0xeb, 0xe5, 0xe7, 0xe1, 0xe3,
+    0xfd, 0xff, 0xf9, 0xfb, 0xf5, 0xf7, 0xf1, 0xf3, 0x8d, 0x8f, 0x89, 0x8b, 0x85, 0x87, 0x81, 0x83,
+    0x9d, 0x9f, 0x99, 0x9b, 0x95, 0x97, 0x91, 0x93, 0xad, 0xaf, 0xa9, 0xab, 0xa5, 0xa7, 0xa1, 0xa3,
+    0xbd, 0xbf, 0xb9, 0xbb, 0xb5, 0xb7, 0xb1, 0xb3, 0x4d, 0x4f, 0x49, 0x4b, 0x45, 0x47, 0x41, 0x43,
+    0x5d, 0x5f, 0x59, 0x5b, 0x55, 0x57, 0x51, 0x53, 0x6d, 0x6f, 0x69, 0x6b, 0x65, 0x67, 0x61, 0x63,
+]
+
+// Owner byte of slots 0 to 9 when the champion ids start at 0x40000151.
+priv const OWNER: [u8; 10] = [0x84, 0x82, 0x86, 0x88, 0x94, 0x92, 0x96, 0x80, 0x8c, 0x8a]
+
+// Most wards and remains seen in one replay: 571.
+priv const MAX_SPAWNS: u64 = 16384
+
+// `kind` is a ward type, or empty for what a dead ward leaves behind.
+priv struct Spawn {
+    time: f64
+    kind: str
+    owner: u8
+    x: f64
+    z: f64
+}
+
+priv fn nibble(b: u8) -> u8 {
+    if b >= 'a' { b - 'a' + 10 } else { b - '0' }
+}
+
+priv fn named(payload: [u8], hex: str) -> bool {
+    let n = hex.len() / 2
+    if payload.len() < 8 + n { return false }
+    for i in 0..n {
+        if payload[8 + i] != nibble(hex.byte(2 * i)) * 16 + nibble(hex.byte(2 * i + 1)) { return false }
+    }
+    true
+}
+
+// The game writes a name in one of three ways at random: as it is, reversed, or
+// taking letters from both ends in turn. Each way has its own letter table.
+priv fn ward_kind(payload: [u8]) -> Option<str> {
+    if named(payload, "a52daeae67e256c65b70062d53") || named(payload, "e5b746fc5a1c1204873939b70e") ||
+       named(payload, "e0b4e8e8f53bf53906901ca8bf") { return .Some("YellowTrinket") }
+    if named(payload, "a25bd0e353cae4c628") || named(payload, "ab1cf202e56ea75a3b") ||
+       named(payload, "18f190a8238b8c2bb4") { return .Some("SightWard") }
+    if named(payload, "d5aee82d56c65b70062d53") || named(payload, "e5b746fc5a1c12b7f539de") ||
+       named(payload, "a4b4f5e87f3be839bf90a8") { return .Some("BlueTrinket") }
+    if named(payload, "7be49d9d2dc6ef2de65b3d2d") || named(payload, "b7db5a84b7d21cb73d3df259") ||
+       named(payload, "dde88b5bcb90cb43e8e8a863") { return .Some("JammerDevice") }
+    if named(payload, "a269562d4e53bfcae4c6283c67c63b4e2d") || named(payload, "b719301c876bab1cf20269e519b7120b3b") ||
+       named(payload, "18e85886bfc9e8a88606b45a2cf12ba88b") { return .Some("") }
+    .None
+}
+
+priv fn coordinate(payload: [u8], start: u64) -> f64 {
+    let plain: Vec<u8> = []
+    for i in 0..4 { plain.push(PLACE[payload[start + i].to_u64()]) }
+    std.f32.from_bits(std.bytes.load_u32_le(plain, 0)).to_f64()
+}
+
+priv fn keep_spawn(mut spawns: Vec<Spawn>, payload: [u8], time: f64, at: u64) fails { Fault } {
+    let .Some(kind) = ward_kind(payload) else { return }
+    let n = payload.len()
+    if n < 36 { fail at_byte(.Unsupported, "ward", at) }
+    if spawns.len() >= MAX_SPAWNS { fail problem(.Limit, "wards") }
+    let x = coordinate(payload, n - 12)
+    let z = coordinate(payload, n - 8)
+    if !(x >= -120.0 && x <= 15120.0 && z >= -120.0 && z <= 15120.0) { fail at_byte(.Unsupported, "ward-place", at) }
+    spawns.push(Spawn { time, kind, owner: payload[n - 19], x, z })
+}
+
+@derive(std.Json)
+priv struct Ward {
+    placedMs: u64
+    endedMs: Option<u64> = .None
+    owner: u64
+    kind: str
+    x: i64
+    z: i64
+}
+
+@derive(std.Json)
+priv struct Placer {
+    slot: u64
+    champion: str
+    team: u64
+}
+
+@derive(std.Json)
+priv struct WardReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Placer>> = .None
+    wards: Option<Vec<Ward>> = .None
+}
+
+priv fn owner_slot(byte: u8, base: u32) -> Option<u64> {
+    if base != 0x40000151 { return .None }
+    for i in 0..10 {
+        if OWNER[i] == byte { return .Some(i) }
+    }
+    .None
+}
+
+// Remains end the nearest standing ward of the same owner. Some wards leave two
+// at once, and some remains name no owner. Those repeat others and are skipped.
+priv fn ward_lives(spawns: Vec<Spawn>, base: u32) -> Vec<Ward> fails { Fault } {
+    let wards: Vec<Ward> = []
+    let places: Vec<Point> = []
+    for s in spawns {
+        let now = to_ms(s.time)
+        let slot = owner_slot(s.owner, base)
+        if !s.kind.is_empty() {
+            let .Some(owner) = slot else { fail problem(.Unsupported, "ward-owner") }
+            wards.push(Ward { placedMs: now, owner, kind: s.kind.clone(), x: whole(s.x), z: whole(s.z) })
+            places.push(Point { x: s.x, z: s.z })
+            continue
+        }
+        let .Some(owner) = slot else { continue }
+        let near: Option<u64> = .None
+        let least: f64 = 300.0
+        let repeated = false
+        for i in 0..wards.len() {
+            if wards[i].owner != owner { continue }
+            if wards[i].endedMs is .Some(end) {
+                if end == now { repeated = true }
+                continue
+            }
+            let x = places[i].x - s.x
+            let z = places[i].z - s.z
+            let gap = std.f64.sqrt(x * x + z * z)
+            if gap < least {
+                least = gap
+                near = .Some(i)
+            }
+        }
+        if !repeated && near is .Some(i) { wards[i].endedMs = .Some(now) }
+    }
+    move wards
+}
+
+// The scoreboard counts the wards of each player, and control wards apart.
+priv fn check_wards(stats: str, wards: Vec<Ward>) fails { Fault, std.json.Bad } {
+    let slot: u64 = 0
+    for fields in entries(stats)? {
+        let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() }
+        let all: u64 = 0
+        let control: u64 = 0
+        for w in wards {
+            if w.owner != slot { continue }
+            all += 1
+            if w.kind == "JammerDevice" { control += 1 }
+        }
+        if all != number(m, "WARD_PLACED")? || control != number(m, "WARD_PLACED_DETECTOR")? {
+            fail problem(.Conflict, "ward-count")
+        }
+        slot += 1
+    }
+}
+
+priv fn wards(path: str) -> WardReport needs { Win } fails { Fault } {
+    let s = study(path, Events { want_marks: true, want_spawns: true })?
+    let .Some(base) = s.base else { return WardReport { version: s.version.clone() } }
+    let all = ward_lives(s.events.spawns, base)?
+    check_wards(s.stats, all) catch {
+        std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
+        _ => ?,
+    }
+    let players: Vec<Placer> = []
+    for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
+    WardReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), wards: .Some(move all) }
+}

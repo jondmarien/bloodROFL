@@ -58,7 +58,7 @@ priv fn used(key: str) -> bool {
         "ITEM0" | "ITEM1" | "ITEM2" | "ITEM3" | "ITEM4" | "ITEM5" | "ITEM6" |
         "BARON_KILLS" | "DRAGON_KILLS" | "ELDER_DRAGON_KILLS" | "RIFT_HERALD_KILLS" |
         "HORDE_KILLS" | "TURRETS_KILLED" | "BARRACKS_KILLED" | "HQ_KILLED" |
-        "OBJECTIVES_STOLEN" => true,
+        "OBJECTIVES_STOLEN" | "WARD_PLACED" | "WARD_PLACED_DETECTOR" => true,
         _ => false,
     }
 }

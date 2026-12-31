@@ -22,8 +22,10 @@ priv const MAX_MARKS: u64 = 65536
 priv struct Events {
     want_marks: bool = false
     want_legs: bool = false
+    want_spawns: bool = false
     marks: Vec<Mark> = []
     legs: Vec<Leg> = []
+    spawns: Vec<Spawn> = []
 }
 
 priv fn keep_mark(mut marks: Vec<Mark>, time: f64, packet: u16, param: u32, payload: [u8]) {
@@ -137,13 +139,13 @@ priv struct Study {
     duration: u64 = 0
     base: Option<u32> = .None
     people: Vec<Fighter> = []
-    marks: Vec<Mark> = []
-    legs: Vec<Leg> = []
+    stats: str = ""
+    events: Events = Events {}
     falls: Vec<Fall> = []
     unnamed: u64 = 0
 }
 
-priv fn study(path: str, want_legs: bool) -> Study needs { Win } fails { Fault } {
+priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } {
     let h = open_file(path, false, false)?
     defer close_file(h)
     let f = load(h, "")?
@@ -156,13 +158,12 @@ priv fn study(path: str, want_legs: bool) -> Study needs { Win } fails { Fault }
         _ => ?,
     }
     if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
-    let events = Events { want_marks: true, want_legs }
+    let events = Events { want_marks: true, want_legs: wanted.want_legs, want_spawns: wanted.want_spawns }
     let _ = walk(h, f, m, adapter(f.version)?, mut events)?
-    let Events { marks, legs, .. } = move events
-    if marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }
+    if events.marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }
     let first: Option<u32> = .None
     let falls: Vec<Fall> = []
-    for d in marks {
+    for d in events.marks {
         if d.packet != 197 { continue }
         if first is .None { first = .Some(roster_base(d.param) ?? 0) }
         let base = first ?? 0
@@ -173,12 +174,12 @@ priv fn study(path: str, want_legs: bool) -> Study needs { Win } fails { Fault }
     let unnamed = verify(people, falls)?
     Study {
         version: f.version.clone(), known: true, duration: m.duration, base: first,
-        people: move people, marks: move marks, legs: move legs, falls: move falls, unnamed,
+        people: move people, stats: stats.clone(), events: move events, falls: move falls, unnamed,
     }
 }
 
 priv fn deaths(path: str) -> DeathReport needs { Win } fails { Fault } {
-    let s = study(path, false)?
+    let s = study(path, Events {})?
     if !s.known { return DeathReport { version: s.version.clone() } }
     DeathReport {
         version: s.version.clone(), timeline: "ok", unnamedKills: s.unnamed,

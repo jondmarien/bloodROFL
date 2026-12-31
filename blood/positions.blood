@@ -180,11 +180,11 @@ priv struct PositionReport {
 // One position per second. A death hides the champion until its next update.
 priv fn track(s: Study, slot: u64, unit: u32) -> Track {
     let own: Vec<u64> = []
-    for i in 0..s.legs.len() {
-        if s.legs[i].unit == unit { own.push(i) }
+    for i in 0..s.events.legs.len() {
+        if s.events.legs[i].unit == unit { own.push(i) }
     }
     let died: Vec<f64> = []
-    for m in s.marks {
+    for m in s.events.marks {
         if m.packet == 197 && m.param == unit { died.push(m.time) }
     }
     let positions: Vec<Option<Vec<i64>>> = []
@@ -192,12 +192,12 @@ priv fn track(s: Study, slot: u64, unit: u32) -> Track {
     let deaths: u64 = 0
     for second in 0..s.duration / 1000 + 1 {
         let now = second.to_f64()
-        while next < own.len() && s.legs[own[next]].time <= now { next += 1 }
+        while next < own.len() && s.events.legs[own[next]].time <= now { next += 1 }
         while deaths < died.len() && died[deaths] <= now { deaths += 1 }
-        if next == 0 || (deaths > 0 && died[deaths - 1] >= s.legs[own[next - 1]].time) {
+        if next == 0 || (deaths > 0 && died[deaths - 1] >= s.events.legs[own[next - 1]].time) {
             positions.push(.None)
         } else {
-            let p = walked(s.legs[own[next - 1]], now)
+            let p = walked(s.events.legs[own[next - 1]], now)
             positions.push(.Some([whole(p.x), whole(p.z)]))
         }
     }
@@ -211,12 +211,12 @@ priv fn check_motion(s: Study, base: u32) fails { Fault } {
     let last: Vec<Option<u64>> = Vec.filled(10, .None)
     let total: u64 = 0
     let far: u64 = 0
-    for i in 0..s.legs.len() {
-        let leg = s.legs[i]
+    for i in 0..s.events.legs.len() {
+        let leg = s.events.legs[i]
         if leg.unit < base || leg.unit - base > 9 { continue }
         let slot = (leg.unit - base).to_u64()
         if last[slot] is .Some(j) {
-            let p = walked(s.legs[j], leg.time)
+            let p = walked(s.events.legs[j], leg.time)
             let x = p.x - leg.points[0].x
             let z = p.z - leg.points[0].z
             total += 1
@@ -228,7 +228,7 @@ priv fn check_motion(s: Study, base: u32) fails { Fault } {
 }
 
 priv fn positions(path: str) -> PositionReport needs { Win } fails { Fault } {
-    let s = study(path, true)?
+    let s = study(path, Events { want_legs: true })?
     let .Some(base) = s.base else { return PositionReport { version: s.version.clone() } }
     // Blocks beyond this time are refused, so a longer game is a false length.
     if s.duration > 4096000 { fail problem(.Limit, "duration") }

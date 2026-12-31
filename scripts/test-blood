@@ -217,8 +217,9 @@ class Feed(unittest.TestCase):
 
     # Each death is (seconds, victim, killer) with None for no champion.
     def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10,
-             sights=(), moves=()):
+             sights=(), moves=(), spawns=(), extra=None):
         events = [(time, 666, 0, payload) for time, payload in moves]
+        events += [(time, 1248, 0x40000500, payload) for time, payload in spawns]
         for time, victim, killer in deaths:
             end = tail or (b"\x5e\x1a" if killer is None else KILLERS[base][killer:killer+1]
                            + (b"\x10" if base == 0x40000151 else b""))
@@ -233,7 +234,7 @@ class Feed(unittest.TestCase):
         self.people = [PERSON | dict(
             SKIN=f"Hero{i}", TEAM="100" if i < 5 else "200",
             CHAMPIONS_KILLED=str((kills or {}).get(i, sum(k == i for _, _, k in deaths))),
-            NUM_DEATHS=str((dead or {}).get(i, sum(v == i for _, v, _ in deaths)))) for i in range(count)]
+            NUM_DEATHS=str((dead or {}).get(i, sum(v == i for _, v, _ in deaths)))) | (extra[i] if extra else {}) for i in range(count)]
         return make(self.people, records=record(1, stream, body, b"\x04"), version=version,
                     lastGameChunkId=int(stream != 2), lastKeyFrameId=int(stream == 2), gameLength=95000)
 
@@ -301,7 +302,8 @@ class TestDeaths(Feed):
     def test_usage(self):
         for args in (["deaths"], ["deaths", self.file, "x"], ["deaths", self.file],
                      ["vision"], ["vision", self.file, "x"], ["vision", self.file],
-                     ["positions"], ["positions", self.file, "x"], ["positions", self.file]):
+                     ["positions"], ["positions", self.file, "x"], ["positions", self.file],
+                     ["wards"], ["wards", self.file, "x"], ["wards", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
@@ -434,6 +436,89 @@ class TestPositions(Feed):
             self.COMMAND = command
             report = self.call(self.FEED, moves=[(1, b"junk")])
             self.assertEqual(report.get("timeline", report.get("transport")), "ok")
+
+
+# Hidden bytes in unit spawns. Evidence: docs/research/16.24-wards.md
+WARDS = {
+    "YellowTrinket": ("a52daeae67e256c65b70062d53", "e5b746fc5a1c1204873939b70e", "e0b4e8e8f53bf53906901ca8bf"),
+    "SightWard": ("a25bd0e353cae4c628", "ab1cf202e56ea75a3b", "18f190a8238b8c2bb4"),
+    "BlueTrinket": ("d5aee82d56c65b70062d53", "e5b746fc5a1c12b7f539de", "a4b4f5e87f3be839bf90a8"),
+    "JammerDevice": ("7be49d9d2dc6ef2de65b3d2d", "b7db5a84b7d21cb73d3df259", "dde88b5bcb90cb43e8e8a863"),
+    None: ("a269562d4e53bfcae4c6283c67c63b4e2d", "b719301c876bab1cf20269e519b7120b3b", "18e85886bfc9e8a88606b45a2cf12ba88b"),
+}
+OWNERS = bytes.fromhex("8482868894929680" "8c8a")
+SPAWN = bytes.fromhex(
+    "7b7d7f79737577710b0d0f09030507011b1d1f19131517112b2d2f2923252721"
+    "3b3d3f3933353731cacccec8c2c4c6c0dadcded8d2d4d6d0eaeceee8e2e4e6e0"
+    "fafcfef8f2f4f6f08a8c8e88828486809a9c9e9892949690aaacaea8a2a4a6a0"
+    "babcbeb8b2b4b6b04a4c4e48424446405a5c5e58525456506a6c6e6862646660"
+    "7a7c7e78727476700a0c0e08020406001a1c1e18121416102a2c2e2822242620"
+    "3a3c3e3832343630cdcfc9cbc5c7c1c3dddfd9dbd5d7d1d3edefe9ebe5e7e1e3"
+    "fdfff9fbf5f7f1f38d8f898b858781839d9f999b95979193adafa9aba5a7a1a3"
+    "bdbfb9bbb5b7b1b34d4f494b454741435d5f595b555751536d6f696b65676163")
+SPAWN_HIDE = bytes(SPAWN.index(i) for i in range(256))
+
+
+def spawn(name, owner, x, z, form=0):
+    owner = OWNERS[owner] if owner is not None else 0x7e
+    return b"\0" * 8 + bytes.fromhex(WARDS[name][form]) + b"\0" * 9 + bytes([owner]) + b"\0" * 6 + pack("<ff", x, z).translate(SPAWN_HIDE) + b"\0" * 4
+
+
+class TestWards(Feed):
+    COMMAND = "wards"
+
+    def wards(self, *spawns, control=None, **fields):
+        placed = [sum(o == s and n is not None for _, n, o, *_ in spawns) for s in range(10)]
+        jammers = [sum(o == s and n == "JammerDevice" for _, n, o, *_ in spawns) for s in range(10)]
+        extra = [dict(WARD_PLACED=str(placed[s]), WARD_PLACED_DETECTOR=str((control or jammers)[s])) for s in range(10)]
+        return self.call(self.FEED, spawns=[(time, spawn(*rest)) for time, *rest in spawns], extra=fields.pop("extra", extra), **fields)
+
+    def test_lives(self):
+        report = self.wards(
+            (10, "YellowTrinket", 0, 1000.4, 2000.6, 0), (11, "SightWard", 9, 5000, 6000, 1), (12, "BlueTrinket", 9, 5100, 6000, 2),
+            (13, "JammerDevice", 0, 1200, 2000, 1), (20, None, 0, 1195, 2000, 2), (20, None, 0, 1000, 2000, 0),
+            (21, None, None, 5000, 6000), (22, None, 9, 5080, 6000, 1), (23, None, 9, 5400, 6000), (24, "YellowTrinket", 0, 1000, 2000, 2))
+        self.assertEqual([p["slot"] for p in report["players"]], list(range(10)))
+        self.assertEqual((report["timeline"], report["wards"]), ("ok", [
+            dict(placedMs=10000, endedMs=None, owner=0, kind="YellowTrinket", x=1000, z=2001),
+            dict(placedMs=11000, endedMs=None, owner=9, kind="SightWard", x=5000, z=6000),
+            dict(placedMs=12000, endedMs=22000, owner=9, kind="BlueTrinket", x=5100, z=6000),
+            dict(placedMs=13000, endedMs=20000, owner=0, kind="JammerDevice", x=1200, z=2000),
+            dict(placedMs=24000, endedMs=None, owner=0, kind="YellowTrinket", x=1000, z=2000)]))
+
+    def test_every_name_and_owner(self):
+        rows = [(10 + i, name, i % 10, 100 * i, 7, form) for i, (name, form) in enumerate(
+            (n, f) for n in WARDS if n for f in range(3))]
+        self.assertEqual([(w["kind"], w["owner"], w["x"]) for w in self.wards(*rows)["wards"]], [(n, o, x) for _, n, o, x, *_ in rows])
+
+    def test_other_units(self):
+        junk = [(5, b""), (5, b"\0" * 12), (6, spawn("SightWard", 1, 5, 5)[:20]), (7, b"\0" * 8 + b"SRU_Minion" + b"\0" * 40)]
+        none = [dict(WARD_PLACED="0", WARD_PLACED_DETECTOR="0")] * 10
+        self.assertEqual(self.call(self.FEED, spawns=junk[:2] + junk[3:], extra=none)["wards"], [])
+        self.assertIn(b"stage=ward", self.call(self.FEED, spawns=junk, extra=none))
+
+    def test_refusals(self):
+        one = (10, "SightWard", 3, 100, 100)
+        def refuse(stage, *args, **fields):
+            result = self.wards(*args, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"stage=" + stage, result)
+        zero = [dict(WARD_PLACED="0", WARD_PLACED_DETECTOR="0")] * 10
+        refuse(b"ward-count", one, extra=zero)
+        refuse(b"ward-count", extra=[dict(WARD_PLACED="1", WARD_PLACED_DETECTOR="0")] + zero[1:])
+        refuse(b"ward-count", one, control=[0, 0, 0, 1] + [0] * 6)
+        refuse(b"ward-owner", (10, "SightWard", None, 100, 100))
+        refuse(b"ward-place", (10, "SightWard", 3, 20000, 100))
+        refuse(b"ward-place", (10, "SightWard", 3, float("nan"), 100))
+        refuse(b"scoreboard", one, extra=[{}] * 10)
+        # The owner table was learned with one of the two rosters only.
+        refuse(b"ward-owner", one, base=0x4000003d)
+        self.assertEqual(self.wards(base=0x4000003d)["wards"], [])
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["players"], report["wards"]), ("unverified", None, None))
 
 
 class TestLinkage(unittest.TestCase):
