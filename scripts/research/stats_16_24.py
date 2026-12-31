@@ -36,6 +36,70 @@ SUMS = {
     "TOTAL_DAMAGE_TAKEN": ("PHYSICAL_DAMAGE_TAKEN", "MAGIC_DAMAGE_TAKEN", "TRUE_DAMAGE_TAKEN"),
 }
 
+# Name of each field in the output of `rofl.exe stats`.
+NAMES = dict(line.split() for line in """\
+LAST_TAKEDOWN_TIME lastTakedownTime
+NEED_VISION_PINGS needVisionPings
+ENEMY_VISION_PINGS enemyVisionPings
+ALL_IN_PINGS allInPings
+ENEMY_MISSING_PINGS enemyMissingPings
+ASSIST_ME_PINGS assistMePings
+ON_MY_WAY_PINGS onMyWayPings
+RETREAT_PINGS retreatPings
+GET_BACK_PINGS getBackPings
+COMMAND_PINGS commandPings
+TIME_CCING_OTHERS timeCcingOthers
+TOTAL_TIME_SPENT_DEAD timeSpentDead
+LONGEST_TIME_SPENT_LIVING longestTimeSpentLiving
+TOTAL_UNITS_HEALED unitsHealed
+TOTAL_HEAL heal
+TOTAL_TIME_CROWD_CONTROL_DEALT_TO_CHAMPIONS timeCrowdControlDealtToChampions
+TOTAL_TIME_CROWD_CONTROL_DEALT timeCrowdControlDealt
+LARGEST_CRITICAL_STRIKE largestCriticalStrike
+LARGEST_ABILITY_DAMAGE largestAbilityDamage
+LARGEST_ATTACK_DAMAGE largestAttackDamage
+TOTAL_DAMAGE_DEALT_TO_EPIC_MONSTERS damageToEpicMonsters
+TOTAL_DAMAGE_DEALT_TO_OBJECTIVES damageToObjectives
+TOTAL_DAMAGE_SHIELDED_ON_TEAMMATES damageShieldedOnTeammates
+TOTAL_DAMAGE_SELF_MITIGATED damageSelfMitigated
+TOTAL_DAMAGE_TAKEN_FROM_BUILDINGS damageTakenFromBuildings
+TOTAL_DAMAGE_TAKEN_FROM_CHAMPIONS damageTakenFromChampions
+TRUE_DAMAGE_TAKEN trueDamageTaken
+MAGIC_DAMAGE_TAKEN magicDamageTaken
+PHYSICAL_DAMAGE_TAKEN physicalDamageTaken
+TOTAL_DAMAGE_TAKEN damageTaken
+TRUE_DAMAGE_DEALT_TO_CHAMPIONS trueDamageToChampions
+MAGIC_DAMAGE_DEALT_TO_CHAMPIONS magicDamageToChampions
+PHYSICAL_DAMAGE_DEALT_TO_CHAMPIONS physicalDamageToChampions
+TOTAL_DAMAGE_DEALT_TO_CHAMPIONS damageToChampions
+TRUE_DAMAGE_DEALT_PLAYER trueDamageDealt
+MAGIC_DAMAGE_DEALT_PLAYER magicDamageDealt
+PHYSICAL_DAMAGE_DEALT_PLAYER physicalDamageDealt
+TOTAL_DAMAGE_DEALT damageDealt
+SUMMON_SPELL2_CAST summonerSpell2Casts
+SUMMON_SPELL1_CAST summonerSpell1Casts
+SPELL4_CAST spell4Casts
+SPELL3_CAST spell3Casts
+SPELL2_CAST spell2Casts
+SPELL1_CAST spell1Casts
+VISION_SCORE vision
+WARD_PLACED_DETECTOR controlWardsPlaced
+WARD_KILLED wardsKilled
+WARD_PLACED wardsPlaced
+CONSUMABLES_PURCHASED consumablesPurchased
+DRAGON_KILLS dragons
+TURRETS_KILLED turrets
+BARRACKS_TAKEDOWNS inhibitorTakedowns
+DOUBLE_KILLS doubleKills
+LARGEST_MULTI_KILL largestMultiKill
+KILLING_SPREES killingSprees
+LARGEST_KILLING_SPREE largestKillingSpree
+ASSISTS assists
+NUM_DEATHS deaths
+NEUTRAL_MINIONS_KILLED_ENEMY_JUNGLE monstersEnemyJungle
+NEUTRAL_MINIONS_KILLED_YOUR_JUNGLE monstersOwnJungle
+""".splitlines())
+
 
 def load(path):
     game = economy.load(path)
@@ -65,7 +129,7 @@ def main():
         if got != want:
             bad.append(name)
 
-    with ProcessPoolExecutor(3) as pool:
+    with ProcessPoolExecutor(2) as pool:
         games = [g for g in pool.map(load, [p for d in args.dirs for p in sorted(d.glob("*.rofl"))]) if g]
     check("16.24 replays", len(games), args.expect)
     people = [(i, p) for i, g in enumerate(games) for p in g["people"]]
@@ -154,7 +218,7 @@ def main():
     if args.exe:
         def run(command, g):
             return json.loads(subprocess.run([args.exe.resolve(), command, g["path"]], capture_output=True, timeout=60, check=True).stdout)
-        with ThreadPoolExecutor(3) as pool:
+        with ThreadPoolExecutor(2) as pool:
             falls = list(pool.map(lambda g: [(d["timeMs"] / 1000, d["victim"], d["killer"]) for d in run("deaths", g)["deaths"]], games))
             wards = list(pool.map(lambda g: run("wards", g)["wards"], games))
         def rebuilt(name, count):
@@ -164,16 +228,17 @@ def main():
         rebuilt("WARD_PLACED_DETECTOR", lambda i, s, t: sum(
             w["owner"] == s and w["kind"] == "JammerDevice" and w["placedMs"] <= t * 1000 for w in wards[i]))
         rebuilt("LARGEST_MULTI_KILL", lambda i, s, t: multikill([f for f in falls[i] if f[0] <= t], s))
-        # `stats` lists the proved fields by place. `economy` has six, and mission counters are left out.
-        ours = [at for at, n in sorted(proved.items()) if at not in (*economy.FIELDS.values(), economy.BOUGHT_AT) and not n.startswith("Missions_")]
-        with ThreadPoolExecutor(3) as pool:
+        # `stats` names each proved field. `economy` has six, and mission counters are left out.
+        ours = {at: n for at, n in sorted(proved.items()) if at not in (*economy.FIELDS.values(), economy.BOUGHT_AT) and not n.startswith("Missions_")}
+        check("names of these fields in the output", len(set(ours.values()) & set(NAMES)), len(NAMES))
+        with ThreadPoolExecutor(2) as pool:
             reports = list(pool.map(lambda g: run("stats", g), games))
         same = 0
         for i, r in enumerate(reports):
             mine = [(j, p) for j, (g, p) in enumerate(people) if g == i]
-            same += r["timeline"] == "ok" and all(
+            same += r["timeline"] == "ok" and r["durationMs"] == games[i]["end"] and all(
                 q["timesMs"] == [floor(t * 1000 + 0.5) for t in p["times"]]
-                and list(q["values"].values()) == [[floor(v) for v in tracks[at][j]] for at in ours] for (j, p), q in zip(mine, r["players"], strict=True))
+                and q["values"] == {NAMES[n]: [floor(v) for v in tracks[at][j]] for at, n in ours.items()} for (j, p), q in zip(mine, r["players"], strict=True))
         check(f"rofl.exe stats equal to these {len(ours)} fields", same, len(games))
         for j, (i, p) in enumerate(people):  # A best spree of 1 cannot be told from none.
             tracks[place["LARGEST_KILLING_SPREE"]][j] = [v * (v > 1) for v in track("LARGEST_KILLING_SPREE", j)]
