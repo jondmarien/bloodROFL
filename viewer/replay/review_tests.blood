@@ -1,0 +1,77 @@
+namespace replay
+
+test "a champion starts at level 1 with nothing, and seeking back takes everything back" {
+    let l = Ledger {
+        levels: [Rank { time: 90.0, level: 2 }, Rank { time: 180.0, level: 3 }],
+        score: [Standing { time: 100.0, kills: 1, deaths: 0, assists: 0 }, Standing { time: 200.0, kills: 1, deaths: 1, assists: 0 }],
+        purse: [Purse { time: 60.0, gold: 500, minions: 0 }, Purse { time: 120.0, gold: 900, minions: 11 }],
+        bag: .Some([Satchel { time: 15.0, slots: [.Some(1055), .Some(0), .None] }]),
+    }
+    assert l.level_at(500.0) == 3 && l.level_at(90.0) == 2 && l.level_at(0.0) == 1
+    assert l.score_at(500.0).deaths == 1 && l.score_at(199.0).deaths == 0 && l.score_at(99.0).kills == 0
+    assert l.purse_at(59.0) is .None
+    let .Some(p) = l.purse_at(130.0) else { assert false }
+    assert p.gold == 900 && p.minions == 11
+    let .Some(early) = l.bag_at(14.0) else { assert false }
+    assert early.is_empty()
+    let .Some(b) = l.bag_at(15.0) else { assert false }
+    assert b.len() == 3 && b[0] == .Some(1055) && b[1] == .Some(0) && b[2] is .None
+}
+
+test "unresolved items are not an empty bag" {
+    let l = Ledger {}
+    assert l.bag_at(100.0) is .None && l.level_at(100.0) == 1 && l.score_at(100.0).kills == 0
+}
+
+test "kills and objectives are told in time order, by the team that gained them" {
+    let kills: Vec<Kill> = [Kill { timeMs: 5000, victim: 7, killer: .Some(1) }, Kill { timeMs: 9000, victim: 2 }]
+    let taken: Vec<Objective> = [
+        Objective { timeMs: 3000, kind: "dragon", element: .Some("Fire"), team: .Some(200), killer: .Some(8) },
+        Objective { timeMs: 7000, kind: "turret", lane: .Some("top"), tier: .Some("outer"), team: .Some(100) },
+        Objective { timeMs: 8000, kind: "riftHerald", taken: false },
+    ]
+    let all = events(kills, taken)
+    assert all.len() == 4
+    assert all[0].kind == "dragon" && all[0].what == "Fire" && all[0].team == 200 && all[0].who == .Some(8)
+    assert all[1].kind == "kill" && all[1].team == 100 && all[1].who == .Some(1) && all[1].victim == .Some(7)
+    assert all[2].kind == "turret" && all[2].what == "top outer" && all[2].who is .None
+    assert all[3].team == 200 && all[3].who is .None && all[3].time == 9.0
+}
+
+test "a game without a kill or an objective has no events" {
+    assert events([], []).is_empty()
+}
+
+test "a recall that is cut short ends with the first walk, a death, a new start or its time" {
+    let walk = Step { time: 13.0, speed: 300.0, points: [Point { x: 0.0, z: 0.0 }, Point { x: 9.0, z: 0.0 }] }
+    // The stop that comes with a recall has one point, and so does a mere update.
+    let stop = Step { time: 11.0, speed: 300.0, points: [Point { x: 0.0, z: 0.0 }] }
+    let a = Actor {
+        unit: 1, kind: "champion", name: "Ahri", team: 100, gone: 100.0, steps: [stop, walk], dead: [(42.0, 50.0)],
+    }
+    let starts: Vec<Recall> = [
+        Recall { slot: 0, startedMs: 10000, finishedMs: .None },
+        Recall { slot: 1, startedMs: 11000, finishedMs: .None },
+        Recall { slot: 0, startedMs: 20000, finishedMs: .None },
+        Recall { slot: 0, startedMs: 22000, finishedMs: .Some(30000) },
+        Recall { slot: 0, startedMs: 40000, finishedMs: .None },
+        Recall { slot: 0, startedMs: 60000, finishedMs: .None },
+    ]
+    let all = channels_of(starts, 0, a)
+    assert all.len() == 5
+    assert all[0].from == 10.0 && all[0].to == 13.0 && !all[0].done
+    assert all[1].to == 22.0 && !all[1].done
+    assert all[2].from == 22.0 && all[2].to == 30.0 && all[2].done
+    assert all[3].to == 42.0 && all[4].to == 68.0
+}
+test "the lead is the gold of blue less that of red" {
+    let books: Vec<Ledger> = []
+    for slot in 0u64..10 {
+        books.push(Ledger { purse: [Purse { time: 60.0, gold: 500, minions: 0 }, Purse { time: 120.0, gold: if slot == 7 { 900 } else { 600 }, minions: 0 }] })
+    }
+    let all = lead_of(books)
+    assert all.len() == 3 && all[1].1 == 0.0 && all[2].0 == 120.0 && all[2].1 == -300.0
+    // If one champion was not counted there, the rest would look like a lead.
+    books[3].purse.truncate(1)
+    assert lead_of(books).len() == 2 && lead_of([]).len() == 1
+}

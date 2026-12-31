@@ -39,6 +39,13 @@ pub struct Film {
     health: Vec<Vec<Vigor>>
     buildings: Vec<Building>
     wards: Vec<Stake>
+    // Kills and objectives in time order.
+    events: Vec<Event> = []
+    // By slot, like the recalls.
+    ledgers: Vec<Ledger> = []
+    recalls: Vec<Vec<Recalling>> = []
+    // Gold of blue less that of red, by time.
+    lead: Vec<(f64, f64)> = []
     // Timelines that refused this replay, so what is missing can be said.
     refused: Vec<str>
 }
@@ -130,10 +137,10 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
     let kills: Vec<Kill> = []
     let tally = running_score(s) catch { Fault { .. } => {
         respawns = false
-        refused.push("respawns")
+        refused.push("score")
         ScoreReport { version: "" }
     } }
-    if tally.kills is .Some(all) { for k in all { kills.push(Kill { timeMs: k.timeMs, victim: k.victim, respawnMs: k.respawnMs }) } }
+    if tally.kills is .Some(all) { for k in all { kills.push(Kill { timeMs: k.timeMs, victim: k.victim, killer: k.killer, respawnMs: k.respawnMs }) } }
     for k in kills { cast[k.victim].dead.push((seconds(k.timeMs), if k.respawnMs is .Some(ms) { seconds(ms) } else { end })) }
     if !respawns { for f in s.falls { cast[f.victim].dead.push((seconds(f.timeMs), seconds(f.timeMs))) } }
     let vigor: Vec<Vec<Vigor>> = []
@@ -161,14 +168,32 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
             })
         }
     }
+    let taken = objectives(s) catch { Fault { .. } => {
+        refused.push("objectives")
+        ObjectiveReport { version: "" }
+    } }
+    let money = economy(s) catch { Fault { .. } => {
+        refused.push("economy")
+        EconomyReport { version: "", durationMs: 0 }
+    } }
+    let homes = recalls(s) catch { Fault { .. } => {
+        refused.push("recalls")
+        RecallReport { version: "" }
+    } }
+    let channels: Vec<Vec<Recalling>> = []
+    for i in 0..s.people.len() { channels.push(channels_of(homes.recalls ?? [], i, cast[i])) }
+    let books = ledgers(s, base, money, tally)
+    let lead = lead_of(books)
     Film {
         version: s.version.clone(), seconds: end, actors: move cast, health: move vigor,
-        buildings: buildings(s.events.notes), wards: move stakes, refused: move refused,
+        buildings: buildings(s.events.notes), wards: move stakes, events: events(kills, taken.objectives ?? []),
+        ledgers: move books, lead: move lead, recalls: move channels, refused: move refused,
     }
 }
 
 priv fn watch_match(path: str) -> Study needs { Win } fails { Fault } {
     study(local_path(path)?, Events {
         want_legs: true, want_paths: true, want_units: true, want_notes: true, want_spawns: true, want_health: true, want_score: true,
+        want_economy: true, want_snaps: true, want_channels: true,
     })?
 }

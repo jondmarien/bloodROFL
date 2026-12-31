@@ -46,3 +46,74 @@ test "the window draws a whole match without a screen" {
     let empty = Show { note: "This replay cannot be shown: Magic header" }
     assert w.step_with(empty, mut sh, ui.OutlineText {}, draw) is ui.engine.FrameKind.Rebuild { cause: _ }
 }
+priv fn reviewed() -> Show {
+    let actors: Vec<replay.Actor> = []
+    let ledgers: Vec<replay.Ledger> = []
+    for i in 0u64..10 {
+        actors.push(hero(i))
+        ledgers.push(if i == 9 { replay.Ledger {} } else {
+            replay.Ledger { bag: .Some([replay.Satchel { time: 1.0, slots: [.Some(1001), .Some(0), .None, .Some(999999)] }]) }
+        })
+    }
+    let f = replay.Film {
+        version: "x", seconds: 100.0, actors: move actors, health: [], buildings: [], wards: [], refused: [], ledgers: move ledgers,
+        events: [
+            replay.Event { time: 5.0, kind: "kill", team: 100, who: .Some(1), victim: .Some(7) },
+            replay.Event { time: 30.0, kind: "kill", team: 200, victim: .Some(2) },
+            replay.Event { time: 60.0, kind: "dragon", team: 200, what: "Fire" },
+            replay.Event { time: 70.0, kind: "turret", team: 100, what: "top outer" },
+        ],
+        recalls: [[replay.Recalling { from: 40.0, to: 48.0, done: true }, replay.Recalling { from: 50.0, to: 52.0, done: false }]],
+        lead: [(0.0, 0.0), (40.0, 2500.0), (80.0, -1200.0)],
+    }
+    let lines: Vec<str> = []
+    for e in f.events { lines.push(told(f, e)) }
+    Show { film: .Some(move f), lines: move lines, at: 50.0 }
+}
+test "events are told in words" {
+    let s = reviewed()
+    assert s.lines[0] == "Hero1 killed Hero7" && s.lines[1] == "Hero2 died"
+    assert s.lines[2] == "Red: Infernal dragon" && s.lines[3] == "Blue: top outer turret"
+    assert lead_in(65.0) == 55.0 && lead_in(4.0) == 0.0
+}
+
+test "the lead is told as it was last known" {
+    let s = reviewed()
+    let .Some(f) = s.film else { assert false }
+    assert ahead(f, 10.0).0 == "Gold is even" && ahead(f, 79.0).0 == "Blue leads by 2.5k" && ahead(f, 79.0).1 == "at 0:40"
+    assert ahead(f, 99.0).0 == "Red leads by 1.2k"
+}
+
+test "a recall fills up, one that is cut short does not get there" {
+    let s = reviewed()
+    let .Some(f) = s.film else { assert false }
+    assert homeward(f, 0, 44.0) == .Some(0.5) && homeward(f, 0, 48.0) is .None && homeward(f, 0, 51.0) == .Some(0.125)
+    assert homeward(f, 0, 52.0) is .None && homeward(f, 9, 44.0) is .None
+}
+
+test "items have names" {
+    assert item_name(1001) == .Some("Boots") && item_name(3031) == .Some("Infinity Edge") && item_name(5) is .None
+}
+
+test "the review tools draw in any window, with any selection" {
+    let sizes: [(f32, f32); 4] = [(1400.0, 920.0), (1100.0, 720.0), (640.0, 480.0), (200.0, 120.0)]
+    for size in sizes {
+        for slot in 0u64..11 {
+            let s = reviewed()
+            // The last champion has no known items, and slot 10 stands for no selection.
+            s.picked = if slot < 10 { .Some(slot) } else { .None }
+            let w = ui.Scene.open<Msg>(64, size.0, size.1)
+            let sh = ui.FakeShell {}
+            assert w.step_with(s, mut sh, ui.OutlineText {}, draw) is ui.engine.FrameKind.Rebuild { cause: _ }
+        }
+    }
+    let big = plan(ui.Size { w: 1400.0, h: 920.0 })
+    assert big.events && big.graph && big.side > 700.0
+    let tiny = plan(ui.Size { w: 640.0, h: 480.0 })
+    assert !tiny.events && !tiny.graph && tiny.side >= 300.0
+}
+test "the list of events follows the match until it is held" {
+    assert first_event(10, 9, 32, .None) == 0
+    assert first_event(100, 5, 30, .None) == 0 && first_event(100, 50, 30, .None) == 30 && first_event(100, 100, 30, .None) == 70
+    assert first_event(100, 50, 30, .Some(3.7)) == 3 && first_event(100, 50, 30, .Some(90.0)) == 70
+}

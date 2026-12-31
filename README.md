@@ -114,7 +114,7 @@ A `null` means that the field does not apply, that no champion is named, or that
 
 ## 🗺️ Match viewer (in development)
 
-`viewer/` is a separate Windows program that plays a 16.24 replay on a drawn map, without the game and without its art: champions with names and health, minion waves, monsters, buildings and wards. Space plays and pauses, the arrow keys jump ten seconds, and the slider goes anywhere. It is not part of a release yet, so [build it from source](docs/BLOOD-USAGE.md#match-viewer).
+`viewer/` is a separate Windows program that plays a 16.24 replay on a drawn map, without the game and without its art: champions with names and health, minion waves, monsters, buildings and wards. A ring fills up while a champion recalls. Beside the map are both teams with level, score and CS, the items of the champion you click, a list of every kill and objective that you can click to jump there, and a graph of the gold lead. Space plays and pauses, the arrow keys jump ten seconds, and the slider goes anywhere. It is not part of a release yet, so [build it from source](docs/BLOOD-USAGE.md#match-viewer).
 
 ## 🚀 Quick start
 

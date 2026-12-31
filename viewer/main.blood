@@ -2,10 +2,16 @@ namespace viewer
 
 // Plays a match from its replay file on a drawn map. Nothing here comes from the game's art.
 
-@derive(Copy, Eq) enum Msg { Tick, Play, Back, Ahead, Faster, Open, Seek(f32) }
+@derive(Copy, Eq) enum Msg { Tick, Play, Back, Ahead, Faster, Open, Seek(f32), Pick(u64), Jump(u64), Roll(f64) }
 
 struct Show {
     film: Option<replay.Film> = .None
+    // The events of the film in words.
+    lines: Vec<str> = []
+    // The slot of the champion whose items are shown.
+    picked: Option<u64> = .None
+    // The first event in the list after a turn of the wheel. Else the list follows the match.
+    held: Option<f64> = .None
     note: str = ""
     at: f64 = 0.0
     speed: f64 = 1.0
@@ -18,7 +24,7 @@ struct Show {
 }
 
 const WORLD: f32 = 15000.0
-const ROSTER: f32 = 230.0
+const ROSTER: f32 = 260.0
 
 fn blue() -> ui.Color { ui.Color.srgb(74, 144, 255, 1.0) }
 fn red() -> ui.Color { ui.Color.srgb(255, 92, 92, 1.0) }
@@ -133,6 +139,10 @@ fn heroes(f: replay.Film, at: f64, side: f32, mut c: ui.canvas.Ctx) {
         disc(mut c, p, 8.0, ink_of(f.actors[i].team))
         circle(mut c, p, 12.0, 3.0, dim())
         c.ring(p, 12.0, -1.5708, 4.7124, vigor(f, i, at).to_f32(), ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.srgb(88, 214, 120, 1.0) })
+        if homeward(f, i, at) is .Some(done) {
+            circle(mut c, p, 17.0, 3.0, dim())
+            c.ring(p, 17.0, -1.5708, 4.7124, done.to_f32(), ui.canvas.StrokeStyle { width: 3.0, ink: cyan() })
+        }
     }
 }
 
@@ -163,34 +173,11 @@ fn clock(at: f64) -> str {
     if r < 10 { "${s / 60}:0$r" } else { "${s / 60}:$r" }
 }
 
-// The two teams with health, or how long a dead champion still has to wait.
-fn roster(f: replay.Film, at: f64, mut v: ui.View<Msg>) {
-    for i in 0u64..10 {
-        if i == 5 { v.rect("gap", ui.Box { h: .Fixed(8.0) }) }
-        let a = f.actors[i]
-        let wait: f64 = -1.0
-        for d in a.dead { if at >= d.0 && at < d.1 { wait = d.1 - at } }
-        let share = if wait >= 0.0 { 0.0 } else { vigor(f, i, at) }
-        let name = v.style(ui.Style { color: .Some(if wait >= 0.0 { gray() } else { ink_of(a.team) }), font: ui.Font { size_pt: 13.0 } })
-        let small = v.style(ui.Style { color: .Some(gray()), font: ui.Font { size_pt: 12.0, tabular_digits: true } })
-        v.col_ix(i, ui.Box { gap: 3.0 }) { mut v =>
-            v.row("line", ui.Box { justify: .SpaceBetween }) { mut v =>
-                v.text("name", a.name, name)
-                v.text("state", if wait >= 0.0 { "back in ${wait.to_u64() + 1}" } else { "${(share * 100.0 + 0.5).to_u64()}%" }, small)
-            }
-            v.canvas("health", ui.Size { w: ROSTER, h: 5.0 }) { mut c, _ =>
-                let full = ROSTER - 5.0
-                c.line(ui.canvas.Pt.new(2.5, 2.5), ui.canvas.Pt.new(2.5 + full, 2.5), stroke(4.0, dim()))
-                if share > 0.0 { c.line(ui.canvas.Pt.new(2.5, 2.5), ui.canvas.Pt.new(2.5 + full * share.to_f32(), 2.5), stroke(4.0, ui.Color.srgb(88, 214, 120, 1.0))) }
-            }
-        }
-    }
-}
-
 fn draw(s: Show, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let size = v.vp()
-    let side = std.f32.max(300.0, std.f32.min(size.w - ROSTER - 60.0, size.h - 88.0))
+    let fit = plan(size)
+    let side = fit.side
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
     v.key(ui.KeyIn.Space, ui.Mods {}, .Play)
     v.key(ui.KeyIn.Left, ui.Mods {}, .Back)
@@ -210,8 +197,14 @@ fn draw(s: Show, mut v: ui.View<Msg>) {
                     v.canvas("heroes", all) { mut c, _ => heroes(f, s.at, side, mut c) }
                     names(f, s.at, side, mut v)
                 }
-                v.col("roster", ui.Box { w: .Fixed(ROSTER), gap: 10.0 }) { mut v => roster(f, s.at, mut v) }
-            }
+                v.scroll("side", ui.Box { w: .Fixed(ROSTER), h: .Fixed(side) }) { mut v =>
+                    v.col("players", ui.Box { gap: 3.0 }) { mut v => roster(f, s.picked, s.at, mut v) }
+                    v.col("details", ui.Box { gap: 2.0, pad: ui.Insets { left: 6.0, top: 12.0, right: 6.0, bottom: 0.0 } }) { mut v => details(f, s.picked, s.at, mut v) }
+                }
+                if fit.events {
+                    happenings(f, s.lines, s.held, s.at, side, mut v)
+                }            }
+            if fit.graph { graph(f, s.at, size.w - 32.0, mut v) }
             v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.button("back", "-10 s", .Back)
                 v.button("play", if s.playing { "Pause" } else { "Play" }, .Play)
@@ -236,6 +229,10 @@ fn load(mut s: Show, path: str) needs { replay.Win } {
     } }
     s.note = ""
     for name in film.refused { s.note.push(if s.note.is_empty() { "Not shown, because it did not add up: $name" } else { ", $name" }) }
+    s.lines = []
+    for e in film.events { s.lines.push("${clock(e.time)}  ${told(film, e)}") }
+    s.picked = .None
+    s.held = .None
     s.film = .Some(move film)
     s.at = 0.0
     s.last_ns = 0
@@ -244,6 +241,7 @@ fn load(mut s: Show, path: str) needs { replay.Win } {
 
 fn on(mut s: Show, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { replay.Win, ui.desktop.Host } {
     let end = if s.film is .Some(f) { f.seconds } else { 0.0 }
+    if msg is .Play || msg is .Back || msg is .Ahead || msg is .Seek(_) || msg is .Jump(_) { s.held = .None }
     match msg {
         .Tick => {
             let now = std.perf.now_ns()
@@ -266,6 +264,9 @@ fn on(mut s: Show, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { replay.Win, ui
         .Ahead => s.at = std.f64.min(s.at + 10.0, end)
         .Faster => s.speed = if s.speed >= 16.0 { 1.0 } else { s.speed * 2.0 }
         .Seek(x) => s.at = x.to_f64()
+        .Pick(slot) => s.picked = if s.picked == .Some(slot) { .None } else { .Some(slot) }
+        .Roll(row) => s.held = .Some(row)
+        .Jump(i) => if s.film is .Some(f) { s.at = lead_in(f.events[i].time) }
         .Open => {
             let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Open a replay"), allowed_extensions: ["rofl"] }) catch {
                 e => {
@@ -280,7 +281,7 @@ fn on(mut s: Show, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { replay.Win, ui
 
 // While it plays, a timer asks for the next frame.
 fn shell(s: Show, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    sh.window(ui.app.MAIN, "bloodROFL match viewer", 1080.0, 860.0)
+    sh.window(ui.app.MAIN, "bloodROFL match viewer", 1400.0, 920.0)
     if s.playing { sh.every("frame", std.time.millis(4), .Tick) }
 }
 

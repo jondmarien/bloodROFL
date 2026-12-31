@@ -405,8 +405,28 @@ E:\ROFL-X-Blood-work\viewer\rofl-viewer.exe 'QA-1.rofl'
 ```
 
 Without a file it starts with an Open button. It shows the builds and the kind of game that
-`objectives` supports. If health, wards or respawns of a replay do not add up, it says so and shows
-the rest. A champion can jump after a dash or teleport, and it is not known where spells land.
+`objectives` supports. If a timeline such as health, wards or economy does not add up for a replay,
+it says so and shows the rest.
+
+| Where | What it shows | What you can do |
+|---|---|---|
+| Map | Champions with a green ring for health and a cyan one while they recall | |
+| Teams | Level, kills / deaths / assists, CS, and health, `recalling` or the time until the respawn | Click a champion for its items and gold |
+| Events | Every kill and objective, gray if still to come | Click one to go to ten seconds before it. The wheel holds the list until you click or seek |
+| Graph | Gold earned by blue less that of red. Above the line blue leads | Click or drag to go there |
+| Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay |
+
+The events need a window at least 1,150 wide, and the graph one at least 700 high.
+
+What to know when reading it:
+
+- Gold and CS are known about once a minute, so the text says when the number is from.
+- An unfinished recall has no end in the file. Its ring stops when the champion walks, dies or starts
+  again, and after eight seconds at the latest. [The study](research/16.24-recalls.md) has the counts.
+- `Unknown item` is a slot that holds something whose id was not understood. If the inventory of a
+  champion could not be rebuilt to its final items, none is shown.
+- Item names come from Riot's public Data Dragon list. `scripts/item-names.py` makes the table.
+- A champion can jump after a dash or teleport, and it is not known where spells land.
 
 ## Rename copies
 
