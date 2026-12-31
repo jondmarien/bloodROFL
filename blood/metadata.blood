@@ -63,6 +63,40 @@ priv fn used(key: str) -> bool {
     }
 }
 
+priv fn entry(mut input: std.json.Pull) -> Map<str, str> fails { Fault, std.json.Bad } {
+    input.enter_object()?
+    let fields: Map<str, str> = Map.new()
+    loop {
+        let .Some(raw) = input.next_field_key()? else { break }
+        let key = std.json.key_str(raw)?
+        if used(key) {
+            if fields.contains(key) { fail at_byte(.Field, "stats", input.offset()) }
+            // A non-string is invalid if selected. Keep a sentinel distinct from absence.
+            if input.peek_kind()? is .Str {
+                fields.insert(move key, input.read_str()?)
+            } else {
+                input.skip_value()?
+                fields.insert(move key, "")
+            }
+        } else {
+            input.skip_value()?
+        }
+    }
+    move fields
+}
+
+// Every player in file order. Call after `players` has checked the same text.
+priv fn entries(stats: str) -> Vec<Map<str, str>> fails { Fault, std.json.Bad } {
+    let input = std.json.Pull.with_surrogates(stats, .Reject)
+    input.enter_array()?
+    let all: Vec<Map<str, str>> = []
+    loop {
+        let .Some(_) = input.next_elem_kind()? else { break }
+        all.push(entry(mut input)?)
+    }
+    move all
+}
+
 priv fn players(stats: str, selector: Selector, duration: u64, chunks: u64, keyframes: u64) -> Metadata fails { Fault, std.json.Bad } {
     let input = std.json.Pull.with_surrogates(stats, .Reject)
     input.enter_array()?
@@ -72,24 +106,8 @@ priv fn players(stats: str, selector: Selector, duration: u64, chunks: u64, keyf
         let .Some(_) = input.next_elem_kind()? else { break }
         if count >= 64 { fail problem(.Limit, "players") }
         count += 1
-        input.enter_object()?
-        let fields: Map<str, str> = Map.new()
-        loop {
-            let .Some(raw) = input.next_field_key()? else { break }
-            let key = std.json.key_str(raw)?
-            if used(key) {
-                if fields.contains(key) { fail at_byte(.Field, "stats", input.offset()) }
-                // A non-string is invalid if selected. Keep a sentinel distinct from absence.
-                if input.peek_kind()? is .Str {
-                    fields.insert(move key, input.read_str()?)
-                } else {
-                    input.skip_value()?
-                    fields.insert(move key, "")
-                }
-            } else {
-                input.skip_value()?
-            }
-        }
+        let fields = entry(mut input)?
+
         if !selector.name.is_empty() && (fields.get("RIOT_ID_GAME_NAME") ?? "") == selector.name &&
            (fields.get("RIOT_ID_TAG_LINE") ?? "") == selector.tag {
             if hit.len() != 0 { fail problem(.AmbiguousPlayer, "selector") }

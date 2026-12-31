@@ -66,8 +66,8 @@ $player = 'Example#TEST'
   milliseconds, player count and support states. Only the tested build
   16.24.846.9498 gets `scoreboardVerified`. Other valid versions report
   `unverified`. The opaque signature is reserved but never authenticated.
-  Every command except `transport` reports transport as `notChecked`. Events
-  are always `unsupported`.
+  Scoreboard commands report transport as `notChecked` and
+  events as `unsupported`.
 * `summary` requires exactly one case-sensitive name and tag match and a
   unique match token in the basename (for example `QA-1`). A token is a
   platform of uppercase ASCII letters and digits that starts with a letter, a
@@ -85,7 +85,7 @@ $player = 'Example#TEST'
   text if the replay is untrusted. A spreadsheet may evaluate formula-like
   text even when quoted.
 
-Except for `transport`, the reader opens each file once and reads only the 15-byte prefix, version,
+Except for `transport` and `deaths`, the reader opens each file once and reads only the 15-byte prefix, version,
 four-byte trailer and footer. The limits are 256 MiB per file, 4 MiB per
 footer, 64 players and JSON depth 128. Directory commands examine up to
 1,024 entries without recursion and accept 1–64 regular files with a
@@ -147,6 +147,31 @@ with a sanitized error kind and stage on stderr and no partial rows. A
 `byte` offset is absolute. A `decodedByte` index is relative to the
 decoded stats string.
 
+## Death timeline
+
+```powershell
+& $exe deaths $file
+```
+
+Lists every champion death in time order, with the killer. It works on builds
+16.24.845.1217 and 16.24.846.9498 only, and needs no match token. The command
+is newer than the v0.1.0 download, so build it from source.
+
+| Field | Meaning |
+|---|---|
+| `timeline` | `ok`, or `unverified` with null `players` and `deaths` when the build, player count or champion ids are not the ones studied |
+| `players` | `slot` 0 to 9 in scoreboard order, `champion`, `team`, `kills` and `deaths` from the scoreboard |
+| `deaths` | `timeMs` of game time, and the slots of `victim` and `killer` |
+| `unnamedKills` | Kills on the scoreboard that no death names |
+
+A null `killer` means the packet names no champion, usually an execute. Before
+printing, the feed is compared with the scoreboard in the same file. A
+difference in deaths, too many kills, a killer on the victim's own team or more
+than two unnamed kills gives exit 1, `Conflict` and no output.
+[The study](research/16.24-deaths.md) has the evidence and limits.
+
+`events` stays `unsupported` in the other commands, which do not read deaths.
+
 ## Rename copies
 
 ```powershell
@@ -189,6 +214,7 @@ python -B -X utf8 scripts/test-blood "$out\rofl.exe" -v
 python -B -X utf8 scripts/test-blood "$out\rofl.exe" --private $corpus $oracle
 python -I scripts/research/transport_diff.py "$out\rofl.exe" --fuzz 3000
 python -I scripts/research/transport_diff.py "$out\rofl.exe" --corpus $corpus $legacy --expect 29
+python -I scripts/research/deaths_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 Push-Location blood
 blood build replay.bench.main --release -o "$out\rofl-bench.exe"
 Pop-Location
@@ -226,8 +252,8 @@ a loaded host took up to 2.9 seconds. The timing drivers keep their own limits.
 
 Windows x64 verification used Blood 0.0.28 (#905363dd, store #b6a0044a).
 Check and all three release builds passed. Lint reported zero findings and
-all 17 Blood tests passed, one of them also over 500 generated seeds. All 26
-release process tests passed, seven of them for transport. The metadata tests
+all 17 Blood tests passed, one of them also over 500 generated seeds. All 32
+release process tests passed, seven of them for transport and six for deaths. The metadata tests
 include 960 truncations, invalid Unicode and JSON, dates in filenames, path and
 directory limits, locked files, hard links, junctions, four competing
 apply processes and a late collision after 15 moves.

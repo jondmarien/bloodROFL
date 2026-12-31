@@ -93,6 +93,13 @@ priv fn param_step(previous: u32, delta: u8) -> u32 {
 // between chunks or streams. Time is the last absolute value plus whole
 // milliseconds. An f32 running sum drifts by up to 45 ms.
 priv fn blocks(body: [u8], at: u64, mode: Mode) -> BlockState fails { Fault } {
+    let ignored: Vec<Death> = []
+    scan(body, at, mode, mut ignored)?
+}
+
+// Collects the last two payload bytes of each 16.24 death packet on the way.
+// The cap bounds memory on hostile files. The caller compares exact totals.
+priv fn scan(body: [u8], at: u64, mode: Mode, mut found: Vec<Death>) -> BlockState fails { Fault } {
     if body.is_empty() { fail at_byte(.Length, "blocks", at) }
     let c: u64 = if mode is .Clock { 4 } else { 0 }
     let state = BlockState {}
@@ -138,6 +145,9 @@ priv fn blocks(body: [u8], at: u64, mode: Mode) -> BlockState fails { Fault } {
         pos += d
         if n > body.len() - pos { fail at_byte(.Length, "block-payload", at) }
         pos += n
+        if c != 0 && state.packet == 197 && n >= 2 && found.len() < 4096 {
+            found.push(Death { time, param: state.param, low: body[pos - 2], high: body[pos - 1] })
+        }
         state.count += 1
         state.payload += n
     }
@@ -166,7 +176,8 @@ priv struct TransportReport {
     counts: Option<Counts>
 }
 
-priv fn walk(h: u64, f: Footer, m: Metadata, a: Adapter) -> Counts needs { Win } fails { Fault } {
+// Deaths come from stream 1 only. Keyframes in stream 2 repeat state.
+priv fn walk(h: u64, f: Footer, m: Metadata, a: Adapter, mut found: Vec<Death>) -> Counts needs { Win } fails { Fault } {
     let at = 15 + f.version.len()
     let end = f.at - 256
     let counts = Counts { streamChunks: Vec.filled(4, 0), streamBlocks: Vec.filled(4, 0) }
@@ -187,7 +198,8 @@ priv fn walk(h: u64, f: Footer, m: Metadata, a: Adapter) -> Counts needs { Win }
             blocks(raw, r.start, a.mode)?
         } else {
             counts.frames += 1
-            blocks(inflate(raw, r.decoded, r.start, true)?, r.start, a.mode)?
+            let body = inflate(raw, r.decoded, r.start, true)?
+            if r.tag == 1 { scan(body, r.start, a.mode, mut found)? } else { blocks(body, r.start, a.mode)? }
         }
         counts.blocks += state.count
         counts.streamBlocks[stream] += state.count
@@ -210,6 +222,7 @@ priv fn transport(path: str) -> TransportReport needs { Win } fails { Fault } {
         return TransportReport { version: f.version.clone(), transport: "unverified", counts: .None }
     }
     if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
-    let counts = walk(h, f, m, a)?
+    let ignored: Vec<Death> = []
+    let counts = walk(h, f, m, a, mut ignored)?
     TransportReport { version: f.version.clone(), transport: "ok", counts: .Some(move counts) }
 }

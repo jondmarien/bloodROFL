@@ -200,6 +200,95 @@ class TestTransport(unittest.TestCase):
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
 
+# The byte each 16.24 roster slot is written as, by first champion id.
+# Evidence: docs/research/16.24-deaths.md
+KILLERS = {0x40000151: bytes.fromhex("b3b0b2b9bbb8bab5b7b4"), 0x4000003d: bytes.fromhex("afacaed2d1efd0dad9d3")}
+
+
+class TestDeaths(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="synthetic Ω ")
+        self.addCleanup(folder.cleanup)
+        self.file = Path(folder.name) / "no-token.rofl"
+
+    # Each death is (seconds, victim, killer) with None for no champion.
+    def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10):
+        body = b"\x01" + pack("<ffIHI", 0, 20, 250, 7, 9) + bytes(250)
+        for time, victim, killer in deaths:
+            end = tail or (b"\x5e\x1a" if killer is None else KILLERS[base][killer:killer+1]
+                           + (b"\x10" if base == 0x40000151 else b""))
+            payload = b"payload" + end
+            body += b"\x01" + pack("<ffIHI", time, time + 20, len(payload), 197, base + victim) + payload
+        self.people = [PERSON | dict(
+            SKIN=f"Hero{i}", TEAM="100" if i < 5 else "200",
+            CHAMPIONS_KILLED=str((kills or {}).get(i, sum(k == i for _, _, k in deaths))),
+            NUM_DEATHS=str((dead or {}).get(i, sum(v == i for _, v, _ in deaths)))) for i in range(count)]
+        return make(self.people, records=record(1, stream, body, b"\x04"), version=version,
+                    lastGameChunkId=int(stream != 2), lastKeyFrameId=int(stream == 2))
+
+    def call(self, *args, **fields):
+        self.file.write_bytes(self.data(*args, **fields))
+        p = subprocess.run([EXE, "deaths", self.file], capture_output=True, timeout=TIMEOUT)
+        for token in ("Sýnthetic", "XYZ", "secret", "no-token"):
+            self.assertNotIn(token.encode(), p.stdout + p.stderr)
+        self.assertEqual((p.returncode, bool(p.stdout), bool(p.stderr)),
+                         (1, False, True) if p.returncode else (0, True, False))
+        return p.stderr if p.returncode else json.loads(p.stdout)
+
+    FEED = [(61.5, 0, 5), (61.5, 5, 0), (70, 9, 4), (80.25, 4, None), (90, 1, 9)]
+
+    def test_feed(self):
+        for base in KILLERS:
+            for version in (VERSION, b"16.24.845.1217"):
+                report = self.call(self.FEED, base=base, version=version)
+                players = [dict(slot=i, champion=f"Hero{i}", team=100 if i < 5 else 200, kills=int(p["CHAMPIONS_KILLED"]),
+                                deaths=int(p["NUM_DEATHS"])) for i, p in enumerate(self.people)]
+                self.assertEqual(report, dict(
+                    schemaVersion=1, format=2, version=version.decode(), timeline="ok", unnamedKills=0, players=players,
+                    deaths=[dict(timeMs=round(t * 1000), victim=v, killer=k) for t, v, k in self.FEED]))
+
+    def test_every_slot(self):
+        for base in KILLERS:
+            feed = [(60 + i, (i + 5) % 10, i) for i in range(10)]
+            self.assertEqual([d["killer"] for d in self.call(feed, base=base)["deaths"]], list(range(10)))
+
+    def test_unverified(self):
+        nothing = dict(timeline="unverified", unnamedKills=0, players=None, deaths=None)
+        for fields in (dict(version=b"16.24.846.9499"), dict(version=b"16.18.817.5716"), dict(count=9)):
+            report = self.call([] if "count" in fields else self.FEED, **fields)
+            self.assertEqual({k: report[k] for k in nothing}, nothing)
+        KILLERS[0x40000200] = KILLERS[0x40000151]
+        self.addCleanup(KILLERS.pop, 0x40000200)
+        self.assertEqual(self.call([(61, 0, None)], base=0x40000200)["timeline"], "unverified")
+
+    def test_no_deaths(self):
+        report = self.call([])
+        self.assertEqual((report["timeline"], report["deaths"]), ("ok", []))
+
+    def test_conflicts(self):
+        def refuse(stage, *args, **fields):
+            result = self.call(*args, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"Conflict stage=" + stage, result)
+        refuse(b"death-count", self.FEED, dead={2: 1})
+        refuse(b"death-count", self.FEED, dead={0: 0})
+        refuse(b"death-count", self.FEED, stream=2)  # Keyframes repeat state and are not events.
+        refuse(b"kill-count", self.FEED, kills={5: 0})
+        refuse(b"death-team", [(61, 0, 1)])
+        refuse(b"death-team", [(61, 0, 0)])
+        # Another unit can share a champion's low byte. The high one decides.
+        self.assertIsNone(self.call([(61, 0, None)], tail=b"\xb8\x12")["deaths"][0]["killer"])
+        # A few credited kills can lack a named killer. More means the table is wrong.
+        self.assertEqual(self.call([(61, 0, None)], kills={5: 1})["unnamedKills"], 1)
+        refuse(b"kill-count", [(61, i, None) for i in range(3)], kills={5: 3})
+        refuse(b"kill-count", [], kills={5: 1})
+
+    def test_usage(self):
+        for args in (["deaths"], ["deaths", self.file, "x"], ["deaths", self.file]):
+            p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
+            self.assertEqual((p.returncode, p.stdout), (1, b""))
+
+
 class TestLinkage(unittest.TestCase):
     def test_imports(self):
         # Zstandard must be inside the executable, never a DLL found at run time.

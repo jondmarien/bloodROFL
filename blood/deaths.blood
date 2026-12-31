@@ -1,0 +1,132 @@
+namespace replay
+
+// Champion deaths on 16.24, read from packet 197 alone. How the packet, the
+// killer byte and both tables were proved: docs/research/16.24-deaths.md
+// Never extend this to another build or roster without the same evidence.
+
+@derive(Copy)
+priv struct Death {
+    time: f64
+    param: u32
+    low: u8
+    high: u8
+}
+
+@derive(std.Json)
+priv struct Fighter {
+    slot: u64
+    champion: str
+    team: u64
+    kills: u64
+    deaths: u64
+}
+
+@derive(std.Json, Copy)
+priv struct Fall {
+    timeMs: u64
+    victim: u64
+    killer: Option<u64>
+}
+
+@derive(std.Json)
+priv struct DeathReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    unnamedKills: u64 = 0
+    players: Option<Vec<Fighter>> = .None
+    deaths: Option<Vec<Fall>> = .None
+}
+
+// Champion ids are ten in a row. Only these two first ids were ever seen.
+priv fn roster_base(param: u32) -> Option<u32> {
+    for base in [0x40000151u32, 0x4000003d] {
+        if param >= base && param - base < 10 { return .Some(base) }
+    }
+    .None
+}
+
+// The killer is the last field, a 7-bit varint with its low group first, sent
+// through a byte substitution. Ids from 0x80 up need the second byte as well.
+priv fn killer_slot(d: Death, base: u32) -> Option<u64> {
+    let wide = base == 0x40000151
+    if wide && d.high != 0x10 { return .None }
+    let table: [u8; 10] = if wide {
+        [0xb3, 0xb0, 0xb2, 0xb9, 0xbb, 0xb8, 0xba, 0xb5, 0xb7, 0xb4]
+    } else {
+        [0xaf, 0xac, 0xae, 0xd2, 0xd1, 0xef, 0xd0, 0xda, 0xd9, 0xd3]
+    }
+    let byte = if wide { d.low } else { d.high }
+    for i in 0..10 {
+        if table[i] == byte { return .Some(i) }
+    }
+    .None
+}
+
+priv fn fighters(stats: str) -> Vec<Fighter> fails { Fault, std.json.Bad } {
+    let out: Vec<Fighter> = []
+    for fields in entries(stats)? {
+        let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() }
+        let team = number(m, "TEAM")?
+        if team != 100 && team != 200 { fail problem(.Field, "team") }
+        out.push(Fighter {
+            slot: out.len(), champion: field(m, "SKIN")?, team,
+            kills: number(m, "CHAMPIONS_KILLED")?, deaths: number(m, "NUM_DEATHS")?,
+        })
+    }
+    move out
+}
+
+// Every feed is checked against the scoreboard in the same file. Returns the
+// kills the scoreboard credits but no death names.
+priv fn verify(people: Vec<Fighter>, falls: Vec<Fall>) -> u64 fails { Fault } {
+    let dead: Vec<u64> = Vec.filled(10, 0)
+    let named: Vec<u64> = Vec.filled(10, 0)
+    for f in falls {
+        dead[f.victim] += 1
+        if f.killer is .Some(k) {
+            if people[k].team == people[f.victim].team { fail problem(.Conflict, "death-team") }
+            named[k] += 1
+        }
+    }
+    let unnamed: u64 = 0
+    for i in 0..10 {
+        if dead[i] != people[i].deaths { fail problem(.Conflict, "death-count") }
+        if named[i] > people[i].kills { fail problem(.Conflict, "kill-count") }
+        unnamed = add(unnamed, people[i].kills - named[i])?
+    }
+    // Policy: one of ten replays studied has a single such kill, the rest none.
+    if unnamed > 2 || unnamed > falls.len() { fail problem(.Conflict, "kill-count") }
+    unnamed
+}
+
+priv fn deaths(path: str) -> DeathReport needs { Win } fails { Fault } {
+    let h = open_file(path, false, false)?
+    defer close_file(h)
+    let f = load(h, "")?
+    let m = parse(f, Selector { name: "", tag: "" })?
+    let known = f.version == "16.24.845.1217" || f.version == "16.24.846.9498"
+    if !known || m.count != 10 { return DeathReport { version: f.version.clone() } }
+    let (_, _, _, stats) = outer(f.bytes, f.at) catch { _ => fail problem(.OuterJson, "footer") }
+    let people = fighters(stats) catch {
+        std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
+        _ => ?,
+    }
+    if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
+    let found: Vec<Death> = []
+    let _ = walk(h, f, m, adapter(f.version)?, mut found)?
+    let falls: Vec<Fall> = []
+    for d in found {
+        let .Some(base) = roster_base(found[0].param) else { return DeathReport { version: f.version.clone() } }
+        if d.param < base || d.param - base > 9 { fail problem(.Conflict, "death-victim") }
+        falls.push(Fall {
+            timeMs: (d.time * 1000.0 + 0.5).to_u64(), victim: (d.param - base).to_u64(), killer: killer_slot(d, base),
+        })
+    }
+    let unnamedKills = verify(people, falls)?
+    DeathReport {
+        version: f.version.clone(), timeline: "ok", unnamedKills,
+        players: .Some(move people), deaths: .Some(move falls),
+    }
+}
