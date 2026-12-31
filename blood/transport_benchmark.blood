@@ -96,7 +96,7 @@ priv fn legacy_counts(file: [u8], mut timers: Intervals) -> LegacyCounts needs {
             counts.inflatedBytes = reserve_chunk(counts.inflatedBytes, r.decoded, pos)?
             let start = std.sys.Clock.now()
             if r.compressed == 0 { fail problem(.Compression, "raw") }
-            let body = inflate(file[r.start..r.end], r.decoded, r.start)?
+            let body = inflate(file[r.start..r.end], r.decoded, r.start, false)?
             timers.inflation += std.sys.Clock.now() - start
             let framing = std.sys.Clock.now()
             let state = frozen_blocks(body, r.start)?
