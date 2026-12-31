@@ -37,13 +37,16 @@ pwsh -NoProfile -File blood-0.0.28\tools\install\install.ps1 -ArchivePath blood-
   run `blood test`, `blood build hello.main -o hello.exe` and `.\hello.exe`.
   One native test and the greeting passed on this host.
 
-All temporary work for every command, subprocess and worker stays under
-`E:\ROFL-X-Blood-work` or a verified dedicated F: root. No temporary C: or
-J: data. The checkout on J: holds durable project files only. Redirect TEMP,
+Keep project builds, data and working files for each command and worker under
+`E:\ROFL-X-Blood-work` or a verified dedicated F: root. The native agent launcher inherited C: temp paths even with Orca project
+variables configured. The user subsequently permitted C: for temporary
+work. Orca and agent startup, logs and hooks may use C:. Worker shells
+redirect temporary paths before running tools. The checkout on J: holds
+durable project files only. Redirect TEMP,
 TMP, TMPDIR, Cargo home/target, compiler caches, logs, archives, tools, raw
 benchmarks, private manifests and worktrees before use. Verify physical
-locations and writable probes. Orca project variables must apply at launch.
-Stop on a redirected path. No system settings, elevated installs, reboot or
+locations and writable probes. Verify effective paths inside each worker shell.
+Reject redirected build or worktree paths. No system settings, elevated installs, reboot or
 WSL distribution changes. Document any native blocker first. WSL would
 require both disk and scratch on E: or F:, no /tmp, both baselines rerun
 together and separate reporting. Windows remains the release target.
