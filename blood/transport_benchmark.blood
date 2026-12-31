@@ -103,6 +103,13 @@ priv fn legacy_counts(file: [u8], mut timers: Intervals) -> LegacyCounts needs {
             counts.blocks += state.count
             counts.payloadBytes += state.payload
             timers.framing += std.sys.Clock.now() - framing
+            // Untimed uses. Without them the optimizer deletes the contracted
+            // field decoding, which the Rust iterator does for every block,
+            // and frees the body before the timer stops.
+            let _ = state.time.black_box()
+            let _ = state.packet.black_box()
+            let _ = state.param.black_box()
+            let _ = body[0].black_box()
         } else if r.tag == 2 {
             counts.keyframes += 1
         } else if r.tag == 3 {
