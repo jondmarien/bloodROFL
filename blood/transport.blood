@@ -205,7 +205,7 @@ priv fn walk(h: u64, f: Footer, m: Metadata, a: Adapter, mut events: Events) -> 
             let body = inflate(raw, r.decoded, r.start, true)?
             // Keyframes repeat state, so only the scoreboard in them is ever read.
             events.in_keyframe = r.tag == 2
-            if r.tag == 1 || (r.tag == 2 && events.want_economy) { scan(body, r.start, a.mode, mut events)? } else { blocks(body, r.start, a.mode)? }
+            if r.tag == 1 || (r.tag == 2 && events.want_snaps) { scan(body, r.start, a.mode, mut events)? } else { blocks(body, r.start, a.mode)? }
         }
         counts.blocks += state.count
         counts.streamBlocks[stream] += state.count

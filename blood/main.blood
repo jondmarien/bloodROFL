@@ -49,6 +49,7 @@ priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
     if args[0] == "vision" && args.len() == 2 { return std.json.encode(vision(path)?) }
     if args[0] == "positions" && args.len() == 2 { return std.json.encode(positions(path)?) }
     if args[0] == "wards" && args.len() == 2 { return std.json.encode(wards(path)?) }
+    if args[0] == "stats" && args.len() == 2 { return std.json.encode(stats(path)?) }
     if args[0] == "economy" && args.len() == 2 { return std.json.encode(economy(path)?) }
     let player = selector(args)?
     if args[0] == "summary" && args.len() == 4 {

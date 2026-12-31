@@ -311,7 +311,8 @@ class TestDeaths(Feed):
                      ["vision"], ["vision", self.file, "x"], ["vision", self.file],
                      ["positions"], ["positions", self.file, "x"], ["positions", self.file],
                      ["wards"], ["wards", self.file, "x"], ["wards", self.file],
-                     ["economy"], ["economy", self.file, "x"], ["economy", self.file]):
+                     ["economy"], ["economy", self.file, "x"], ["economy", self.file],
+                     ["stats"], ["stats", self.file, "x"], ["stats", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
@@ -705,6 +706,124 @@ class TestEconomy(Feed):
             self.COMMAND = command
             report = self.call(self.FEED, shop=[(1, 0, BUY, b"junk"), (1, 0, LEVEL, b"")], frames=[(1, 0, STATS, b"junk")])
             self.assertEqual(report.get("timeline", report.get("transport")), "ok")
+
+
+# Scoreboard name, name in the report, place and type in the keyframe. Evidence: docs/research/16.24-stats.md
+FIELDS = [line.split() for line in """\
+LAST_TAKEDOWN_TIME lastTakedownTime 511 f
+NEED_VISION_PINGS needVisionPings 539 I
+ENEMY_VISION_PINGS enemyVisionPings 543 I
+ALL_IN_PINGS allInPings 555 I
+ENEMY_MISSING_PINGS enemyMissingPings 563 I
+ASSIST_ME_PINGS assistMePings 567 I
+ON_MY_WAY_PINGS onMyWayPings 571 I
+RETREAT_PINGS retreatPings 575 I
+GET_BACK_PINGS getBackPings 579 I
+COMMAND_PINGS commandPings 587 I
+TIME_CCING_OTHERS timeCcingOthers 663 f
+TOTAL_TIME_SPENT_DEAD timeSpentDead 675 f
+LONGEST_TIME_SPENT_LIVING longestTimeSpentLiving 679 f
+TOTAL_UNITS_HEALED unitsHealed 687 I
+TOTAL_HEAL heal 695 I
+TOTAL_TIME_CROWD_CONTROL_DEALT_TO_CHAMPIONS timeCrowdControlDealtToChampions 699 f
+TOTAL_TIME_CROWD_CONTROL_DEALT timeCrowdControlDealt 703 f
+LARGEST_CRITICAL_STRIKE largestCriticalStrike 707 f
+LARGEST_ABILITY_DAMAGE largestAbilityDamage 711 f
+LARGEST_ATTACK_DAMAGE largestAttackDamage 715 f
+TOTAL_DAMAGE_DEALT_TO_EPIC_MONSTERS damageToEpicMonsters 719 f
+TOTAL_DAMAGE_DEALT_TO_OBJECTIVES damageToObjectives 723 f
+TOTAL_DAMAGE_SHIELDED_ON_TEAMMATES damageShieldedOnTeammates 735 f
+TOTAL_DAMAGE_SELF_MITIGATED damageSelfMitigated 739 f
+TOTAL_DAMAGE_TAKEN_FROM_BUILDINGS damageTakenFromBuildings 743 f
+TOTAL_DAMAGE_TAKEN_FROM_CHAMPIONS damageTakenFromChampions 747 f
+TRUE_DAMAGE_TAKEN trueDamageTaken 751 f
+MAGIC_DAMAGE_TAKEN magicDamageTaken 755 f
+PHYSICAL_DAMAGE_TAKEN physicalDamageTaken 759 f
+TOTAL_DAMAGE_TAKEN damageTaken 763 f
+TRUE_DAMAGE_DEALT_TO_CHAMPIONS trueDamageToChampions 767 f
+MAGIC_DAMAGE_DEALT_TO_CHAMPIONS magicDamageToChampions 771 f
+PHYSICAL_DAMAGE_DEALT_TO_CHAMPIONS physicalDamageToChampions 775 f
+TOTAL_DAMAGE_DEALT_TO_CHAMPIONS damageToChampions 779 f
+TRUE_DAMAGE_DEALT_PLAYER trueDamageDealt 783 f
+MAGIC_DAMAGE_DEALT_PLAYER magicDamageDealt 787 f
+PHYSICAL_DAMAGE_DEALT_PLAYER physicalDamageDealt 791 f
+TOTAL_DAMAGE_DEALT damageDealt 795 f
+SUMMON_SPELL2_CAST summonerSpell2Casts 803 I
+SUMMON_SPELL1_CAST summonerSpell1Casts 807 I
+SPELL4_CAST spell4Casts 811 I
+SPELL3_CAST spell3Casts 815 I
+SPELL2_CAST spell2Casts 819 I
+SPELL1_CAST spell1Casts 823 I
+VISION_SCORE vision 827 f
+WARD_PLACED_DETECTOR controlWardsPlaced 831 I
+WARD_KILLED wardsKilled 835 I
+WARD_PLACED wardsPlaced 839 I
+CONSUMABLES_PURCHASED consumablesPurchased 999 I
+DRAGON_KILLS dragons 1091 I
+TURRETS_KILLED turrets 1131 I
+BARRACKS_TAKEDOWNS inhibitorTakedowns 1135 I
+DOUBLE_KILLS doubleKills 1159 I
+LARGEST_MULTI_KILL largestMultiKill 1163 I
+KILLING_SPREES killingSprees 1167 I
+LARGEST_KILLING_SPREE largestKillingSpree 1171 I
+ASSISTS assists 1175 I
+NUM_DEATHS deaths 1179 I
+NEUTRAL_MINIONS_KILLED_ENEMY_JUNGLE monstersEnemyJungle 1187 f
+NEUTRAL_MINIONS_KILLED_YOUR_JUNGLE monstersOwnJungle 1191 f
+""".splitlines()]
+
+
+class TestStats(Feed):
+    COMMAND = "stats"
+
+    @staticmethod
+    def board(**values):
+        body = bytearray(1263)
+        for key, _, at, kind in FIELDS:
+            body[int(at):int(at) + 4] = pack(">" + kind, values.get(key, 0))
+        return bytes(body).translate(SCORE_HIDE)
+
+    def stats(self, *frames, board=None, **fields):
+        extra = [{key: "1000" for key, *_ in FIELDS if key != "NUM_DEATHS"} | (board or {}).get(s, {}) for s in range(10)]
+        return self.call(self.FEED, frames=[(t, s, STATS, raw) for t, s, raw in frames], extra=extra, **fields)
+
+    def test_every_field(self):
+        # Each field gets a value of its own, so a wrong place or type cannot hide.
+        values = {key: 100 + i + (0.75 if kind == "f" else 0) for i, (key, _, _, kind) in enumerate(FIELDS)} | dict(NUM_DEATHS=0)
+        later = {key: v + 7 for key, v in values.items()} | dict(NUM_DEATHS=1)
+        for base in KILLERS:
+            for version in (VERSION, b"16.24.845.1217"):
+                report = self.stats((0, 0, self.board()), (60, 0, self.board(**values)), (61.5, 0, self.board(**later)), (60, 9, self.board()),
+                                    base=base, version=version)
+                self.assertEqual({k: v for k, v in report.items() if k != "players"},
+                                 dict(schemaVersion=1, format=2, version=version.decode(), timeline="ok"))
+                first, last = report["players"][0], report["players"][9]
+                self.assertEqual((first["slot"], first["champion"], first["team"], first["timesMs"]), (0, "Hero0", 100, [0, 60000, 61500]))
+                self.assertEqual(first["values"], {name: [0, int(values[key]), int(later[key])] for key, name, *_ in FIELDS})
+                self.assertEqual((last["timesMs"], last["values"]["vision"]), ([60000], [0]))
+                self.assertEqual((report["players"][1]["timesMs"], report["players"][1]["values"]["heal"]), ([], []))
+
+    def test_conflicts(self):
+        def refuse(stage, *frames, **fields):
+            result = self.stats(*frames, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"stage=" + stage, result)
+        for key, _, _, kind in FIELDS:
+            if key != "NUM_DEATHS":
+                refuse(b"keyframe-score", (10, 0, self.board(**{key: 5})), (20, 0, self.board(**{key: 4})))
+                refuse(b"keyframe-score", (10, 0, self.board(**{key: 1001})))
+        for value in (float("nan"), float("inf"), -1.0):
+            refuse(b"keyframe-score", (10, 0, self.board(VISION_SCORE=value)))
+        refuse(b"keyframe-deaths", (62, 0, self.board()))
+        refuse(b"keyframe-deaths", (60, 0, self.board(NUM_DEATHS=1)))
+        for bad in (self.board()[:-1], self.board() + b"k", b""):
+            refuse(b"keyframe", (10, 0, bad))
+        refuse(b"number", (10, 0, self.board()), board={0: dict(TOTAL_HEAL="many")})
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["players"]), ("unverified", None))
 
 
 class TestLinkage(unittest.TestCase):

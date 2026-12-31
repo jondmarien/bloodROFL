@@ -1,0 +1,143 @@
+namespace replay
+
+// The rest of the keyframe scoreboard on 16.24, about once a minute: damage, healing,
+// crowd control, casts, wards, pings and kills. How each place was proved, and which
+// ones were left out: docs/research/16.24-stats.md
+// Never extend this to another build without the same evidence.
+
+// `at` is the place in the keyframe, `real` an f32 instead of a u32.
+priv struct Stat {
+    key: str
+    name: str
+    at: u64
+    real: bool
+}
+
+priv const STATS: [Stat; 60] = [
+    Stat { key: "LAST_TAKEDOWN_TIME", name: "lastTakedownTime", at: 511, real: true },
+    Stat { key: "NEED_VISION_PINGS", name: "needVisionPings", at: 539, real: false },
+    Stat { key: "ENEMY_VISION_PINGS", name: "enemyVisionPings", at: 543, real: false },
+    Stat { key: "ALL_IN_PINGS", name: "allInPings", at: 555, real: false },
+    Stat { key: "ENEMY_MISSING_PINGS", name: "enemyMissingPings", at: 563, real: false },
+    Stat { key: "ASSIST_ME_PINGS", name: "assistMePings", at: 567, real: false },
+    Stat { key: "ON_MY_WAY_PINGS", name: "onMyWayPings", at: 571, real: false },
+    Stat { key: "RETREAT_PINGS", name: "retreatPings", at: 575, real: false },
+    Stat { key: "GET_BACK_PINGS", name: "getBackPings", at: 579, real: false },
+    Stat { key: "COMMAND_PINGS", name: "commandPings", at: 587, real: false },
+    Stat { key: "TIME_CCING_OTHERS", name: "timeCcingOthers", at: 663, real: true },
+    Stat { key: "TOTAL_TIME_SPENT_DEAD", name: "timeSpentDead", at: 675, real: true },
+    Stat { key: "LONGEST_TIME_SPENT_LIVING", name: "longestTimeSpentLiving", at: 679, real: true },
+    Stat { key: "TOTAL_UNITS_HEALED", name: "unitsHealed", at: 687, real: false },
+    Stat { key: "TOTAL_HEAL", name: "heal", at: 695, real: false },
+    Stat { key: "TOTAL_TIME_CROWD_CONTROL_DEALT_TO_CHAMPIONS", name: "timeCrowdControlDealtToChampions", at: 699, real: true },
+    Stat { key: "TOTAL_TIME_CROWD_CONTROL_DEALT", name: "timeCrowdControlDealt", at: 703, real: true },
+    Stat { key: "LARGEST_CRITICAL_STRIKE", name: "largestCriticalStrike", at: 707, real: true },
+    Stat { key: "LARGEST_ABILITY_DAMAGE", name: "largestAbilityDamage", at: 711, real: true },
+    Stat { key: "LARGEST_ATTACK_DAMAGE", name: "largestAttackDamage", at: 715, real: true },
+    Stat { key: "TOTAL_DAMAGE_DEALT_TO_EPIC_MONSTERS", name: "damageToEpicMonsters", at: 719, real: true },
+    Stat { key: "TOTAL_DAMAGE_DEALT_TO_OBJECTIVES", name: "damageToObjectives", at: 723, real: true },
+    Stat { key: "TOTAL_DAMAGE_SHIELDED_ON_TEAMMATES", name: "damageShieldedOnTeammates", at: 735, real: true },
+    Stat { key: "TOTAL_DAMAGE_SELF_MITIGATED", name: "damageSelfMitigated", at: 739, real: true },
+    Stat { key: "TOTAL_DAMAGE_TAKEN_FROM_BUILDINGS", name: "damageTakenFromBuildings", at: 743, real: true },
+    Stat { key: "TOTAL_DAMAGE_TAKEN_FROM_CHAMPIONS", name: "damageTakenFromChampions", at: 747, real: true },
+    Stat { key: "TRUE_DAMAGE_TAKEN", name: "trueDamageTaken", at: 751, real: true },
+    Stat { key: "MAGIC_DAMAGE_TAKEN", name: "magicDamageTaken", at: 755, real: true },
+    Stat { key: "PHYSICAL_DAMAGE_TAKEN", name: "physicalDamageTaken", at: 759, real: true },
+    Stat { key: "TOTAL_DAMAGE_TAKEN", name: "damageTaken", at: 763, real: true },
+    Stat { key: "TRUE_DAMAGE_DEALT_TO_CHAMPIONS", name: "trueDamageToChampions", at: 767, real: true },
+    Stat { key: "MAGIC_DAMAGE_DEALT_TO_CHAMPIONS", name: "magicDamageToChampions", at: 771, real: true },
+    Stat { key: "PHYSICAL_DAMAGE_DEALT_TO_CHAMPIONS", name: "physicalDamageToChampions", at: 775, real: true },
+    Stat { key: "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS", name: "damageToChampions", at: 779, real: true },
+    Stat { key: "TRUE_DAMAGE_DEALT_PLAYER", name: "trueDamageDealt", at: 783, real: true },
+    Stat { key: "MAGIC_DAMAGE_DEALT_PLAYER", name: "magicDamageDealt", at: 787, real: true },
+    Stat { key: "PHYSICAL_DAMAGE_DEALT_PLAYER", name: "physicalDamageDealt", at: 791, real: true },
+    Stat { key: "TOTAL_DAMAGE_DEALT", name: "damageDealt", at: 795, real: true },
+    Stat { key: "SUMMON_SPELL2_CAST", name: "summonerSpell2Casts", at: 803, real: false },
+    Stat { key: "SUMMON_SPELL1_CAST", name: "summonerSpell1Casts", at: 807, real: false },
+    Stat { key: "SPELL4_CAST", name: "spell4Casts", at: 811, real: false },
+    Stat { key: "SPELL3_CAST", name: "spell3Casts", at: 815, real: false },
+    Stat { key: "SPELL2_CAST", name: "spell2Casts", at: 819, real: false },
+    Stat { key: "SPELL1_CAST", name: "spell1Casts", at: 823, real: false },
+    Stat { key: "VISION_SCORE", name: "vision", at: 827, real: true },
+    Stat { key: "WARD_PLACED_DETECTOR", name: "controlWardsPlaced", at: 831, real: false },
+    Stat { key: "WARD_KILLED", name: "wardsKilled", at: 835, real: false },
+    Stat { key: "WARD_PLACED", name: "wardsPlaced", at: 839, real: false },
+    Stat { key: "CONSUMABLES_PURCHASED", name: "consumablesPurchased", at: 999, real: false },
+    Stat { key: "DRAGON_KILLS", name: "dragons", at: 1091, real: false },
+    Stat { key: "TURRETS_KILLED", name: "turrets", at: 1131, real: false },
+    Stat { key: "BARRACKS_TAKEDOWNS", name: "inhibitorTakedowns", at: 1135, real: false },
+    Stat { key: "DOUBLE_KILLS", name: "doubleKills", at: 1159, real: false },
+    Stat { key: "LARGEST_MULTI_KILL", name: "largestMultiKill", at: 1163, real: false },
+    Stat { key: "KILLING_SPREES", name: "killingSprees", at: 1167, real: false },
+    Stat { key: "LARGEST_KILLING_SPREE", name: "largestKillingSpree", at: 1171, real: false },
+    Stat { key: "ASSISTS", name: "assists", at: 1175, real: false },
+    Stat { key: "NUM_DEATHS", name: "deaths", at: 1179, real: false },
+    Stat { key: "NEUTRAL_MINIONS_KILLED_ENEMY_JUNGLE", name: "monstersEnemyJungle", at: 1187, real: true },
+    Stat { key: "NEUTRAL_MINIONS_KILLED_YOUR_JUNGLE", name: "monstersOwnJungle", at: 1191, real: true },
+]
+
+priv fn is_stat(key: str) -> bool {
+    for s in STATS {
+        if s.key == key { return true }
+    }
+    false
+}
+
+@derive(std.Json)
+priv struct Course {
+    slot: u64
+    champion: str
+    team: u64
+    timesMs: Vec<u64>
+    values: Map<str, Vec<u64>>
+}
+
+@derive(std.Json)
+priv struct StatsReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Course>> = .None
+}
+
+// None of these values can fall, and none can pass the final scoreboard.
+priv fn course(s: Study, slot: u64, unit: u32, m: Metadata) -> Course fails { Fault } {
+    let timesMs: Vec<u64> = []
+    for snap in s.events.snaps {
+        if snap.param != unit { continue }
+        check_deaths(s, snap)?
+        timesMs.push(to_ms(snap.time))
+    }
+    let values: Map<str, Vec<u64>> = Map.new()
+    for stat in STATS {
+        let final = number(m, stat.key)?
+        let own: Vec<u64> = []
+        let last: u64 = 0
+        for snap in s.events.snaps {
+            if snap.param != unit { continue }
+            let v = if stat.real { board_whole(snap.bytes, stat.at)? } else { board_u32(snap.bytes, stat.at) }
+            if v < last || v > final { fail problem(.Conflict, "keyframe-score") }
+            last = v
+            own.push(v)
+        }
+        values.insert(stat.name.clone(), move own)
+    }
+    Course { slot, champion: s.people[slot].champion.clone(), team: s.people[slot].team, timesMs: move timesMs, values: move values }
+}
+
+// A game without a champion death leaves the champion ids unproved.
+priv fn stats(path: str) -> StatsReport needs { Win } fails { Fault } {
+    let s = study(path, Events { want_snaps: true })?
+    let .Some(base) = s.base else { return StatsReport { version: s.version.clone() } }
+    let all = entries(s.stats) catch {
+        std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
+        _ => ?,
+    }
+    let players: Vec<Course> = []
+    for slot in 0..10 {
+        let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: all[slot].clone() }
+        players.push(course(s, slot, base + slot.to_u32(), m)?)
+    }
+    StatsReport { version: s.version.clone(), timeline: "ok", players: .Some(move players) }
+}

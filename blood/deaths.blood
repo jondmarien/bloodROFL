@@ -24,6 +24,7 @@ priv struct Events {
     want_legs: bool = false
     want_spawns: bool = false
     want_economy: bool = false
+    want_snaps: bool = false
     in_keyframe: bool = false
     marks: Vec<Mark> = []
     legs: Vec<Leg> = []
@@ -163,7 +164,7 @@ priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } 
     }
     if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
     let events = Events { want_marks: true, want_legs: wanted.want_legs, want_spawns: wanted.want_spawns,
-        want_economy: wanted.want_economy }
+        want_economy: wanted.want_economy, want_snaps: wanted.want_snaps }
     let _ = walk(h, f, m, adapter(f.version)?, mut events)?
     if events.marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }
     let first: Option<u32> = .None

@@ -60,7 +60,7 @@ priv fn used(key: str) -> bool {
         "HORDE_KILLS" | "TURRETS_KILLED" | "BARRACKS_KILLED" | "HQ_KILLED" |
         "OBJECTIVES_STOLEN" | "WARD_PLACED" | "WARD_PLACED_DETECTOR" |
         "LEVEL" | "EXP" | "GOLD_SPENT" | "ROLE_BOUND_ITEM" => true,
-        _ => false,
+        _ => is_stat(key),
     }
 }
 

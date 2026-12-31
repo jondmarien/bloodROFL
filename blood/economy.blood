@@ -51,9 +51,11 @@ priv struct Minute {
 priv struct Snap {
     time: f64
     param: u32
-    deaths: u64
-    row: Minute
+    bytes: Vec<u8>
 }
+
+// Most in one replay: 460, each of 1,263 bytes.
+priv const MAX_SNAPS: u64 = 16384
 
 priv fn keep_slip(mut slips: Vec<Slip>, payload: [u8], time: f64, packet: u16, param: u32) fails { Fault } {
     match packet {
@@ -86,14 +88,26 @@ priv fn board_whole(payload: [u8], at: u64) -> u64 fails { Fault } {
 priv fn keep_snap(mut snaps: Vec<Snap>, payload: [u8], time: f64, param: u32, at: u64) fails { Fault } {
     if roster_base(param) is .None { return }
     if payload.len() != 1263 { fail at_byte(.Unsupported, "keyframe", at) }
-    if snaps.len() >= MAX_SLIPS { fail problem(.Limit, "economy") }
-    snaps.push(Snap { time, param, deaths: board_u32(payload, 1179), row: Minute {
-        timeMs: to_ms(time), exp: board_whole(payload, 1219)?, goldEarned: board_whole(payload, 1203)?,
-        goldSpent: board_whole(payload, 1207)?, minions: board_whole(payload, 1199)?,
-        monsters: board_whole(payload, 1195)?, itemsBought: board_u32(payload, 1003),
-    } })
+    if snaps.len() >= MAX_SNAPS { fail problem(.Limit, "economy") }
+    snaps.push(Snap { time, param, bytes: payload.to_vec() })
 }
 
+priv fn minute(snap: Snap) -> Minute fails { Fault } {
+    let b = snap.bytes
+    Minute {
+        timeMs: to_ms(snap.time), exp: board_whole(b, 1219)?, goldEarned: board_whole(b, 1203)?, goldSpent: board_whole(b, 1207)?,
+        minions: board_whole(b, 1199)?, monsters: board_whole(b, 1195)?, itemsBought: board_u32(b, 1003),
+    }
+}
+
+// The deaths in a keyframe must be those of the death feed so far.
+priv fn check_deaths(s: Study, snap: Snap) fails { Fault } {
+    let died: u64 = 0
+    for d in s.events.marks {
+        if d.packet == 197 && d.param == snap.param && d.time <= snap.time { died += 1 }
+    }
+    if died != board_u32(snap.bytes, 1179) { fail problem(.Conflict, "keyframe-deaths") }
+}
 @derive(std.Json, Copy)
 priv struct Rise {
     timeMs: u64
@@ -167,15 +181,12 @@ priv fn minutes(s: Study, unit: u32, m: Metadata) -> Vec<Minute> fails { Fault }
     let out: Vec<Minute> = []
     for snap in s.events.snaps {
         if snap.param != unit { continue }
-        let died: u64 = 0
-        for d in s.events.marks {
-            if d.packet == 197 && d.param == unit && d.time <= snap.time { died += 1 }
-        }
-        if died != snap.deaths { fail problem(.Conflict, "keyframe-deaths") }
-        if !below(snap.row, end) || (out.len() > 0 && !below(out[out.len() - 1], snap.row)) {
+        check_deaths(s, snap)?
+        let row = minute(snap)?
+        if !below(row, end) || (out.len() > 0 && !below(out[out.len() - 1], row)) {
             fail problem(.Conflict, "keyframe-score")
         }
-        out.push(snap.row)
+        out.push(row)
     }
     move out
 }
@@ -429,7 +440,7 @@ priv fn trades(slips: Vec<Slip>, unit: u32, m: Metadata, wide: bool) -> Option<V
 
 // A game without a champion death leaves the champion ids unproved.
 priv fn economy(path: str) -> EconomyReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_economy: true })?
+    let s = study(path, Events { want_economy: true, want_snaps: true })?
     let .Some(base) = s.base else { return EconomyReport { version: s.version.clone() } }
     let all = entries(s.stats) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
