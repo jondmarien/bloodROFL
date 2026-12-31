@@ -126,32 +126,43 @@ priv fn buildings(notes: Vec<Note>) -> Vec<Building> {
 
 priv fn seconds(ms: u64) -> f64 { ms.to_f64() / 1000.0 }
 
-// Reads a replay once for a viewer. Movement and deaths must be right, or it is refused. If
-// health or wards do not hold up, the rest is still there and `refused` names them.
+// Later than any match. For what the replay does not see end.
+pub const NEVER: f64 = 1.0e9
+
+priv fn until(ms: Option<u64>) -> f64 { if ms is .Some(t) { seconds(t) } else { NEVER } }
+
+// The movement report ends such units with the match, but they stand on its last picture too.
+priv fn outlive(mut cast: Vec<Actor>, end: f64) {
+    for i in 0..cast.len() { if cast[i].gone >= end { cast[i].gone = NEVER } }
+}
+
+// Reads a replay for a viewer. Movement and deaths must be right, or it is refused. If health
+// or another part cannot be read or does not hold up, the rest is there and `refused` names it.
 pub fn film(path: str) -> Film needs { Win } fails { Refused } {
-    let s = watch_match(path) catch { e => fail Refused { why: "the file could not be read (${e.kind}, ${e.stage})" } }
+    let refused: Vec<str> = []
+    let s = watch_match(path, mut refused) catch { e => fail Refused { why: "the file could not be read (${e.kind}, ${e.stage})" } }
     let .Some(base) = s.base else { fail Refused { why: "only patch 16.24 can be shown" } }
     if base != 0x40000151 { fail Refused { why: "this game mode cannot be shown" } }
     if s.duration > 4096000 { fail Refused { why: "the game is too long" } }
     check_motion(s, base) catch { e => fail Refused { why: "the movement does not add up (${e.stage})" } }
-    let refused: Vec<str> = []
     let end = seconds(s.duration)
     let cast = actors(s, base)
-    let respawns = true
+    outlive(mut cast, end)
+    let respawns = !without(refused, "score")
     let kills: Vec<Kill> = []
-    let tally = running_score(s) catch { Fault { .. } => {
+    let tally = if without(refused, "score") { ScoreReport { version: "" } } else { running_score(s) catch { Fault { .. } => {
         respawns = false
         refused.push("score")
         ScoreReport { version: "" }
-    } }
+    } } }
     if tally.kills is .Some(all) { for k in all { kills.push(Kill { timeMs: k.timeMs, victim: k.victim, killer: k.killer, respawnMs: k.respawnMs }) } }
-    for k in kills { cast[k.victim].dead.push((seconds(k.timeMs), if k.respawnMs is .Some(ms) { seconds(ms) } else { end })) }
+    for k in kills { cast[k.victim].dead.push((seconds(k.timeMs), until(k.respawnMs))) }
     if !respawns { for f in s.falls { cast[f.victim].dead.push((seconds(f.timeMs), seconds(f.timeMs))) } }
     let vigor: Vec<Vec<Vigor>> = []
-    let body = health(s) catch { Fault { .. } => {
+    let body = if without(refused, "health") { HealthReport { version: "" } } else { health(s) catch { Fault { .. } => {
         refused.push("health")
         HealthReport { version: "" }
-    } }
+    } } }
     if body.players is .Some(all) {
         for p in all {
             let row: Vec<Vigor> = []
@@ -162,49 +173,92 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
     let shields: Vec<Vec<Guard>> = []
     if body.players is .Some(all) { for p in all { shields.push(guards(s.events.vitals, base + p.slot.to_u32())) } }
     let stakes: Vec<Stake> = []
-    let placed = wards(s) catch { Fault { .. } => {
+    let placed = if without(refused, "wards") { WardReport { version: "" } } else { wards(s) catch { Fault { .. } => {
         refused.push("wards")
         WardReport { version: "" }
-    } }
+    } } }
     if placed.wards is .Some(all) {
         for w in all {
             stakes.push(Stake {
                 kind: w.kind.clone(), team: if w.owner < 5 { 100 } else { 200 }, x: w.x.to_f64(), z: w.z.to_f64(),
-                from: seconds(w.placedMs), to: if w.endedMs is .Some(ms) { seconds(ms) } else { end },
+                from: seconds(w.placedMs), to: until(w.endedMs),
             })
         }
     }
-    let taken = objectives(s) catch { Fault { .. } => {
+    let taken = if without(refused, "objectives") { ObjectiveReport { version: "" } } else { objectives(s) catch { Fault { .. } => {
         refused.push("objectives")
         ObjectiveReport { version: "" }
-    } }
-    let money = economy(s) catch { Fault { .. } => {
+    } } }
+    let money = if without(refused, "economy") { EconomyReport { version: "", durationMs: 0 } } else { economy(s) catch { Fault { .. } => {
         refused.push("economy")
         EconomyReport { version: "", durationMs: 0 }
-    } }
-    let homes = recalls(s) catch { Fault { .. } => {
+    } } }
+    let homes = if without(refused, "recalls") { RecallReport { version: "" } } else { recalls(s) catch { Fault { .. } => {
         refused.push("recalls")
         RecallReport { version: "" }
-    } }
+    } } }
     let channels: Vec<Vec<Recalling>> = []
     for i in 0..s.people.len() { channels.push(channels_of(homes.recalls ?? [], i, cast[i])) }
-    let cast_report = casts(s) catch { Fault { .. } => {
+    let cast_report = if without(refused, "casts") { CastReport { version: "" } } else { casts(s) catch { Fault { .. } => {
         refused.push("casts")
         CastReport { version: "" }
-    } }
+    } } }
     let aimed = if cast_report.casts is .Some(_) { aims(s.events.casts, base) } else { [] }
     let books = ledgers(s, base, money, tally)
     let lead = lead_of(books)
     Film {
         version: s.version.clone(), seconds: end, actors: move cast, health: move vigor, shields: move shields,
-        aims: move aimed, buildings: buildings(s.events.notes), wards: move stakes, events: events(kills, taken.objectives ?? []),
+        aims: move aimed, buildings: if without(refused, "objectives") && s.events.notes.is_empty() { [] } else { buildings(s.events.notes) }, wards: move stakes, events: events(kills, taken.objectives ?? []),
         ledgers: move books, lead: move lead, recalls: move channels, refused: move refused,
     }
 }
 
-priv fn watch_match(path: str) -> Study needs { Win } fails { Fault } {
-    study(local_path(path)?, Events {
-        want_legs: true, want_paths: true, want_units: true, want_notes: true, want_spawns: true, want_health: true, want_score: true,
-        want_economy: true, want_snaps: true, want_channels: true, want_casts: true,
-    })?
+// What a match can be shown without. Not so movement, units and deaths.
+priv const PARTS: [str; 7] = ["score", "health", "wards", "objectives", "economy", "recalls", "casts"]
+
+priv fn core() -> Events { Events { want_legs: true, want_paths: true, want_units: true } }
+
+priv fn ask(mut e: Events, part: str) {
+    match part {
+        "score" => e.want_score = true,
+        "health" => e.want_health = true,
+        "wards" => e.want_spawns = true,
+        "objectives" => e.want_notes = true,
+        "economy" => {
+            e.want_economy = true
+            e.want_snaps = true
+        }
+        "recalls" => e.want_channels = true,
+        _ => e.want_casts = true,
+    }
+}
+
+priv fn reads(file: str, wanted: Events) -> bool needs { Win } {
+    let _ = study(file, wanted) catch { Fault { .. } => return false }
+    true
+}
+
+// One pass for everything. If that fails, each part is tried alone, and those that cannot be
+// read are left out and named in `refused`.
+priv fn watch_match(path: str, mut refused: Vec<str>) -> Study needs { Win } fails { Fault } {
+    let file = local_path(path)?
+    let all = core()
+    for p in PARTS { ask(mut all, p) }
+    study(file, all) catch { Fault { .. } => piecewise(file, mut refused)? }
+}
+
+priv fn piecewise(file: str, mut refused: Vec<str>) -> Study needs { Win } fails { Fault } {
+    let _ = study(file, core())?
+    let good = core()
+    for p in PARTS {
+        let one = core()
+        ask(mut one, p)
+        if reads(file, one) { ask(mut good, p) } else { refused.push(p.clone()) }
+    }
+    study(file, good)?
+}
+
+priv fn without(refused: Vec<str>, part: str) -> bool {
+    for r in refused { if r == part { return true } }
+    false
 }

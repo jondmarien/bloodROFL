@@ -294,6 +294,8 @@ fn on(mut s: Show, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { replay.Win, ui
                     .None
                 },
             }
+            // The time spent in the dialog is not played.
+            s.last_ns = 0
             if picked is .Some(files) { if files.len() > 0 { load(mut s, files[0]) } }
         }
     }

@@ -1,19 +1,17 @@
 # Handoff: after the match viewer
 
 For the next agent or human. The work of [pull request 1](https://github.com/jondmarien/bloodROFL/pull/1) (branch
-`viewer`) is done. This file says what is left before a release. Update it with every finished step, and
+`viewer`) is done and merged. This file says what is left before a release. Update it with every finished step, and
 delete it when the list is empty.
 
 ## Next steps
 
 | # | Step | State |
 |---|---|---|
-| 1 | Go through the review by Devin on the pull request with the owner, fix what is right, rerun the checks | open, the review was still running on 2026-12-31 |
-| 2 | Merge into `main` | waits for the owner |
+| 1 | Go through the review by Devin on the pull request | done, all six findings were right and are fixed |
+| 2 | Merge into `main` | done with this file |
 | 3 | Benchmark the next release, `paths` included, and add it to the speed section of the README | open |
 | 4 | Publish the release | waits for the owner |
-
-**1. Review.** No one but the author has read the code yet. `gh pr checks 1` and `gh pr view 1 --comments` show what came in.
 
 **3. Benchmark.** Every release needs one before it is published, on a quiet PC with nothing else running, with
 the exact program that ships. If something disturbed it, repeat it once and keep both.
@@ -29,9 +27,11 @@ programs are unsigned, run at your own risk, and can be built from source.
 
 ## What was checked
 
-- 25 viewer tests, 40 of 40 checks of `rofl.exe`, and 474 of 474 outputs the same as in v0.6.0. After that only documents and the picture
-  changed.
+- 27 viewer tests, 40 of 40 checks of `rofl.exe`, and 474 of 474 outputs the same as in v0.6.0.
 - 9 of the 10 replays of 16.24 play with nothing refused. The tenth is a game mode that the viewer refuses.
+- A made-up replay with a damaged health packet plays without health, and one with damaged movement is refused.
+- A test that takes a picture of an idle window and closes it at once waits three seconds or more. Without the picture
+  it closes in 0.2 seconds.
 - The owner opened a replay with the Open button. On their PC the file manager RustyFiles replaces the Windows dialog, so
   a test that looks for a window of the viewer finds none. The dialog of Windows itself has not been tried.
 

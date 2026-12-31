@@ -39,3 +39,23 @@ test "every turret, inhibitor and nexus of the objectives has a place" {
     for b in all { if b.kind == "turret" { turrets += 1 } }
     assert all.len() == 30 && turrets == 22
 }
+test "what the replay does not see end is there on the last frame" {
+    let cast: Vec<Actor> = [
+        Actor { unit: 1, kind: "champion", name: "Ahri", team: 100, gone: 60.0, steps: [Step { time: 1.0, speed: 0.0, points: [Point { x: 5.0, z: 5.0 }] }] },
+        Actor { unit: 2, kind: "minion", name: "melee", team: 100, gone: 40.0, steps: [Step { time: 1.0, speed: 0.0, points: [Point { x: 5.0, z: 5.0 }] }] },
+    ]
+    outlive(mut cast, 60.0)
+    assert cast[0].at(60.0) is .Some(_) && cast[1].at(39.0) is .Some(_) && cast[1].at(40.0) is .None
+    assert until(.None) > 100000.0 && until(.Some(1500)) == 1.5
+}
+
+test "each part asks for its own packets, and together for all" {
+    let all = core()
+    assert !all.want_score && !all.want_health && all.want_legs && all.want_paths && all.want_units
+    for p in PARTS { ask(mut all, p) }
+    assert all.want_score && all.want_health && all.want_spawns && all.want_notes && all.want_economy && all.want_snaps
+    assert all.want_channels && all.want_casts
+    let one = core()
+    ask(mut one, "health")
+    assert one.want_health && !one.want_casts && !one.want_score
+}

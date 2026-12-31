@@ -117,7 +117,7 @@ fn roster(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
             v.describe_label(a.name)
             v.row("line", ui.Box { justify: .SpaceBetween }) { mut v =>
                 v.text("name", a.name, name)
-                v.text("state", if wait >= 0.0 { "back in ${wait.to_u64() + 1}" } else if home { "recalling" } else if shield.0 >= 1.0 { "${(share * 100.0 + 0.5).to_u64()}% + ${(shield.0 + 0.5).to_u64()} shield" } else { "${(share * 100.0 + 0.5).to_u64()}%" }, if home { going } else { quiet })
+                v.text("state", if wait >= 0.0 { (if at + wait > f.seconds { "dead" } else { "back in ${wait.to_u64() + 1}" }) } else if home { "recalling" } else if shield.0 >= 1.0 { "${(share * 100.0 + 0.5).to_u64()}% + ${(shield.0 + 0.5).to_u64()} shield" } else { "${(share * 100.0 + 0.5).to_u64()}%" }, if home { going } else { quiet })
             }
             if i < f.ledgers.len() {
                 let l = f.ledgers[i]

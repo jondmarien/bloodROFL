@@ -5,6 +5,11 @@
 # parser is staged without its programs beside the viewer, and rofl.exe is built as before.
 param([string]$Root = 'E:\ROFL-X-Blood-work', [string]$Zstd, [string]$Out)
 $repo = Split-Path $PSScriptRoot
+# The build runs in another folder, so relative paths are resolved here.
+function Resolve-Given([string]$path) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path) }
+$Root = Resolve-Given $Root
+if ($Zstd) { $Zstd = Resolve-Given $Zstd }
+if ($Out) { $Out = Resolve-Given $Out }
 $work = "$Root\viewer"
 if (-not $Out) { $Out = "$work\rofl-viewer.exe" }
 . "$PSScriptRoot\native-env.ps1" -Root $Root -Blood | Out-Null

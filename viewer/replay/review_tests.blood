@@ -117,6 +117,13 @@ test "a shield grows, wears off and is a share of the maximum health" {
     assert all.len() == 3 && all[0].time == 2.0 && all[0].amount == 100.0 && all[0].share == 0.2
     assert all[1].time == 3.0 && all[1].amount == 150.0 && all[2].time == 5.0 && all[2].amount == 0.0
     assert guards(vitals, 7).is_empty()
+    // A level raises the maximum, so the same shield is a smaller share.
+    let raised: Vec<Vital> = [
+        Vital { time: 1.0, unit: 5, current: .Some(500.0), maximum: .Some(500.0), shield: .Some(100.0) },
+        Vital { time: 2.0, unit: 5, current: .Some(600.0), maximum: .Some(1000.0) },
+    ]
+    let two = guards(raised, 5)
+    assert two.len() == 2 && two[1].amount == 100.0 && two[1].share == 0.1
 }
 // A number as a cast holds it, low byte first.
 priv fn hide(mut payload: Vec<u8>, at: u64, value: f32, table: [u8]) {

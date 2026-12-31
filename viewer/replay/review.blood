@@ -197,16 +197,18 @@ priv fn guards(vitals: Vec<Vital>, unit: u32) -> Vec<Guard> {
     let all: f64 = 0.0
     let magic: f64 = 0.0
     let maximum: f64 = 0.0
-    let last: f64 = 0.0
+    let last: (f64, f64) = (0.0, 0.0)
     for v in vitals {
         if v.unit != unit { continue }
         all = v.shield ?? all
         magic = v.magic ?? magic
         maximum = v.maximum ?? maximum
         let amount = all + magic
-        if amount == last || maximum <= 0.0 { continue }
-        out.push(Guard { time: v.time, amount, share: amount / maximum })
-        last = amount
+        if maximum <= 0.0 { continue }
+        let share = amount / maximum
+        if amount == last.0 && share == last.1 { continue }
+        out.push(Guard { time: v.time, amount, share })
+        last = (amount, share)
     }
     move out
 }

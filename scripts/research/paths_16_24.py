@@ -26,6 +26,9 @@ KINDS = {0x40: "melee", 0x07: "caster", 0x5d: "siege"}  # Any other is super.
 BASES = {100: (1100, 1100), 200: (13800, 13800)}
 
 
+SMALLEST = "SRU_KrugMiniMini"
+
+
 def ms(time):
     return floor(time * 1000 + 0.5)
 
@@ -75,7 +78,19 @@ def trails(steps, exe, game):
     same = None
     if exe:
         got = rofl.ask(exe, "paths", game["path"])
-        rows = [u for u in got["units"] if u["kind"] != "pet"]
+        # Pets and the smallest Krugs are created by another packet, which gives their place. The
+        # units study reads it, and rofl.exe units lists it.
+        rows = [u for u in got["units"] if u["kind"] != "pet" and u["name"] != SMALLEST]
+        spots = defaultdict(list)
+        for u in rofl.ask(exe, "units", game["path"])["units"]:
+            spots[u["kind"], u["spawnedMs"]].append((u["x"], u["z"]))
+        for u in got["units"]:
+            if u["kind"] == "pet" or u["name"] == SMALLEST:
+                kind = "smallest Krug" if u["name"] == SMALLEST else "pet"
+                count[kind] += 1
+                if u["path"]:
+                    count[kind, "moves"] += 1
+                    count[kind, "near"] += any(moving.apart(u["path"][0][2:4], p) < 1000 for p in spots[u["name"], u["bornMs"]])
         want = []
         for unit, (kind, born, lane) in made.items():
             want.append([kind, ms(born), ms(died[unit]) if kind != "champion" and unit in died else None,
@@ -117,6 +132,10 @@ def main():
     v = sorted(x for r in results for x in r[3])
     print(f"nearest enemy minion or champion at the death of {len(v):,} minions:", ", ".join(f"{q:.0%} {share(v, q):.0f}" for q in (0.5, 0.9, 0.95)))
     if args.exe:
+        for kind in ("smallest Krug", "pet"):
+            print(f"{kind}s: {count[kind]:,}, with a path {count[kind, 'moves']:,}, first step within 1,000 of the place in the packet that creates them {count[kind, 'near']:,}")
+        if count["smallest Krug", "moves"] != count["smallest Krug"]:
+            bad.append("smallest Krugs")
         check("rofl.exe paths equal to these", sum(r[5] for r in results), len(games))
     sys.exit(bool(bad))
 

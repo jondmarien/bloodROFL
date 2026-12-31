@@ -53,8 +53,9 @@ priv fn actors(s: Study, base: u32) -> Vec<Actor> {
         out.push(Actor { unit: b.unit, kind: "monster", name: b.name.clone(), team: 0, born: b.time, gone: end })
     }
     for b in c.others {
-        if b.category != "pet" { continue }
-        out.push(Actor { unit: b.unit, kind: "pet", name: b.name.clone(), team: b.team ?? 0, born: b.time, gone: end })
+        // The smallest Krugs come like pets, not like the other monsters.
+        if b.category != "pet" && b.category != "monster" { continue }
+        out.push(Actor { unit: b.unit, kind: b.category.clone(), name: b.name.clone(), team: b.team ?? 0, born: b.time, gone: end })
     }
     let index: Map<u32, u64> = Map.new()
     for i in 0..out.len() {
