@@ -1,0 +1,48 @@
+namespace viewer
+
+priv fn hero(slot: u64) -> replay.Actor {
+    replay.Actor {
+        unit: 1, kind: "champion", name: "Hero$slot", team: if slot < 5 { 100 } else { 200 }, slot, gone: 100.0,
+        steps: [replay.Step { time: 0.0, speed: 0.0, points: [replay.Point { x: 5000.0, z: 5000.0 }] }],
+    }
+}
+
+priv fn sample() -> Show {
+    let actors: Vec<replay.Actor> = []
+    for i in 0u64..10 { actors.push(hero(i)) }
+    Show {
+        film: .Some(replay.Film { version: "x", seconds: 100.0, actors: move actors, health: [], buildings: [], wards: [], refused: [] }),
+        at: 50.0,
+    }
+}
+
+test "the clock pads seconds" {
+    assert clock(0.0) == "0:00" && clock(65.9) == "1:05" && clock(2748.0) == "45:48"
+}
+
+test "the map has blue at the bottom left" {
+    let blue = spot(0.0, 0.0, 750.0)
+    let red = spot(15000.0, 15000.0, 750.0)
+    assert blue.x == 0.0 && blue.y == 750.0 && red.x == 750.0 && red.y == 0.0
+}
+
+test "health is the last value before the moment" {
+    let s = sample()
+    let .Some(f) = s.film else { assert false }
+    assert vigor(f, 0, 10.0) == 1.0
+    let g = replay.Film {
+        version: "x", seconds: 9.0, actors: [], buildings: [], wards: [], refused: [],
+        health: [[replay.Vigor { time: 1.0, share: 0.5 }, replay.Vigor { time: 2.0, share: 0.25 }]],
+    }
+    assert vigor(g, 0, 0.5) == 1.0 && vigor(g, 0, 1.0) == 0.5 && vigor(g, 0, 8.0) == 0.25
+}
+
+test "the window draws a whole match without a screen" {
+    let s = sample()
+    let w = ui.Scene.open<Msg>(64, 1080.0, 860.0)
+    let sh = ui.FakeShell {}
+    assert w.step_with(s, mut sh, ui.OutlineText {}, draw) is ui.engine.FrameKind.Rebuild { cause: _ }
+    w.invalidate()
+    let empty = Show { note: "This replay cannot be shown: Magic header" }
+    assert w.step_with(empty, mut sh, ui.OutlineText {}, draw) is ui.engine.FrameKind.Rebuild { cause: _ }
+}

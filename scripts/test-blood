@@ -327,6 +327,7 @@ class TestDeaths(Feed):
                      ["health"], ["health", self.file, "x"], ["health", self.file],
                      ["pings"], ["pings", self.file, "x"], ["pings", self.file],
                      ["recalls"], ["recalls", self.file, "x"], ["recalls", self.file],
+                     ["paths"], ["paths", self.file, "x"], ["paths", self.file],
                      ["all"], ["all", self.file, "x"], ["all", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
@@ -1814,6 +1815,28 @@ class TestRecalls(Feed):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d))):
             report = self.call(deaths, channels=[begin(10, 0)], **fields)
             self.assertEqual((report["timeline"], report["players"], report["recalls"]), ("unverified", None, None))
+
+
+class TestPaths(Feed):
+    COMMAND = "paths"
+
+    def test_units(self):
+        me, melee, wolf, ghoul, helper = 0x40000151, 0x40000700, 0x40000701, 0x40000702, 0x40000703
+        steps = [(5, moves(entry(me, 325.04, (1000, 1000), (1100, 1000)), entry(helper, 1, (5000, 5000)))), (31, moves(entry(melee, 325, (1200, 1600)))),
+                 (32, moves(entry(melee, 325, (1200, 1610), (1200, 9000), (3000, 9000)), entry(wolf, 443, (3800, 6500)))), (33, moves(entry(ghoul, 300, (7000, 7000))))]
+        report = self.call(self.FEED, moves=steps, more=[minion(30, melee, 0xd9, 0x40), died(50, melee), jungle(31.5, wolf, "SRU_RiftHerald"), unit(33, ghoul, "MilioMinion", team=0x82)])
+        self.assertEqual(report["timeline"], "ok")
+        self.assertEqual([(u["kind"], u["name"], u["team"], u["slot"]) for u in report["units"][:10]], [("champion", f"Hero{i}", 100 if i < 5 else 200, i) for i in range(10)])
+        self.assertEqual(report["units"][0]["path"], [[5000, 325, 1000, 1000, 1100, 1000]])
+        self.assertEqual(report["units"][10:], [
+            dict(kind="minion", name="melee", team=100, slot=None, bornMs=30000, goneMs=50000, path=[[31000, 325, 1200, 1600], [32000, 325, 1200, 1610, 1200, 9000, 3000, 9000]]),
+            dict(kind="monster", name="SRU_RiftHerald", team=None, slot=None, bornMs=31500, goneMs=None, path=[[32000, 443, 3800, 6500]]),
+            dict(kind="pet", name="MilioMinion", team=200, slot=None, bornMs=33000, goneMs=None, path=[[33000, 300, 7000, 7000]])])
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d))):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["units"]), ("unverified", None))
 
 
 class TestAll(Feed):

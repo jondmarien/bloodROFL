@@ -389,6 +389,25 @@ It reads the replay once for all of them, so it takes little longer than a singl
 Only if a block stops that reading, it reads again for each timeline, which takes one to two
 seconds.
 
+## Paths
+
+`paths` lists every step of champions, lane minions, monsters and pets, about 8 to 11 MB of JSON.
+It is not part of `all`. [The study](research/16.24-paths.md) has the fields and the evidence.
+
+## Match viewer
+
+The viewer is a program of its own in `viewer/`. It uses the same parser and the `ui` package of
+Blood, which the build script fetches once. Blood calls its Windows UI experimental.
+
+```powershell
+pwsh -File scripts/build-viewer.ps1 -Root E:\ROFL-X-Blood-work -Zstd $folderWithZstdLib
+E:\ROFL-X-Blood-work\viewer\rofl-viewer.exe 'QA-1.rofl'
+```
+
+Without a file it starts with an Open button. It shows the builds and the kind of game that
+`objectives` supports. If health, wards or respawns of a replay do not add up, it says so and shows
+the rest. A champion can jump after a dash or teleport, and it is not known where spells land.
+
 ## Rename copies
 
 ```powershell
@@ -435,7 +454,7 @@ python -I scripts/research/deaths_16_24.py $corpus $legacy --expect 10 --exe "$o
 python -I scripts/research/vision_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 python -I scripts/research/positions_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 python -I scripts/research/wards_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
-foreach ($study in 'score', 'objectives', 'units', 'economy', 'stats', 'combat', 'health', 'pings', 'recalls') {
+foreach ($study in 'score', 'objectives', 'units', 'economy', 'stats', 'combat', 'health', 'pings', 'recalls', 'paths') {
     python -I "scripts/research/${study}_16_24.py" $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 }
 Push-Location blood
@@ -475,7 +494,7 @@ a loaded host took up to 2.9 seconds. The timing drivers keep their own limits.
 
 Windows x64 verification used Blood 0.0.28 (#905363dd, store #b6a0044a).
 Check and all three release builds passed. Lint reported zero findings and
-all 17 Blood tests passed, one of them also over 500 generated seeds. All 121
+all 17 Blood tests passed, one of them also over 500 generated seeds. All 123
 release process tests passed, 7 of them for transport and the rest but 19 for the
 timelines of 16.24. The metadata tests
 include 960 truncations, invalid Unicode and JSON, dates in filenames, path and

@@ -1,0 +1,310 @@
+namespace viewer
+
+// Plays a match from its replay file on a drawn map. Nothing here comes from the game's art.
+
+@derive(Copy, Eq) enum Msg { Tick, Play, Back, Ahead, Faster, Open, Seek(f32) }
+
+struct Show {
+    film: Option<replay.Film> = .None
+    note: str = ""
+    at: f64 = 0.0
+    speed: f64 = 1.0
+    playing: bool = false
+    last_ns: u64 = 0
+    // For --bench: frame times over so many seconds.
+    bench: u64 = 0
+    started: u64 = 0
+    frames: Vec<u64> = []
+}
+
+const WORLD: f32 = 15000.0
+const ROSTER: f32 = 230.0
+
+fn blue() -> ui.Color { ui.Color.srgb(74, 144, 255, 1.0) }
+fn red() -> ui.Color { ui.Color.srgb(255, 92, 92, 1.0) }
+fn gray() -> ui.Color { ui.Color.srgb(120, 126, 138, 1.0) }
+fn dim() -> ui.Color { ui.Color.srgb(66, 70, 80, 1.0) }
+fn ink_of(team: u64) -> ui.Color { if team == 100 { blue() } else if team == 200 { red() } else { ui.Color.srgb(226, 178, 84, 1.0) } }
+
+// The map with x to the right and z up, `side` points wide.
+fn spot(x: f64, z: f64, side: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x.to_f32() / WORLD * side, side - z.to_f32() / WORLD * side)
+}
+
+fn stroke(width: f32, ink: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
+}
+
+fn disc(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, r: f32, ink: ui.Color) {
+    c.arc(p, r / 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: r, ink })
+}
+
+fn circle(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, r: f32, width: f32, ink: ui.Color) {
+    c.arc(p, r, 0.0, 6.2832, ui.canvas.StrokeStyle { width, ink })
+}
+
+fn ground(mut c: ui.canvas.Ctx, side: f32) {
+    let unit = side / 760.0
+    let lane = stroke(15.0 * unit, ui.Color.srgb(44, 50, 60, 1.0))
+    let river = stroke(38.0 * unit, ui.Color.srgb(24, 46, 66, 1.0))
+    c.quad_bezier(spot(1900.0, 12700.0, side), spot(4600.0, 11000.0, side), spot(7400.0, 7400.0, side), river)
+    c.quad_bezier(spot(7400.0, 7400.0, side), spot(10200.0, 3800.0, side), spot(12800.0, 2100.0, side), river)
+    let top: [(f64, f64); 4] = [(1250.0, 2600.0), (1250.0, 12200.0), (2700.0, 13600.0), (12200.0, 13600.0)]
+    let bot: [(f64, f64); 4] = [(2600.0, 1250.0), (12200.0, 1250.0), (13600.0, 2700.0), (13600.0, 12200.0)]
+    for i in 1..4 {
+        c.line(spot(top[i - 1].0, top[i - 1].1, side), spot(top[i].0, top[i].1, side), lane)
+        c.line(spot(bot[i - 1].0, bot[i - 1].1, side), spot(bot[i].0, bot[i].1, side), lane)
+    }
+    c.line(spot(2600.0, 2600.0, side), spot(12200.0, 12200.0, side), lane)
+    let base = 2300.0 / WORLD * side
+    c.set_clip(ui.Rect.new(0.0, 0.0, side, side))
+    disc(mut c, spot(1500.0, 1500.0, side), base, blue().with_alpha(0.05))
+    disc(mut c, spot(13300.0, 13300.0, side), base, red().with_alpha(0.05))
+    // Pits of the baron and the dragon.
+    circle(mut c, spot(5000.0, 10400.0, side), 26.0 * unit, 1.5, dim())
+    circle(mut c, spot(9866.0, 4414.0, side), 26.0 * unit, 1.5, dim())
+}
+
+fn houses(f: replay.Film, at: f64, side: f32, mut c: ui.canvas.Ctx) {
+    for b in f.buildings {
+        let p = spot(b.x, b.z, side)
+        let ink = ink_of(b.team)
+        let r: f32 = if b.kind == "turret" { 6.0 } else if b.kind == "nexus" { 13.0 } else { 8.5 }
+        if !b.stands(at) {
+            circle(mut c, p, r - 1.0, 1.0, dim())
+        } else if b.kind == "turret" {
+            disc(mut c, p, r, ink.with_alpha(0.85))
+            circle(mut c, p, r + 1.0, 1.5, ui.Color.srgb(20, 22, 26, 1.0))
+        } else {
+            circle(mut c, p, r, 2.5, ink)
+            disc(mut c, p, r / 2.5, ink)
+        }
+    }
+}
+
+// Yellow and blue wards are small rings of their team, control wards have a pink core.
+fn stakes(f: replay.Film, at: f64, side: f32, mut c: ui.canvas.Ctx) {
+    for w in f.wards {
+        if at < w.from || at >= w.to { continue }
+        let p = spot(w.x, w.z, side)
+        circle(mut c, p, 3.5, 1.5, ink_of(w.team).with_alpha(0.9))
+        disc(mut c, p, 2.0, if w.kind == "JammerDevice" { ui.Color.srgb(255, 105, 200, 1.0) } else { ui.Color.srgb(235, 225, 140, 1.0) })
+    }
+}
+
+fn epic(name: str) -> bool {
+    name == "SRU_Baron" || name == "SRU_RiftHerald" || name == "SRU_Horde" || name.starts_with("sru_dragon")
+}
+
+fn crowd(f: replay.Film, at: f64, side: f32, kind: str, mut c: ui.canvas.Ctx) {
+    for a in f.actors {
+        if a.kind != kind || at < a.born || at >= a.gone { continue }
+        let .Some(q) = a.at(at) else { continue }
+        let p = spot(q.x, q.z, side)
+        if kind == "minion" {
+            disc(mut c, p, if a.name == "siege" || a.name == "super" { 4.0 } else { 2.8 }, ink_of(a.team).with_alpha(0.8))
+        } else if kind == "pet" {
+            circle(mut c, p, 2.5, 1.0, ink_of(a.team))
+        } else if epic(a.name) {
+            disc(mut c, p, 8.0, ui.Color.srgb(178, 120, 255, 1.0))
+        } else {
+            disc(mut c, p, 3.0, ink_of(0))
+        }
+    }
+}
+
+// Health of a champion as a share, or full if it is not known.
+fn vigor(f: replay.Film, slot: u64, at: f64) -> f64 {
+    if slot >= f.health.len() { return 1.0 }
+    let low: u64 = 0
+    let high = f.health[slot].len()
+    while low < high {
+        let mid = (low + high) / 2
+        if f.health[slot][mid].time <= at { low = mid + 1 } else { high = mid }
+    }
+    if low == 0 { 1.0 } else { f.health[slot][low - 1].share }
+}
+
+fn heroes(f: replay.Film, at: f64, side: f32, mut c: ui.canvas.Ctx) {
+    for i in 0u64..10 {
+        let .Some(q) = f.actors[i].at(at) else { continue }
+        let p = spot(q.x, q.z, side)
+        disc(mut c, p, 9.5, ui.Color.srgb(14, 15, 18, 1.0))
+        disc(mut c, p, 8.0, ink_of(f.actors[i].team))
+        circle(mut c, p, 12.0, 3.0, dim())
+        c.ring(p, 12.0, -1.5708, 4.7124, vigor(f, i, at).to_f32(), ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.srgb(88, 214, 120, 1.0) })
+    }
+}
+
+// Names stand below their champion. If another name is there already, or the map ends, above.
+fn names(f: replay.Film, at: f64, side: f32, mut v: ui.View<Msg>) {
+    let taken: Vec<(f32, f32)> = []
+    for i in 0u64..10 {
+        let .Some(q) = f.actors[i].at(at) else { continue }
+        let p = spot(q.x, q.z, side)
+        let width: f32 = 110.0
+        let left = std.f32.max(0.0, std.f32.min(p.x - width / 2.0, side - width))
+        let top = p.y + 14.0
+        let above = top > side - 18.0
+        for o in taken { if (o.0 - left).abs() < 56.0 && (o.1 - top).abs() < 14.0 { above = true } }
+        if above { top = std.f32.max(0.0, p.y - 32.0) }
+        taken.push((left, top))
+        let place = v.style(ui.Style { pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
+        let text = v.style(ui.Style { color: .Some(ui.Color.srgb(236, 238, 244, 1.0)), text_align: .Some(.Center), font: ui.Font { size_pt: 12.0 } })
+        v.col_ix(i, ui.Box { w: .Hug, h: .Hug, style: place }) { mut v =>
+            v.text_box("name", f.actors[i].name, .Fixed(width), .Hug, text)
+        }
+    }
+}
+
+fn clock(at: f64) -> str {
+    let s = at.to_u64()
+    let r = s % 60
+    if r < 10 { "${s / 60}:0$r" } else { "${s / 60}:$r" }
+}
+
+// The two teams with health, or how long a dead champion still has to wait.
+fn roster(f: replay.Film, at: f64, mut v: ui.View<Msg>) {
+    for i in 0u64..10 {
+        if i == 5 { v.rect("gap", ui.Box { h: .Fixed(8.0) }) }
+        let a = f.actors[i]
+        let wait: f64 = -1.0
+        for d in a.dead { if at >= d.0 && at < d.1 { wait = d.1 - at } }
+        let share = if wait >= 0.0 { 0.0 } else { vigor(f, i, at) }
+        let name = v.style(ui.Style { color: .Some(if wait >= 0.0 { gray() } else { ink_of(a.team) }), font: ui.Font { size_pt: 13.0 } })
+        let small = v.style(ui.Style { color: .Some(gray()), font: ui.Font { size_pt: 12.0, tabular_digits: true } })
+        v.col_ix(i, ui.Box { gap: 3.0 }) { mut v =>
+            v.row("line", ui.Box { justify: .SpaceBetween }) { mut v =>
+                v.text("name", a.name, name)
+                v.text("state", if wait >= 0.0 { "back in ${wait.to_u64() + 1}" } else { "${(share * 100.0 + 0.5).to_u64()}%" }, small)
+            }
+            v.canvas("health", ui.Size { w: ROSTER, h: 5.0 }) { mut c, _ =>
+                let full = ROSTER - 5.0
+                c.line(ui.canvas.Pt.new(2.5, 2.5), ui.canvas.Pt.new(2.5 + full, 2.5), stroke(4.0, dim()))
+                if share > 0.0 { c.line(ui.canvas.Pt.new(2.5, 2.5), ui.canvas.Pt.new(2.5 + full * share.to_f32(), 2.5), stroke(4.0, ui.Color.srgb(88, 214, 120, 1.0))) }
+            }
+        }
+    }
+}
+
+fn draw(s: Show, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let size = v.vp()
+    let side = std.f32.max(300.0, std.f32.min(size.w - ROSTER - 60.0, size.h - 88.0))
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
+    v.key(ui.KeyIn.Space, ui.Mods {}, .Play)
+    v.key(ui.KeyIn.Left, ui.Mods {}, .Back)
+    v.key(ui.KeyIn.Right, ui.Mods {}, .Ahead)
+    v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Open)
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        if s.film is .Some(f) {
+            v.row("main", ui.Box { gap: 20.0, h: .Fixed(side) }) { mut v =>
+                v.stack("map", ui.Box { w: .Fixed(side), h: .Fixed(side) }) { mut v =>
+                    let all = ui.Size { w: side, h: side }
+                    v.canvas_static("ground", all) { mut c => ground(mut c, side) }
+                    v.canvas("houses", all) { mut c, _ => houses(f, s.at, side, mut c) }
+                    v.canvas("wards", all) { mut c, _ => stakes(f, s.at, side, mut c) }
+                    v.canvas("monsters", all) { mut c, _ => crowd(f, s.at, side, "monster", mut c) }
+                    v.canvas("minions", all) { mut c, _ => crowd(f, s.at, side, "minion", mut c) }
+                    v.canvas("pets", all) { mut c, _ => crowd(f, s.at, side, "pet", mut c) }
+                    v.canvas("heroes", all) { mut c, _ => heroes(f, s.at, side, mut c) }
+                    names(f, s.at, side, mut v)
+                }
+                v.col("roster", ui.Box { w: .Fixed(ROSTER), gap: 10.0 }) { mut v => roster(f, s.at, mut v) }
+            }
+            v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.button("back", "-10 s", .Back)
+                v.button("play", if s.playing { "Pause" } else { "Play" }, .Play)
+                v.button("ahead", "+10 s", .Ahead)
+                v.button("speed", "${s.speed.to_u64()}x", .Faster)
+                v.text("time", "${clock(s.at)} / ${clock(f.seconds)}", ui.StyleId.none())
+                ui.kit.slider(mut v, "seek", "Time", s.at.to_f32(), ui.kit.SliderSpec { min: 0.0, max: f.seconds.to_f32(), step: 1.0, width: std.f32.max(120.0, side - 330.0) }, .Dark, |x| Msg.Seek(x))
+                v.button("open", "Open replay", .Open)
+            }
+        } else {
+            v.text("title", "Open a League of Legends replay of patch 16.24", ui.StyleId.none())
+            v.button("open", "Open replay", .Open)
+        }
+        if !s.note.is_empty() { v.text("note", s.note, ui.StyleId.none()) }
+    }
+}
+
+fn load(mut s: Show, path: str) needs { replay.Win } {
+    let film = replay.film(path) catch { e => {
+        s.note = "This replay cannot be shown: ${e.why}"
+        return
+    } }
+    s.note = ""
+    for name in film.refused { s.note.push(if s.note.is_empty() { "Not shown, because it did not add up: $name" } else { ", $name" }) }
+    s.film = .Some(move film)
+    s.at = 0.0
+    s.last_ns = 0
+    s.playing = true
+}
+
+fn on(mut s: Show, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { replay.Win, ui.desktop.Host } {
+    let end = if s.film is .Some(f) { f.seconds } else { 0.0 }
+    match msg {
+        .Tick => {
+            let now = std.perf.now_ns()
+            if s.last_ns != 0 {
+                if s.bench != 0 { s.frames.push(now - s.last_ns) }
+                s.at = std.f64.min(s.at + (now - s.last_ns).to_f64() / 1000000000.0 * s.speed, end)
+            } else {
+                s.started = now
+            }
+            s.last_ns = now
+            if s.at >= end { s.playing = false }
+            if s.bench != 0 && now - s.started > s.bench * 1000000000 { cmds.quit() }
+        }
+        .Play => {
+            if s.at >= end { s.at = 0.0 }
+            s.playing = !s.playing
+            s.last_ns = 0
+        }
+        .Back => s.at = std.f64.max(s.at - 10.0, 0.0)
+        .Ahead => s.at = std.f64.min(s.at + 10.0, end)
+        .Faster => s.speed = if s.speed >= 16.0 { 1.0 } else { s.speed * 2.0 }
+        .Seek(x) => s.at = x.to_f64()
+        .Open => {
+            let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Open a replay"), allowed_extensions: ["rofl"] }) catch {
+                e => {
+                    s.note = "The file dialog failed: $e"
+                    .None
+                },
+            }
+            if picked is .Some(files) { if files.len() > 0 { load(mut s, files[0]) } }
+        }
+    }
+}
+
+// While it plays, a timer asks for the next frame.
+fn shell(s: Show, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window(ui.app.MAIN, "bloodROFL match viewer", 1080.0, 860.0)
+    if s.playing { sh.every("frame", std.time.millis(4), .Tick) }
+}
+
+// rofl-viewer.exe [REPLAY] [--at SECONDS] [--bench SECONDS]
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, replay.Win } {
+        let args = std.os.args()
+        let s = Show {}
+        if args.len() > 0 { load(mut s, args[0]) }
+        for i in 1..args.len() {
+            let value = if i + 1 < args.len() { args[i + 1].parse_u64() ?? 0 } else { 0 }
+            if args[i] == "--at" { s.at = value.to_f64() }
+            if args[i] == "--bench" { s.bench = value }
+        }
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        while r.next(mut s, shell, |_, s, mut v| { draw(s, mut v) }, on) {}
+        // No `r.close()`: it can wait up to ten seconds for the graphics card, and Windows
+        // frees everything when the program ends.
+        if s.bench > 0 && !s.note.is_empty() { std.sys.Stdio.eprintln(s.note) }
+        if s.frames.len() > 0 {
+            s.frames.sort()
+            let n = s.frames.len()
+            std.sys.Stdio.eprintln("frames $n p50 ${s.frames[n / 2] / 1000} us p95 ${s.frames[n * 95 / 100] / 1000} us p99 ${s.frames[n * 99 / 100] / 1000} us max ${s.frames[n - 1] / 1000} us")
+        }
+    }
+    0
+}

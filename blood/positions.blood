@@ -26,6 +26,8 @@ priv const PLAIN: [u8; 256] = [
 
 // Hostile files could hold any number. The most champion updates seen is 69,925.
 priv const MAX_LEGS: u64 = 262144
+// The same for all units.
+priv const MAX_STEPS: u64 = 1048576
 
 // One update of one unit: from `time` it walks through `points` at `speed`.
 priv struct Leg {
@@ -36,7 +38,7 @@ priv struct Leg {
 }
 
 @derive(Copy)
-priv struct Point {
+pub struct Point {
     x: f64
     z: f64
 }
@@ -135,24 +137,29 @@ priv fn movement(payload: [u8], time: f64, at: u64) -> Vec<Leg> fails { Fault } 
 
 priv fn keep_legs(mut feed: Events, payload: [u8], time: f64, at: u64) fails { Fault } {
     for leg in movement(payload, time, at)? {
-        if roster_base(leg.unit) is .None || leg.points.is_empty() { continue }
-        if feed.legs.len() >= MAX_LEGS { fail problem(.Limit, "movement") }
+        if (!feed.want_paths && roster_base(leg.unit) is .None) || leg.points.is_empty() { continue }
+        if feed.legs.len() >= if feed.want_paths { MAX_STEPS } else { MAX_LEGS } { fail problem(.Limit, "movement") }
         feed.legs.push(leg.clone())
     }
 }
 
 priv fn walked(leg: Leg, time: f64) -> Point {
-    let left = leg.speed * (time - leg.time)
-    for i in 1..leg.points.len() {
-        let a = leg.points[i - 1]
-        let b = leg.points[i]
+    along(leg.points, leg.speed * (time - leg.time))
+}
+
+// The point so far along a path.
+priv fn along(points: Vec<Point>, distance: f64) -> Point {
+    let left = distance
+    for i in 1..points.len() {
+        let a = points[i - 1]
+        let b = points[i]
         let x = b.x - a.x
         let z = b.z - a.z
         let length = std.f64.sqrt(x * x + z * z)
         if length > left { return Point { x: a.x + x * (left / length), z: a.z + z * (left / length) } }
         left -= length
     }
-    leg.points[leg.points.len() - 1]
+    points[points.len() - 1]
 }
 
 priv fn whole(v: f64) -> i64 {

@@ -73,6 +73,7 @@ These timelines work on patch 16.24 only, and each prints one JSON object:
 | `pings FILE` | Every ping with sender, kind and, where known, place |
 | `recalls FILE` | Every recall started, and when it finished |
 | `all FILE` | All fourteen in one object |
+| `paths FILE` | Every step of champions, minions, monsters and pets, about 10 MB. Not part of `all` |
 
 ```powershell
 .\rofl.exe summary 'QA-1.rofl' --player 'Example#TEST'
@@ -110,6 +111,10 @@ The timelines number the players 0 to 9 in scoreboard order, with champion and t
 ```
 
 A `null` means that the field does not apply, that no champion is named, or that the reader is not sure. The [usage guide](docs/BLOOD-USAGE.md#timelines-of-1624) explains every command and field.
+
+## 🗺️ Match viewer (in development)
+
+`viewer/` is a separate Windows program that plays a 16.24 replay on a drawn map, without the game and without its art: champions with names and health, minion waves, monsters, buildings and wards. Space plays and pauses, the arrow keys jump ten seconds, and the slider goes anywhere. It is not part of a release yet, so [build it from source](docs/BLOOD-USAGE.md#match-viewer).
 
 ## 🚀 Quick start
 
@@ -232,7 +237,7 @@ It will also never read a running game, unpack Riot's client or work around anti
 | The Rust crate, its status and roadmap | [RUST.md](docs/RUST.md) |
 | The replay format, byte by byte | [ROFL_FORMAT.md](docs/ROFL_FORMAT.md) |
 | Patch-by-patch support | [COMPATIBILITY.md](docs/COMPATIBILITY.md) |
-| Format research | 16.24: [deaths](docs/research/16.24-deaths.md) · [score](docs/research/16.24-score.md) · [objectives](docs/research/16.24-objectives.md) · [units](docs/research/16.24-units.md) · [economy](docs/research/16.24-economy.md) · [stats](docs/research/16.24-stats.md) · [damage and casts](docs/research/16.24-combat.md) · [health](docs/research/16.24-health.md) · [positions](docs/research/16.24-positions.md) · [vision](docs/research/16.24-vision.md) · [wards](docs/research/16.24-wards.md) · [pings](docs/research/16.24-pings.md) · [recalls](docs/research/16.24-recalls.md) · [all packets](docs/research/16.24-packets.md) · [transport](docs/research/16.24.md) · [older builds](docs/research/legacy-builds.md) |
+| Format research | 16.24: [deaths](docs/research/16.24-deaths.md) · [score](docs/research/16.24-score.md) · [objectives](docs/research/16.24-objectives.md) · [units](docs/research/16.24-units.md) · [economy](docs/research/16.24-economy.md) · [stats](docs/research/16.24-stats.md) · [damage and casts](docs/research/16.24-combat.md) · [health](docs/research/16.24-health.md) · [positions](docs/research/16.24-positions.md) · [vision](docs/research/16.24-vision.md) · [wards](docs/research/16.24-wards.md) · [movement of all units](docs/research/16.24-paths.md) · [pings](docs/research/16.24-pings.md) · [recalls](docs/research/16.24-recalls.md) · [all packets](docs/research/16.24-packets.md) · [transport](docs/research/16.24.md) · [older builds](docs/research/legacy-builds.md) |
 | Benchmarks | [by release](docs/benchmarks/releases.md) · [first comparison](docs/benchmarks/after/README.md) · [Rust scoreboard baseline](docs/benchmarks/README.md) · [Rust transport baseline](docs/benchmarks/transport/README.md) |
 
 To run the tests, use the build shell with `zstd.lib` set up and a built `rofl.exe`. The Python line needs only Python 3.11 or later and uses synthetic replays:

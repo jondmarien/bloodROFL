@@ -1,0 +1,41 @@
+namespace replay
+
+test "an actor walks its path, and is gone when dead, unborn or away" {
+    let a = Actor {
+        unit: 1, kind: "champion", name: "Ahri", team: 100, born: 5.0, gone: 100.0,
+        steps: [
+            Step { time: 10.0, speed: 100.0, points: [Point { x: 0.0, z: 0.0 }, Point { x: 300.0, z: 0.0 }, Point { x: 300.0, z: 400.0 }] },
+            Step { time: 50.0, speed: 100.0, points: [Point { x: 1000.0, z: 1000.0 }] },
+        ],
+        dead: [(20.0, 45.0)],
+    }
+    assert a.at(4.0) is .None
+    assert a.at(9.0) is .None
+    let .Some(p) = a.at(12.0) else { assert false }
+    assert p.x == 200.0 && p.z == 0.0
+    let .Some(q) = a.at(14.0) else { assert false }
+    assert q.x == 300.0 && q.z == 100.0
+    // It waits at the end of its path.
+    let .Some(r) = a.at(19.0) else { assert false }
+    assert r.x == 300.0 && r.z == 400.0
+    assert a.at(20.0) is .None
+    // Back at the base, but not where it died: only its next step says where.
+    assert a.at(47.0) is .None
+    let .Some(n) = a.at(50.0) else { assert false }
+    assert n.x == 1000.0
+    assert a.at(100.0) is .None
+}
+
+test "buildings stay down unless they return" {
+    let tower = Building { kind: "turret", lane: "top", team: 100, x: 0.0, z: 0.0, fell: [60.0] }
+    assert tower.stands(59.9) && !tower.stands(60.0) && !tower.stands(9999.0)
+    let inhibitor = Building { kind: "inhibitor", lane: "top", team: 100, x: 0.0, z: 0.0, back: 300.0, fell: [60.0, 500.0] }
+    assert !inhibitor.stands(359.0) && inhibitor.stands(360.0) && !inhibitor.stands(500.0) && inhibitor.stands(800.0)
+}
+
+test "every turret, inhibitor and nexus of the objectives has a place" {
+    let all = buildings([])
+    let turrets: u64 = 0
+    for b in all { if b.kind == "turret" { turrets += 1 } }
+    assert all.len() == 30 && turrets == 22
+}

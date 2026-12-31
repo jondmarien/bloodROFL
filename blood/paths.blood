@@ -1,0 +1,123 @@
+namespace replay
+
+// Movement of champions, lane minions, monsters and pets on 16.24. It comes from the same
+// packet as the positions. The evidence for the other units: docs/research/16.24-paths.md
+
+pub struct Step {
+    time: f64
+    speed: f64
+    points: Vec<Point>
+}
+
+// `kind` is champion, minion, monster or pet. `name` is the champion, melee, caster, siege
+// or super for a minion, and the game's own name for the rest.
+pub struct Actor {
+    unit: u32
+    kind: str
+    name: str
+    team: u64
+    slot: u64 = 0
+    born: f64 = 0.0
+    // The end of the match if it was never seen to go.
+    gone: f64
+    steps: Vec<Step> = []
+    // When a champion was dead, from and to.
+    dead: Vec<(f64, f64)> = []
+}
+
+priv fn barrack_team(barrack: u8) -> u64 {
+    if barrack == 0x23 || barrack == 0xf3 || barrack == 0xd9 { 100 } else { 200 }
+}
+
+priv fn minion_name(kind: u8) -> str {
+    match kind {
+        0x40 => "melee",
+        0x07 => "caster",
+        0x5d => "siege",
+        _ => "super",
+    }
+}
+
+// Champions, lane minions, monsters and pets with every step they took.
+priv fn actors(s: Study, base: u32) -> Vec<Actor> {
+    let c = s.events.census
+    let end = s.duration.to_f64() / 1000.0
+    let out: Vec<Actor> = []
+    for p in s.people {
+        out.push(Actor { unit: base + p.slot.to_u32(), kind: "champion", name: p.champion.clone(), team: p.team, slot: p.slot, gone: end })
+    }
+    for l in c.lanes {
+        out.push(Actor { unit: l.unit, kind: "minion", name: minion_name(l.kind), team: barrack_team(l.barrack), born: l.time, gone: end })
+    }
+    for b in c.monsters {
+        out.push(Actor { unit: b.unit, kind: "monster", name: b.name.clone(), team: 0, born: b.time, gone: end })
+    }
+    for b in c.others {
+        if b.category != "pet" { continue }
+        out.push(Actor { unit: b.unit, kind: "pet", name: b.name.clone(), team: b.team ?? 0, born: b.time, gone: end })
+    }
+    let index: Map<u32, u64> = Map.new()
+    for i in 0..out.len() {
+        index.insert(out[i].unit, i)
+        if i < 10 { continue }
+        if c.died.lookup(out[i].unit) is .Some(t) { out[i].gone = t }
+        else if c.gone.lookup(out[i].unit) is .Some(t) { out[i].gone = t }
+    }
+    for leg in s.events.legs {
+        if index.lookup(leg.unit) is .Some(i) { out[i].steps.push(Step { time: leg.time, speed: leg.speed, points: leg.points.clone() }) }
+    }
+    move out
+}
+
+@derive(std.Json)
+priv struct Trail {
+    kind: str
+    name: Option<str>
+    team: Option<u64>
+    slot: Option<u64>
+    bornMs: u64
+    goneMs: Option<u64>
+    path: Vec<Vec<f64>>
+}
+
+@derive(std.Json)
+priv struct PathReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    units: Option<Vec<Trail>> = .None
+}
+
+// Each step is its time in ms, the speed, and then x and z of every point.
+priv fn paths(s: Study) -> PathReport fails { Fault } {
+    let .Some(base) = s.base else { return PathReport { version: s.version.clone() } }
+    // The barracks, which give the team of a minion, were learned with one roster only.
+    if base != 0x40000151 { return PathReport { version: s.version.clone() } }
+    if s.duration > 4096000 { fail problem(.Limit, "duration") }
+    check_motion(s, base)?
+    check_lanes(s.events.census.lanes)?
+    let end = s.duration.to_f64() / 1000.0
+    let units: Vec<Trail> = []
+    for a in actors(s, base) {
+        let path: Vec<Vec<f64>> = []
+        for step in a.steps {
+            let row: Vec<f64> = [to_ms(step.time).to_f64(), tenths(step.speed)]
+            for p in step.points {
+                row.push(p.x)
+                row.push(p.z)
+            }
+            path.push(move row)
+        }
+        units.push(Trail {
+            kind: a.kind.clone(), name: if a.name.is_empty() { .None } else { .Some(a.name.clone()) },
+            team: if a.team == 0 { .None } else { .Some(a.team) }, slot: if a.kind == "champion" { .Some(a.slot) } else { .None },
+            bornMs: to_ms(a.born), goneMs: if a.gone < end { .Some(to_ms(a.gone)) } else { .None }, path: move path,
+        })
+    }
+    PathReport { version: s.version.clone(), timeline: "ok", units: .Some(move units) }
+}
+
+priv fn tenths(v: f64) -> f64 {
+    std.f64.floor(v * 10.0 + 0.5) / 10.0
+}

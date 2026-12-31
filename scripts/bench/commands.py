@@ -18,7 +18,7 @@ import sys
 import time
 
 COMMANDS = ("inspect", "transport", "deaths", "vision", "positions", "wards", "score", "objectives", "units", "economy",
-            "stats", "damage", "health", "casts", "pings", "recalls", "all")
+            "stats", "damage", "health", "casts", "pings", "recalls", "all", "paths")
 ROUNDS = 5
 
 
