@@ -217,9 +217,10 @@ class Feed(unittest.TestCase):
 
     # Each death is (seconds, victim, killer) with None for no champion.
     def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10,
-             sights=(), moves=(), spawns=(), blocks=(), extra=None):
+             sights=(), moves=(), spawns=(), blocks=(), extra=None, units=()):
         events = [(time, 666, 0, payload) for time, payload in moves]
         events += [(time, 1248, 0x40000500, payload) for time, payload in spawns]
+        events += units
         for time, victim, killer in deaths:
             end = tail or (b"\x5e\x1a" if killer is None else KILLERS[base][killer:killer+1]
                            + (b"\x10" if base == 0x40000151 else b""))
@@ -632,6 +633,90 @@ class TestScore(Feed):
         self.assertEqual(self.score(self.KILLS, lambda b: b + junk)["timeline"], "ok")
         self.COMMAND = "deaths"
         self.assertEqual(self.score(self.KILLS, lambda b: [(5, 958, 0, b"")])["timeline"], "ok")
+
+
+# Name of a unit as packet 1248 hides it, in its three ways.
+UNIT_NAMES = {
+    "MilioMinion": ("405bae5b67405b705b6770", "fc875afc5ae3875a395ae3", "6f399006f590903906906f"),
+    "CaitlynTrap": ("3ce45b53ae897056c6e43b", "30f21c12fcb639e55af26b", "5ac98b8b90a8b4bff53955"),
+    "SRU_Plant_Vision": ("a2319bbfe9aee47053bf505b4e5b6770", "fc875a195a8669e5fcf2392e6983203b", "1839df0613902c860090f5aa8b2c39b4"),
+    "TestCubeRender": ("562d4e533ce8c22d312d70282dc6", "1cb7abfcb720b757f56be519b712", "bfa8e8e886f1b4395ae87fdf60e8"),
+}
+# Monster names as packet 627 hides them.
+MONSTER_NAMES = {"SRU_Baron": "480e39951a59e54174", "SRU_Horde": "2317cb8ffde1937fa7", "sru_dragon_fire": "4ed6a6e652b22d182ed622520bd68f"}
+
+
+def unit(time, netid, name, x=1000, z=2000, way=0, team=0xaf, owner=4):
+    payload = bytes([(0x0e, 0x16, 0x06)[way]]) + bytes(7) + bytes.fromhex(UNIT_NAMES[name][way]) + bytes(9)
+    owner = OWNERS[owner] if owner is not None else 0x7e
+    return (time, 1248, netid, payload + bytes([team, owner]) + bytes(6) + pack("<ff", x, z).translate(SPAWN_HIDE) + bytes(4))
+
+
+def minion(time, netid, barrack, kind, more=b""):
+    return (time, 1225, netid, bytes(4) + bytes([barrack]) + bytes(3) + bytes([kind]) + bytes(4) + more)
+
+
+def monster(time, netid, name, more=b""):
+    return (time, 627, netid, bytes(20) + bytes.fromhex(MONSTER_NAMES[name]) + b"\xef\xa2\x28" + more)
+
+
+def died(time, netid, packet=1137):
+    return (time, packet, netid, bytes(9))
+
+
+class TestUnits(Feed):
+    COMMAND = "units"
+
+    def units(self, *events, stats=None, **fields):
+        extra = [dict(MINIONS_KILLED="0", BARON_KILLS="0", DRAGON_KILLS="0", HORDE_KILLS="0") for _ in range(10)]
+        extra[0] |= stats or {}
+        return self.call(self.FEED, units=list(events), extra=fields.pop("extra", extra), **fields)
+
+    def test_units_and_waves(self):
+        report = self.units(
+            minion(30, 0x40000600, 0x23, 0x40), minion(30, 0x40000601, 0xd7, 0x40), minion(30.8, 0x40000602, 0x23, 0x07, b"\x0d"),
+            minion(60, 0x40000603, 0x23, 0x5d), minion(60, 0x40000604, 0x23, 0x47),
+            monster(55, 0x40000700, "SRU_Baron"), monster(56, 0x40000701, "SRU_Horde", b"\x54"), monster(57, 0x40000702, "sru_dragon_fire"),
+            unit(20, 0x40000800, "MilioMinion", way=1), unit(21, 0x40000801, "CaitlynTrap", 5000, 6000, way=2, team=0x82, owner=7),
+            unit(22, 0x40000802, "SRU_Plant_Vision", team=0x89, owner=None), unit(23, 0x40000803, "TestCubeRender"),
+            (24, 1248, 0x40000804, bytes(60)),
+            (39, 1137, 0x40000600, bytes(6)), died(40, 0x40000600), died(44, 0x40000600, 612), died(58, 0x40000700), died(59, 0x40000701), died(62, 0x40000702),
+            died(25, 0x40000801, 612), stats=dict(MINIONS_KILLED="1", BARON_KILLS="1", DRAGON_KILLS="1", HORDE_KILLS="1"))
+        row = lambda kind, category, team, owner, spawn, end, x=None, z=None: dict(
+            kind=kind, category=category, team=team, owner=owner, spawnMs=spawn, endMs=end, x=x, z=z)
+        self.assertEqual((report["timeline"], report["unnamed"]), ("ok", 1))
+        self.assertEqual(report["units"], [
+            row("MilioMinion", "pet", 100, 4, 20000, None, 1000, 2000),
+            row("CaitlynTrap", "trap", 200, 7, 21000, 25000, 5000, 6000),
+            row("SRU_Plant_Vision", "plant", None, None, 22000, None, 1000, 2000),
+            row("SRU_Baron", "monster", None, None, 55000, 58000), row("SRU_Horde", "monster", None, None, 56000, 59000),
+            row("sru_dragon_fire", "monster", None, None, 57000, 62000)])
+        wave = lambda spawn, team, lane, **kinds: dict(spawnMs=spawn, team=team, lane=lane) | dict(melee=[], caster=[], siege=[]) | {"super": []} | kinds
+        self.assertEqual(report["waves"], [
+            wave(30000, 100, "bot", melee=[40000], caster=[None]), wave(30000, 200, "mid", melee=[None]),
+            wave(60000, 100, "bot", siege=[None], super=[None])])
+
+    def test_refusals(self):
+        def refuse(stage, *events, **fields):
+            result = self.units(*events, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"stage=" + stage, result)
+        refuse(b"epic-count", monster(55, 0x40000700, "SRU_Baron"), died(58, 0x40000700))
+        refuse(b"epic-count", stats=dict(DRAGON_KILLS="1"))
+        refuse(b"minion-count", stats=dict(MINIONS_KILLED="1"))
+        refuse(b"minion-lane", minion(30, 0x40000600, 0x24, 0x40))
+        refuse(b"minion-kind", minion(30, 0x40000600, 0x23, 0x41))
+        refuse(b"minion", (30, 1225, 0x40000600, bytes(3)))
+        refuse(b"unit-place", unit(20, 0x40000800, "MilioMinion", 20000, 100))
+        refuse(b"unit", (20, 1248, 0x40000800, unit(20, 1, "MilioMinion")[3][:30]))
+        refuse(b"scoreboard", extra=[{}] * 10)
+
+    def test_unverified(self):
+        other = [minion(30, 0x40000600, 0xa1, 0x41)]
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d, units=other))):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["units"], report["waves"]), ("unverified", None, None))
+
 
 class TestLinkage(unittest.TestCase):
     def test_imports(self):

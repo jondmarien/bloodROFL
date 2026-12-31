@@ -24,10 +24,14 @@ priv struct Events {
     want_legs: bool = false
     want_spawns: bool = false
     want_score: bool = false
+    want_units: bool = false
     marks: Vec<Mark> = []
     legs: Vec<Leg> = []
     spawns: Vec<Spawn> = []
     updates: Vec<Update> = []
+    census: Census = Census {}
+    names: Vec<str> = []
+    monsters: Vec<str> = []
 }
 
 priv fn keep_mark(mut marks: Vec<Mark>, time: f64, packet: u16, param: u32, payload: [u8]) {
@@ -160,7 +164,9 @@ priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } 
         _ => ?,
     }
     if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
-    let events = Events { want_marks: true, want_legs: wanted.want_legs, want_spawns: wanted.want_spawns, want_score: wanted.want_score }
+    let events = Events { want_marks: true, want_legs: wanted.want_legs, want_spawns: wanted.want_spawns,
+        want_score: wanted.want_score, want_units: wanted.want_units, names: by_length(UNIT_NAMES), monsters: by_length(MONSTER_NAMES),
+    }
     let _ = walk(h, f, m, adapter(f.version)?, mut events)?
     if events.marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }
     let first: Option<u32> = .None
