@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rofl_16_24 import (  # noqa: E402
+    CLOCK_TOLERANCE,
     F4,
     FRAMINGS,
     MAX_FILE,
@@ -120,7 +121,10 @@ def decode(body, clocked):
 
 
 def plausible(body, clocked):
-    """The value rules an adapter can add to exact consumption."""
+    """The value rules an adapter can add to exact consumption of one chunk.
+
+    The clock offset is compared with the first block of the same chunk only.
+    """
     last = 0.0
     for offset, m, time, clock, *_ in decode(body, clocked):
         if m & 0x0F not in (1, 2, 3) or (offset == 0 and m & 0xF0) or not last <= time < math.inf:
@@ -128,7 +132,7 @@ def plausible(body, clocked):
         if clocked:
             if offset == 0:
                 first = clock - time
-            if not abs(clock - time - first) <= 0.002:
+            if not abs(clock - time - first) <= CLOCK_TOLERANCE:
                 return False
         last = time
     return True
@@ -208,11 +212,13 @@ def facts(data, start, end, build, meta):
     explicit, signed, unsigned = set(), Counter(), Counter()
     packets, packets_swapped, nibbles = set(), set(), {}
     final_time = 0.0
+    shared = None
     for r, body, walk in zip(seen, bodies, walked):
         n = 0
         last_time = last_clock = -1.0
         swapped = param_unsigned = 0
         late = drift = 0.0
+        f32_breaks = False
         times = set()
         for offset, m, time, clock, packet, param, at, length in decode(body, frame == CLOCKED):
             n += 1
@@ -222,15 +228,24 @@ def facts(data, start, end, build, meta):
                 late = late + raw if m & 0x80 else raw
                 if n == 1:
                     first = gap
-                count["clock offset breaks"] += abs(gap - first) > 0.002
+                count["clock offset breaks"] += abs(gap - first) > CLOCK_TOLERANCE
+                if r.tag == 3:
+                    count["stream 3 blocks with time or clock not 0"] += time != 0 or clock != 0
+                else:
+                    shared = gap if shared is None else shared
+                    count["blocks off the offset shared by streams 1, 2 and 4"] += (
+                        abs(gap - shared) > CLOCK_TOLERANCE
+                    )
+                note("clock offset drift inside a chunk, ms", (gap - first) * 1000)
                 count["clock offset breaks, clock read before time"] += not (
-                    abs(F4(body, offset + 1)[0] - late + first) <= 0.002
+                    abs(F4(body, offset + 1)[0] - late + first) <= CLOCK_TOLERANCE
                 )
                 count["clock steps backwards"] += clock < last_clock
                 last_clock = clock
             if m & 0x80:
                 drift = round32(drift + round32(body[offset + 1] * F32_MILLI))
                 note("f32 accumulator error, ms", abs(drift - time) * 1000)
+                f32_breaks |= clock is not None and abs(clock - drift - first) > CLOCK_TOLERANCE
             else:
                 drift = time
                 if n > 1:
@@ -262,6 +277,7 @@ def facts(data, start, end, build, meta):
         if n != walk[frame]:
             raise FormatError("readers disagree", r.offset)
         final_time = max(final_time, last_time)
+        count["chunks the clock rule would reject with f32 time"] += f32_breaks
         count["blocks"] += n
         count[f"blocks in stream {r.tag}"] += n
         count[f"records in stream {r.tag}"] += 1
@@ -308,6 +324,14 @@ def facts(data, start, end, build, meta):
         "one time per keyframe": not count["keyframes with more than one time"],
         "record controls all rejected": not any(shifted),
     }
+    if frame == CLOCKED:
+        checks |= {
+            "clock offset fixed inside each chunk": not count["clock offset breaks"],
+            "stream 3 time and clock are 0": not count["stream 3 blocks with time or clock not 0"],
+            "streams 1, 2 and 4 share one clock offset": not count[
+                "blocks off the offset shared by streams 1, 2 and 4"
+            ],
+        }
     return {
         "layout": NAMES[lead, frame],
         "rejected leads": {k: v for k, v in outcomes.items() if v != "ok"},

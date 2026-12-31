@@ -21,10 +21,10 @@ CLOCK = 20.0
 PRIVATE = "Invented Name"
 
 
-def full(time, packet, param, payload, nibble=1):
+def full(time, packet, param, payload, nibble=1, offset=CLOCK):
     """A block with every field stored in full."""
     return (
-        struct.pack("<BffIHI", nibble, time, time + CLOCK, len(payload), packet, param) + payload
+        struct.pack("<BffIHI", nibble, time, time + offset, len(payload), packet, param) + payload
     )
 
 
@@ -36,13 +36,13 @@ def short(marker, delta, clock, payload, packet=None, param=b""):
     return out + param + payload
 
 
-def chunk(time=1.0):
+def chunk(time=1.0, drift=0.0):
     """Four blocks that use every marker flag and two low nibbles."""
     return (
         full(time, 7, 0x40000010, b"abc")
         + short(0x92, 5, time + 0.005 + CLOCK, b"de", 8, struct.pack("<I", 0x40000012))
         + short(0xB1, 0, time + 0.005 + CLOCK, b"", 9, b"\xfe")
-        + short(0xF1, 250, time + 0.255 + CLOCK, b"f", None, b"\x02")
+        + short(0xF1, 250, time + 0.255 + CLOCK + drift, b"f", None, b"\x02")
     )
 
 
@@ -55,7 +55,8 @@ def record(counter, slot, tag, body, raw=False, lead=b"\x04"):
 def replay(chunks=None, meta=None, version=r.VERSION.encode()):
     if chunks is None:
         chunks = (
-            record(1, 2, 3, full(0.0, 1, 0, b"x" * 300))
+            # As in every real replay, stream 3 does not share the clock offset.
+            record(1, 2, 3, full(0.0, 1, 0, b"x" * 300, offset=0.0))
             + record(2, 3, 4, full(0.0, 2, 0, b"yz"), raw=True)
             + record(1, 3, 2, chunk(0.0))
             + record(3, 4, 1, chunk(1.0))
@@ -260,11 +261,14 @@ class Report(unittest.TestCase):
             "unsupported version": replay(version=b"16.23.1.1"),
             "record tag": replay(record(1, 2, 3, chunk(), lead=b"\x05")),
             "metadata field": replay(meta=meta),
+            "clock offset fixed inside each chunk": replay(record(3, 4, 1, chunk(drift=0.003))),
+            "stream 3 time and clock are 0": replay(record(1, 2, 3, full(0.0, 1, 0, b""))),
         }
         for kind, data in cases.items():
             code, text = self.run_main({"a.rofl": data}, 1)
             self.assertEqual(code, 1)
-            self.assertIn(kind, json.loads(text)["failures"][0]["error"])
+            errors = [f["error"] for f in json.loads(text)["failures"]]
+            self.assertTrue(any(kind in e for e in errors), (kind, errors))
 
 
 if __name__ == "__main__":

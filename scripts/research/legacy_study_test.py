@@ -20,8 +20,8 @@ BUILDS = {s.A: "15.15.701.6241", s.B: "16.21.834.2754", s.C: "16.24.845.1217"}
 META = {"gameLength": 1255, "lastGameChunkId": 3, "lastKeyFrameId": 1, "statsJson": "Invented Name"}
 
 
-def full(clocked, time, packet, param, payload, nibble=1):
-    clock = struct.pack("<f", time + 20) if clocked else b""
+def full(clocked, time, packet, param, payload, nibble=1, offset=20):
+    clock = struct.pack("<f", time + offset) if clocked else b""
     return struct.pack("<Bf", nibble, time) + clock + struct.pack("<IHI", len(payload), packet, param) + payload
 
 
@@ -41,15 +41,16 @@ def chunk(clocked, step=5):
     )
 
 
-def build(layout, version=None):
+def build(layout, version=None, first_offset=0, delta=None):
+    """A replay. As in every real one, stream 3 does not share the clock offset."""
     lead, frame = layout
     clocked = frame == s.CLOCKED
     byte = b"" if lead == "never" else b"\x04"
     parts = (
-        (1, 2, 3, full(clocked, 0.0, 1, 0, b"x" * 300), False),
+        (1, 2, 3, full(clocked, 0.0, 1, 0, b"x" * 300, offset=first_offset), False),
         (2, 3, 4, full(clocked, 0.0, 2, 0, b"yz"), True),
         (1, 3, 2, chunk(clocked, step=0), False),
-        (3, 4, 1, chunk(clocked), False),
+        (3, 4, 1, delta or chunk(clocked), False),
     )
     chunks = b"".join(record(c, slot, tag, body, raw, byte) for c, slot, tag, body, raw in parts)
     return replay(chunks, META, (version or BUILDS[layout]).encode())
@@ -114,6 +115,66 @@ class Study(unittest.TestCase):
         bad[start + 17] = 5
         report = run_main({"a.rofl": bytes(bad)}, 1)[1]
         self.assertEqual([f["error"] for f in report["failures"]], ["leading byte absent or 4"])
+
+
+class Clock(unittest.TestCase):
+    """The clock offset is fixed inside a chunk, not across a replay."""
+
+    def drifting(self, *drifts, time=1.0, step=1):
+        """One full block, then one block per drift, each `step` ms later."""
+        out = full(True, time, 7, 0, b"a")
+        for i, drift in enumerate(drifts, 1):
+            out += short(True, 0xF1, step, time + i * step / 1000 + drift, b"\0", b"b")
+        return out
+
+    def test_stream_3_keeps_its_own_offset(self):
+        data = build(s.C)
+        start, end, _, _ = s.envelope(data)
+        gaps = {}
+        for rec in s.records(data, start, end):
+            body = s.inflate(rec)
+            self.assertTrue(s.plausible(body, True))
+            gaps[rec.tag] = [b[3] - b[2] for b in s.decode(body, True)]
+        self.assertEqual(gaps[3], [0])
+        for tag in (1, 2, 4):
+            for gap in gaps[tag]:
+                self.assertAlmostEqual(gap, 20, places=5)
+        # A replay-wide rule would reject this valid replay.
+        every = [gap for tag in gaps for gap in gaps[tag]]
+        self.assertGreater(max(every) - min(every), s.CLOCK_TOLERANCE)
+        self.assertEqual(run_main({"a.rofl": data}, 1)[0], 0)
+
+    def test_a_stream_3_that_shares_the_offset_is_reported(self):
+        code, report, _ = run_main({"a.rofl": build(s.C, first_offset=20)}, 1)
+        self.assertEqual(code, 1)
+        self.assertEqual([f["error"] for f in report["failures"]], ["stream 3 time and clock are 0"])
+
+    def test_drift_inside_a_chunk_is_rejected(self):
+        self.assertTrue(s.plausible(self.drifting(0, 0.0015, -0.0015), True))
+        for bad in ((0.0025,), (-0.0025,), (0, 0, 0.0025), (0.001, 0.002, 0.003), (float("nan"),)):
+            with self.subTest(bad=bad):
+                self.assertFalse(s.plausible(self.drifting(*bad), True))
+
+    def test_drift_inside_a_chunk_fails_the_study(self):
+        bad = chunk(True) + full(True, 1.3, 7, 0, b"", offset=20.0025)
+        code, report, _ = run_main({"a.rofl": build(s.C, delta=bad)}, 1)
+        self.assertEqual(code, 1)
+        self.assertIn("clock offset fixed inside each chunk", [f["error"] for f in report["failures"]])
+
+    def test_what_the_rule_cannot_see(self):
+        # A wrong offset shared by a whole chunk, and any single block.
+        wrong = full(True, 1.0, 7, 0, b"", offset=99) + full(True, 1.5, 7, 0, b"", offset=99)
+        self.assertTrue(s.plausible(wrong, True))
+        self.assertTrue(s.plausible(full(True, 1.0, 7, 0, b"", offset=-0.5), True))
+
+    def test_time_summed_in_f32_would_break_the_rule(self):
+        body = self.drifting(*[0] * 200, time=2000.0)
+        self.assertTrue(s.plausible(body, True))
+        summed = 0.0
+        for offset, marker, *_ in s.decode(body, True):
+            step = s.round32(body[offset + 1] * s.F32_MILLI)
+            summed = s.round32(summed + step) if marker & 0x80 else 2000.0
+        self.assertGreater(abs(summed - 2000.2), s.CLOCK_TOLERANCE)
 
 
 class Decode(unittest.TestCase):

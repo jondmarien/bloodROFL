@@ -32,6 +32,10 @@ MAX_FOOTER = 4 << 20
 MAX_CHUNK = 64 << 20
 MAX_TOTAL = 1 << 30
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+# How far clock - time may move inside one chunk, in seconds. It covers the 1 ms
+# time step plus f32 rounding while the clock is below 8192 s, and it needs time
+# summed exactly. It says nothing across chunks: stream 3 has its own offset.
+CLOCK_TOLERANCE = 0.002
 
 U2 = struct.Struct("<H").unpack_from
 U4 = struct.Struct("<I").unpack_from
@@ -340,6 +344,7 @@ def facts(data):
         times = set()
         packet_swapped = param_unsigned = 0
         time_swapped = drift32 = 0.0
+        f32_breaks = False
         for b in blocks(body):
             n += 1
             m = b.marker
@@ -347,17 +352,22 @@ def facts(data):
             if first is None:
                 first = gap
                 first_swapped = -gap
-            if rec.tag != 3:
+            note("clock offset drift inside a chunk, ms", (gap - first) * 1000)
+            if rec.tag == 3:
+                count["stream 3 blocks with time or clock not 0"] += b.time != 0 or b.clock != 0
+            else:
                 offset = gap if offset is None else offset
-                note("clock minus time minus replay constant, ms", (gap - offset) * 1000)
+                count["blocks off the offset shared by streams 1, 2 and 4"] += (
+                    abs(gap - offset) > CLOCK_TOLERANCE
+                )
 
             # Same bytes, extra f32 read before time instead of after it.
             at = b.offset + 1
             late = body[at + 4] * 0.001 if m & 0x80 else F4(body, at + 4)[0]
             time_swapped = time_swapped + late if m & 0x80 else late
             wrong = F4(body, at)[0] - time_swapped - first_swapped
-            count["clock breaks, clock after time"] += abs(gap - first) > 0.002
-            count["clock breaks, clock before time"] += not abs(wrong) <= 0.002
+            count["clock breaks, clock after time"] += abs(gap - first) > CLOCK_TOLERANCE
+            count["clock breaks, clock before time"] += not abs(wrong) <= CLOCK_TOLERANCE
 
             # Same bytes, param read before packet instead of after it.
             if not m & 0x40:
@@ -370,6 +380,7 @@ def facts(data):
                 step = F4_ROUND.unpack(F4_ROUND.pack(body[at] * 0.0010000000474974513))[0]
                 drift32 = F4_ROUND.unpack(F4_ROUND.pack(drift32 + step))[0]
                 note("f32 accumulator error, ms", abs(drift32 - b.time) * 1000)
+                f32_breaks |= abs(b.clock - drift32 - first) > CLOCK_TOLERANCE
             else:
                 drift32 = b.time
 
@@ -404,6 +415,7 @@ def facts(data):
         count["chunks with one block"] += n == 1
         count["keyframes with one time"] += rec.tag == 2 and len(times) == 1
         final_time = max(final_time, last_time)
+        count["chunks the clock rule would reject with f32 time"] += f32_breaks
 
         if n > 1:
             count["chunks with many blocks"] += 1
@@ -414,7 +426,8 @@ def facts(data):
                     raise FormatError("walkers disagree", rec.offset)
 
     span["last time minus gameLength, ms"] = (final_time * 1000 - meta["gameLength"],) * 2
-    span["clock minus time, s"] = (offset, offset)
+    if offset is not None:
+        note("clock minus time outside stream 3, s", offset)
     note("records per replay", len(seen))
     note("inflated bytes per replay", total)
     note("distinct packets", len(packets))
@@ -451,6 +464,11 @@ def facts(data):
         "stream 1 slot is counter + 1": all(r.slot == r.counter + 1 for r in delta),
         "stream 2 slot is 2 * counter + 1": all(r.slot == 2 * r.counter + 1 for r in key),
         "each packet keeps one low nibble": all(len(v) == 1 for v in channel.values()),
+        "clock offset fixed inside each chunk": not count["clock breaks, clock after time"],
+        "stream 3 time and clock are 0": not count["stream 3 blocks with time or clock not 0"],
+        "streams 1, 2 and 4 share one clock offset": not count[
+            "blocks off the offset shared by streams 1, 2 and 4"
+        ],
         "only the sentinel is stored raw": [r.tag for r in seen if not r.clen] == [4],
         "single-block chunks are streams 3 and 4": count["chunks with one block"] == 2,
     }

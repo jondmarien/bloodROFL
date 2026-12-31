@@ -30,7 +30,7 @@ python -I scripts/research/legacy_study.py $env:ROFL_LEGACY_DIR --expect 22
 The study takes about 20 seconds with its default eight processes. It prints JSON
 grouped by build and exits non-zero on any failure, on a build missing from its
 allowlist, or on the wrong number of replays. It prints no names, metadata, packet
-or entity ids, or payload bytes. The 9 tests use invented data only.
+or entity ids, or payload bytes. The 15 tests use invented data only.
 
 ## Evidence per build
 
@@ -87,8 +87,11 @@ These also held in all 18 replays:
   signed, against 12.8% unsigned. The signed step therefore holds for all builds.
 * Reading param before packet gives 1,009 to 1,309 distinct packet ids per replay,
   against 228 to 274 in the documented order.
-* In layout C the clock keeps a constant offset from time in every block. With the
-  two fields swapped, 4,544,063 blocks break it.
+* In layout C the clock keeps a fixed offset from time **inside each chunk**, to
+  within 1 ms. With the two fields swapped, 4,544,063 blocks break that. The offset
+  is not the same across a replay: stream 3 stores time 0 and clock 0, while streams
+  4, 2 and 1 share another offset. See
+  [the scope of the 2 ms rule](16.24.md#scope-of-the-2-ms-rule).
 * No frame has a checksum.
 
 ## Negative controls
@@ -122,12 +125,13 @@ Select by the exact version string:
 * Report every other build as transport unverified and do not walk it. That
   includes builds between two listed ones, and builds only upstream has tested.
 * Reject format 0 by its format field before reading a version.
-* Make the leading byte and the block clock two separate settings. The proposal in
-  16.24.md describes only layouts A and C and needs this change.
+* Make the leading byte and the block clock two separate settings, as in the
+  [adapter proposal](16.24.md#adapter-proposal).
 * Never try one layout and fall back to another.
 * Value rules for all layouts: leading byte 4 where present, marker low bits 1 to
   3, first block stored in full, time finite and never decreasing within a chunk.
-  For C, also a clock offset constant to within 2 ms.
+  For C, also a clock offset within 2 ms of the first block in the same chunk, never
+  compared between chunks or streams.
 * Count whole milliseconds since the last absolute time. Adding steps in an f32
   drifts by up to 45 ms here too.
 * Reject the whole replay on the first error.
