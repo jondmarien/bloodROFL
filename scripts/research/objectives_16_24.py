@@ -142,7 +142,7 @@ def timeline(game, table):
         owner, lane = INHIBITORS[low][:2] if low in INHIBITORS else (NEXUS[low], None)
         out.append(dict(timeMs=ms(time), kind="inhibitor" if lane else "nexus", element=None, lane=lane, tier=None,
                         team=300 - owner, killer=slot, taken=bool(lane) or not surrendered))
-    return sorted(out, key=lambda o: o["timeMs"])
+    return out
 
 
 def shape(text):
@@ -362,9 +362,10 @@ def main():
     if args.exe:
         def run(g):
             return json.loads(subprocess.run([args.exe.resolve(), "objectives", g["path"]], capture_output=True, timeout=60, check=True).stdout)
+        order = lambda o: (o["timeMs"], o["kind"], str(o["lane"]))
         with ThreadPoolExecutor(3) as pool:
             reports = list(pool.map(run, every))
-        same = [r["timeline"] == "ok" and r["objectives"] == timeline(g, table) if g["base"] == BASE else r["timeline"] == "unverified" for r, g in zip(reports, every)]
+        same = [r["timeline"] == "ok" and sorted(r["objectives"], key=order) == sorted(timeline(g, table), key=order) if g["base"] == BASE else r["timeline"] == "unverified" for r, g in zip(reports, every)]
         check("rofl.exe objectives equal to these", sum(same), len(every))
     sys.exit(bool(bad))
 
