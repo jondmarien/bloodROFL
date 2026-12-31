@@ -4,12 +4,32 @@ namespace replay
 // killer byte and both tables were proved: docs/research/16.24-deaths.md
 // Never extend this to another build or roster without the same evidence.
 
+// A block some timeline needs, with the last two payload bytes. Both are zero
+// if the payload has no such pair or, for vision, is not exactly two bytes.
 @derive(Copy)
-priv struct Death {
+priv struct Mark {
     time: f64
+    packet: u16
     param: u32
     low: u8
     high: u8
+}
+
+// Hostile files could hold any number of marks. Real ones stay below 5,000.
+priv const MAX_MARKS: u64 = 65536
+
+priv fn keep_mark(mut marks: Vec<Mark>, time: f64, packet: u16, param: u32, payload: [u8]) {
+    let n = payload.len()
+    let sight = packet == 494 || packet == 1160
+    if (packet != 197 && !(sight && roster_base(param) is .Some(_))) || marks.len() >= MAX_MARKS { return }
+    let whole = if sight { n == 2 } else { n >= 2 }
+    let low: u8 = if whole { payload[n - 2] } else { 0 }
+    let high: u8 = if whole { payload[n - 1] } else { 0 }
+    marks.push(Mark { time, packet, param, low, high })
+}
+
+priv fn to_ms(time: f64) -> u64 {
+    (time * 1000.0 + 0.5).to_u64()
 }
 
 @derive(std.Json)
@@ -49,7 +69,7 @@ priv fn roster_base(param: u32) -> Option<u32> {
 
 // The killer is the last field, a 7-bit varint with its low group first, sent
 // through a byte substitution. Ids from 0x80 up need the second byte as well.
-priv fn killer_slot(d: Death, base: u32) -> Option<u64> {
+priv fn killer_slot(d: Mark, base: u32) -> Option<u64> {
     let wide = base == 0x40000151
     if wide && d.high != 0x10 { return .None }
     let table: [u8; 10] = if wide {
@@ -101,32 +121,57 @@ priv fn verify(people: Vec<Fighter>, falls: Vec<Fall>) -> u64 fails { Fault } {
     unnamed
 }
 
-priv fn deaths(path: str) -> DeathReport needs { Win } fails { Fault } {
+// What every timeline starts from: the players, the marks and a death feed that
+// agrees with the scoreboard. That agreement also proves the champion ids.
+priv struct Study {
+    version: str
+    known: bool = false
+    duration: u64 = 0
+    base: Option<u32> = .None
+    people: Vec<Fighter> = []
+    marks: Vec<Mark> = []
+    falls: Vec<Fall> = []
+    unnamed: u64 = 0
+}
+
+priv fn study(path: str) -> Study needs { Win } fails { Fault } {
     let h = open_file(path, false, false)?
     defer close_file(h)
     let f = load(h, "")?
     let m = parse(f, Selector { name: "", tag: "" })?
     let known = f.version == "16.24.845.1217" || f.version == "16.24.846.9498"
-    if !known || m.count != 10 { return DeathReport { version: f.version.clone() } }
+    if !known || m.count != 10 { return Study { version: f.version.clone() } }
     let (_, _, _, stats) = outer(f.bytes, f.at) catch { _ => fail problem(.OuterJson, "footer") }
     let people = fighters(stats) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
         _ => ?,
     }
     if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
-    let found: Vec<Death> = []
-    let _ = walk(h, f, m, adapter(f.version)?, mut found)?
+    let marks: Vec<Mark> = []
+    let _ = walk(h, f, m, adapter(f.version)?, mut marks)?
+    if marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }
+    let first: Option<u32> = .None
     let falls: Vec<Fall> = []
-    for d in found {
-        let .Some(base) = roster_base(found[0].param) else { return DeathReport { version: f.version.clone() } }
+    for d in marks {
+        if d.packet != 197 { continue }
+        if first is .None { first = .Some(roster_base(d.param) ?? 0) }
+        let base = first ?? 0
+        if base == 0 { return Study { version: f.version.clone() } }
         if d.param < base || d.param - base > 9 { fail problem(.Conflict, "death-victim") }
-        falls.push(Fall {
-            timeMs: (d.time * 1000.0 + 0.5).to_u64(), victim: (d.param - base).to_u64(), killer: killer_slot(d, base),
-        })
+        falls.push(Fall { timeMs: to_ms(d.time), victim: (d.param - base).to_u64(), killer: killer_slot(d, base) })
     }
-    let unnamedKills = verify(people, falls)?
+    let unnamed = verify(people, falls)?
+    Study {
+        version: f.version.clone(), known: true, duration: m.duration, base: first,
+        people: move people, marks: move marks, falls: move falls, unnamed,
+    }
+}
+
+priv fn deaths(path: str) -> DeathReport needs { Win } fails { Fault } {
+    let s = study(path)?
+    if !s.known { return DeathReport { version: s.version.clone() } }
     DeathReport {
-        version: f.version.clone(), timeline: "ok", unnamedKills,
-        players: .Some(move people), deaths: .Some(move falls),
+        version: s.version.clone(), timeline: "ok", unnamedKills: s.unnamed,
+        players: .Some(s.people.clone()), deaths: .Some(s.falls.clone()),
     }
 }

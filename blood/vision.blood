@@ -1,0 +1,64 @@
+namespace replay
+
+// When the enemy team sees each champion on 16.24. Packet 494 opens a window and
+// 1160 closes it. The payload names the team that sees, which for a champion's
+// own blocks is always the enemy. Evidence: docs/research/16.24-vision.md
+
+@derive(std.Json)
+priv struct Watched {
+    slot: u64
+    champion: str
+    team: u64
+    visibleMs: u64 = 0
+    windows: Vec<Vec<u64>> = []
+}
+
+@derive(std.Json)
+priv struct VisionReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Watched>> = .None
+}
+
+priv fn watch(s: Study, slot: u64, base: u32) -> Watched fails { Fault } {
+    let who = s.people[slot]
+    let code: u8 = if who.team == 100 { 0x3a } else { 0x55 }
+    let windows: Vec<Vec<u64>> = []
+    let total: u64 = 0
+    let open: Option<u64> = .None
+    let fresh = true
+    for m in s.marks {
+        if m.packet == 197 || m.param != base + slot.to_u32() { continue }
+        if m.low != 0xc0 || m.high != code { fail problem(.Conflict, "vision-team") }
+        let now = to_ms(m.time)
+        if m.packet == 494 {
+            if open is .Some(_) { fail problem(.Conflict, "vision-order") }
+            open = .Some(now)
+        } else if open is .Some(from) {
+            windows.push([from, now])
+            total += now - from
+            open = .None
+        } else if !fresh {
+            // Only the first event may close a window that never opened.
+            fail problem(.Conflict, "vision-order")
+        }
+        fresh = false
+    }
+    if open is .Some(from) {
+        let end = std.num.max(from, s.duration)
+        windows.push([from, end])
+        total += end - from
+    }
+    Watched { slot, champion: who.champion.clone(), team: who.team, visibleMs: total, windows: move windows }
+}
+
+// A game without a champion death leaves the champion ids unproved.
+priv fn vision(path: str) -> VisionReport needs { Win } fails { Fault } {
+    let s = study(path)?
+    let .Some(base) = s.base else { return VisionReport { version: s.version.clone() } }
+    let players: Vec<Watched> = []
+    for slot in 0..10 { players.push(watch(s, slot, base)?) }
+    VisionReport { version: s.version.clone(), timeline: "ok", players: .Some(move players) }
+}

@@ -205,30 +205,43 @@ class TestTransport(unittest.TestCase):
 KILLERS = {0x40000151: bytes.fromhex("b3b0b2b9bbb8bab5b7b4"), 0x4000003d: bytes.fromhex("afacaed2d1efd0dad9d3")}
 
 
-class TestDeaths(unittest.TestCase):
+# The team that sees: blue, then red. A blue champion is seen by red.
+SEEN_BY = (b"\xc0\x55", b"\xc0\x3a")
+
+
+class Feed(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="synthetic Ω ")
         self.addCleanup(folder.cleanup)
         self.file = Path(folder.name) / "no-token.rofl"
 
     # Each death is (seconds, victim, killer) with None for no champion.
-    def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10):
-        body = b"\x01" + pack("<ffIHI", 0, 20, 250, 7, 9) + bytes(250)
+    def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10,
+             sights=()):
+        events = []
         for time, victim, killer in deaths:
             end = tail or (b"\x5e\x1a" if killer is None else KILLERS[base][killer:killer+1]
                            + (b"\x10" if base == 0x40000151 else b""))
             payload = b"payload" + end
-            body += b"\x01" + pack("<ffIHI", time, time + 20, len(payload), 197, base + victim) + payload
+            events.append((time, 197, base + victim, payload))
+        # Each sight is (seconds, slot, opens) and an optional payload.
+        for time, slot, opens, *code in sights:
+            events.append((time, 494 if opens else 1160, base + slot, code[0] if code else SEEN_BY[slot < 5]))
+        body = b"\x01" + pack("<ffIHI", 0, 20, 250, 7, 9) + bytes(250)
+        for time, packet, param, payload in sorted(events, key=lambda e: e[0]):
+            body += b"\x01" + pack("<ffIHI", time, time + 20, len(payload), packet, param) + payload
         self.people = [PERSON | dict(
             SKIN=f"Hero{i}", TEAM="100" if i < 5 else "200",
             CHAMPIONS_KILLED=str((kills or {}).get(i, sum(k == i for _, _, k in deaths))),
             NUM_DEATHS=str((dead or {}).get(i, sum(v == i for _, v, _ in deaths)))) for i in range(count)]
         return make(self.people, records=record(1, stream, body, b"\x04"), version=version,
-                    lastGameChunkId=int(stream != 2), lastKeyFrameId=int(stream == 2))
+                    lastGameChunkId=int(stream != 2), lastKeyFrameId=int(stream == 2), gameLength=95000)
+
+    COMMAND = "deaths"
 
     def call(self, *args, **fields):
         self.file.write_bytes(self.data(*args, **fields))
-        p = subprocess.run([EXE, "deaths", self.file], capture_output=True, timeout=TIMEOUT)
+        p = subprocess.run([EXE, self.COMMAND, self.file], capture_output=True, timeout=TIMEOUT)
         for token in ("Sýnthetic", "XYZ", "secret", "no-token"):
             self.assertNotIn(token.encode(), p.stdout + p.stderr)
         self.assertEqual((p.returncode, bool(p.stdout), bool(p.stderr)),
@@ -237,6 +250,8 @@ class TestDeaths(unittest.TestCase):
 
     FEED = [(61.5, 0, 5), (61.5, 5, 0), (70, 9, 4), (80.25, 4, None), (90, 1, 9)]
 
+
+class TestDeaths(Feed):
     def test_feed(self):
         for base in KILLERS:
             for version in (VERSION, b"16.24.845.1217"):
@@ -284,9 +299,48 @@ class TestDeaths(unittest.TestCase):
         refuse(b"kill-count", [], kills={5: 1})
 
     def test_usage(self):
-        for args in (["deaths"], ["deaths", self.file, "x"], ["deaths", self.file]):
+        for args in (["deaths"], ["deaths", self.file, "x"], ["deaths", self.file],
+                     ["vision"], ["vision", self.file, "x"], ["vision", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
+
+
+class TestVision(Feed):
+    COMMAND = "vision"
+
+    def test_windows(self):
+        # A close before any open is how blue champions start. The last window runs to the end.
+        sights = [(0, 0, False), (10.5, 0, True), (20, 0, False), (30, 0, True), (12, 7, True), (12, 7, False)]
+        for base in KILLERS:
+            for version in (VERSION, b"16.24.845.1217"):
+                report = self.call(self.FEED, base=base, version=version, sights=sights)
+                windows = {0: [[10500, 20000], [30000, 95000]], 7: [[12000, 12000]]}
+                self.assertEqual(report, dict(
+                    schemaVersion=1, format=2, version=version.decode(), timeline="ok", players=[dict(
+                        slot=i, champion=f"Hero{i}", team=100 if i < 5 else 200,
+                        visibleMs=sum(b - a for a, b in windows.get(i, [])), windows=windows.get(i, []))
+                        for i in range(10)]))
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], dict(count=9)), ([], {})):
+            report = self.call(deaths, **fields)  # Without a death nothing proves who the champions are.
+            self.assertEqual((report["timeline"], report["players"]), ("unverified", None))
+
+    def test_conflicts(self):
+        def refuse(stage, sights, **fields):
+            result = self.call(self.FEED, sights=sights, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"Conflict stage=" + stage, result)
+        refuse(b"vision-order", [(1, 0, True), (2, 0, True)])
+        refuse(b"vision-order", [(1, 0, True), (2, 0, False), (3, 0, False)])
+        for code in (SEEN_BY[0], b"\xc0\x3b", b"\x00\x3a", b"\xc0", b"\xc0\x3a\x00", b""):
+            refuse(b"vision-team", [(1, 0, True, code)])
+        refuse(b"death-count", [], dead={2: 1})
+
+    def test_other_objects(self):
+        # Wards and minions use the same packets and never count.
+        report = self.call(self.FEED, sights=[(1, 40, True, b"zz"), (2, 40, True)])
+        self.assertEqual((report["timeline"], sum(p["visibleMs"] for p in report["players"])), ("ok", 0))
 
 
 class TestLinkage(unittest.TestCase):

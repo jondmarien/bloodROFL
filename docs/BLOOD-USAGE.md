@@ -85,7 +85,7 @@ $player = 'Example#TEST'
   text if the replay is untrusted. A spreadsheet may evaluate formula-like
   text even when quoted.
 
-Except for `transport` and `deaths`, the reader opens each file once and reads only the 15-byte prefix, version,
+Except for `transport`, `deaths` and `vision`, the reader opens each file once and reads only the 15-byte prefix, version,
 four-byte trailer and footer. The limits are 256 MiB per file, 4 MiB per
 footer, 64 players and JSON depth 128. Directory commands examine up to
 1,024 entries without recursion and accept 1–64 regular files with a
@@ -170,7 +170,26 @@ difference in deaths, too many kills, a killer on the victim's own team or more
 than two unnamed kills gives exit 1, `Conflict` and no output.
 [The study](research/16.24-deaths.md) has the evidence and limits.
 
-`events` stays `unsupported` in the other commands, which do not read deaths.
+`events` stays `unsupported` in the other commands, which do not read events.
+
+## Vision timeline
+
+```powershell
+& $exe vision $file
+```
+
+Lists when the enemy team sees each champion. Builds, limits and checks are the
+same as for `deaths`, which runs first to prove who the champions are. A game
+without a champion death is therefore `unverified`. Added in v0.3.0.
+
+Each of the `players` has `slot`, `champion`, `team`, `visibleMs` and `windows`.
+A window is a pair of game times in milliseconds, from and to. `visibleMs` is
+their sum. A window still open at the end runs to the length of the game. The
+output does not say what revealed the champion.
+
+A block that names the wrong team, or two opens or closes in a row, gives exit
+1, `Conflict` and no output. [The study](research/16.24-vision.md) has the
+evidence and limits.
 
 ## Rename copies
 
@@ -215,6 +234,7 @@ python -B -X utf8 scripts/test-blood "$out\rofl.exe" --private $corpus $oracle
 python -I scripts/research/transport_diff.py "$out\rofl.exe" --fuzz 3000
 python -I scripts/research/transport_diff.py "$out\rofl.exe" --corpus $corpus $legacy --expect 29
 python -I scripts/research/deaths_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
+python -I scripts/research/vision_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 Push-Location blood
 blood build replay.bench.main --release -o "$out\rofl-bench.exe"
 Pop-Location
@@ -252,8 +272,9 @@ a loaded host took up to 2.9 seconds. The timing drivers keep their own limits.
 
 Windows x64 verification used Blood 0.0.28 (#905363dd, store #b6a0044a).
 Check and all three release builds passed. Lint reported zero findings and
-all 17 Blood tests passed, one of them also over 500 generated seeds. All 32
-release process tests passed, seven of them for transport and six for deaths. The metadata tests
+all 17 Blood tests passed, one of them also over 500 generated seeds. All 36
+release process tests passed, seven of them for transport, six for deaths and
+four for vision. The metadata tests
 include 960 truncations, invalid Unicode and JSON, dates in filenames, path and
 directory limits, locked files, hard links, junctions, four competing
 apply processes and a late collision after 15 moves.
