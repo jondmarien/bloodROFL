@@ -10,6 +10,8 @@ import tempfile
 import unittest
 
 EXE = Path(sys.argv.pop(1)).resolve()
+# A guard against hangs, not a speed check. A loaded host has reached 3 s.
+TIMEOUT = 30
 PLAYER = ["--player", "Sýnthetic#XYZ"]
 VERSION = b"16.24.846.9498"
 PERSON = dict(RIOT_ID_GAME_NAME="Sýnthetic", RIOT_ID_TAG_LINE="XYZ", PUUID="secret",
@@ -25,6 +27,15 @@ ROW = dict(schemaVersion=1, matchId="QA-1", version=VERSION.decode(), durationMs
            metadata="ok", transport="notChecked", events="unsupported")
 
 
+def finish(child):
+    try:
+        return child.communicate(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.communicate()
+        raise
+
+
 def make(players=None, footer=None, records=b"", version=VERSION, **fields):
     obj = dict(gameLength=234, lastGameChunkId=1, lastKeyFrameId=2,
                statsJson=json.dumps([PERSON] if players is None else players))
@@ -36,9 +47,10 @@ def make(players=None, footer=None, records=b"", version=VERSION, **fields):
 
 # One synthetic record per stream, as in real replays: 3 and 4 first, 4 raw.
 def frame(body):
-    # Single segment, two-byte content size, one raw last block. No codec needed.
+    # Single segment, one- or two-byte content size, one raw last block. No codec needed.
     n = len(body)
-    return b"\x28\xb5\x2f\xfd\x60" + pack("<H", n - 256) + (n << 3 | 1).to_bytes(3, "little") + body
+    size = b"\x20" + bytes([n]) if n < 256 else b"\x60" + pack("<H", n - 256)
+    return b"\x28\xb5\x2f\xfd" + size + (n << 3 | 1).to_bytes(3, "little") + body
 
 
 def block(time, clock=None, payload=b"xy"):
@@ -77,7 +89,7 @@ class TestTransport(unittest.TestCase):
 
     def call(self, data, command="transport"):
         self.file.write_bytes(data)
-        p = subprocess.run([EXE, command, self.file], capture_output=True, timeout=5)
+        p = subprocess.run([EXE, command, self.file], capture_output=True, timeout=TIMEOUT)
         self.assertNotIn(b"no-token", p.stderr + p.stdout)
         self.assertEqual((p.returncode, bool(p.stdout), bool(p.stderr)),
                          (1, False, True) if p.returncode else (0, True, False))
@@ -146,12 +158,32 @@ class TestTransport(unittest.TestCase):
         for size, stage in ((0, b"empty"), ((64 << 20) + 1, b"inflation"), (2**32 - 1, b"inflation")):
             self.refuse(stage, pack("<IIBII", 1, 0, 3, size, len(good)) + b"\x04" + good)
 
+    def test_small_frames(self):
+        for version, (lead, clock) in BUILDS.items():
+            head = 19 if clock else 15
+            for n in (head, 25, 215, 255, 256, 315):
+                body = block(0, 0 if clock else None, bytes(n - head))
+                report = self.call(make(records=record(1, 3, body, lead), version=version,
+                                        lastGameChunkId=1, lastKeyFrameId=0))
+                self.assertEqual((report["counts"]["frames"], report["counts"]["inflatedBytes"]), (1, n))
+        body = block(0, 0, b"")
+        good = frame(body)
+        self.assertEqual(good[4], 0x20)
+        for stage, data in ((b"descriptor", good[:4] + b"\x24" + good[5:]), (b"descriptor", good[:4] + b"\x00" + good[5:]),
+                            (b"frame", good[:-1]), (b"frame", good + b"\0"),
+                            (b"frame", good[:5] + bytes([len(body) + 1]) + good[6:])):
+            self.refuse(stage, record(1, 3, body, b"\x04", data))
+
     def test_block_values(self):
         def bad(stage, body):
             self.refuse(stage, record(1, 3, body, b"\x04"))
         big = bytes(250)
         bad(b"clock-offset", block(1, 21, big) + block(2, 23))
         bad(b"clock-range", block(1, 4096, big))
+        bad(b"clock-range", block(4096, 4095, big))
+        last = record(1, 3, block(4095.999, 4095.999, big), b"\x04")
+        report = self.call(make(records=last, lastGameChunkId=1, lastKeyFrameId=0))
+        self.assertEqual(report["transport"], "ok")
         bad(b"block-time", block(2, 21, big) + block(1, 20))
         bad(b"block-marker", b"\x04" + block(1, 21, big)[1:])
         bad(b"block-marker", b"\x11" + block(1, 21, big)[1:])
@@ -164,8 +196,31 @@ class TestTransport(unittest.TestCase):
 
     def test_usage(self):
         for args in (["transport"], ["transport", self.file, "x"], ["transport", self.file]):
-            p = subprocess.run([EXE, *args], capture_output=True, timeout=5)
+            p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
+
+
+class TestLinkage(unittest.TestCase):
+    def test_imports(self):
+        # Zstandard must be inside the executable, never a DLL found at run time.
+        data = EXE.read_bytes()
+        def u32(at):
+            return int.from_bytes(data[at:at+4], "little")
+        pe = u32(0x3c)
+        self.assertEqual((data[pe:pe+6], data[pe+24:pe+26]), (b"PE\0\0\x64\x86", b"\x0b\x02"))
+        first = pe + 24 + int.from_bytes(data[pe+20:pe+22], "little")
+        sections = [first + 40 * i for i in range(int.from_bytes(data[pe+6:pe+8], "little"))]
+        def offset(rva):
+            s, = [s for s in sections if u32(s+12) <= rva < u32(s+12) + u32(s+16)]
+            return rva - u32(s+12) + u32(s+20)
+        names, at = [], offset(u32(pe + 24 + 120))
+        while u32(at + 12):
+            name = offset(u32(at + 12))
+            names.append(data[name:data.index(b"\0", name)].decode("ascii").lower())
+            at += 20
+        self.assertIn("kernel32.dll", names)
+        other = [n for n in names if n not in ("kernel32.dll", "vcruntime140.dll") and not n.startswith("api-ms-win-")]
+        self.assertEqual((other, u32(pe + 24 + 216)), ([], 0))  # Second value: no delayed imports.
 
 
 class TestCLI(unittest.TestCase):
@@ -177,7 +232,7 @@ class TestCLI(unittest.TestCase):
         self.file.write_bytes(make())
 
     def call(self, *args, error=False):
-        p = subprocess.run([EXE, *args], capture_output=True, timeout=5)
+        p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
         for token in ("Sýnthetic", "XYZ", "secret", ".rofl", str(self.dir)):
             self.assertNotIn(token.encode(), p.stderr)
         if error:
@@ -243,6 +298,17 @@ class TestCLI(unittest.TestCase):
         orphan.rename(game)
         self.assertEqual(json.loads(self.call("summary", game, *PLAYER))["matchId"], "QA-1")
 
+    def test_date_names(self):
+        args = ["rename", self.dir, *PLAYER]
+        for stem in ("2026-12-30", "30-DEC-2026", "2026-DEC-30", "2026_12_30T10-15", "QA-1-2", "ÉQA-1"):
+            file = self.file.rename(self.dir / f"{stem}.rofl")
+            for command in (["summary", file, *PLAYER], [*args, "--dry-run"], [*args, "--apply"]):
+                self.assertIn(b"stage=missing", self.call(*command, error=True))
+            self.assertEqual([f.name for f in self.dir.iterdir()], [file.name])
+            file.rename(self.file)
+        file = self.file.rename(self.dir / "QA-1 2026-12-30.rofl")
+        self.assertEqual(json.loads(self.call("summary", file, *PLAYER)), ROW)
+
     def test_flags_and_selection(self):
         for args in [[], ["inspect"], ["summary", self.file], ["inspect", self.file, *PLAYER],
                      ["batch", self.dir, *PLAYER], ["batch", self.dir, *PLAYER, "--format", "xml"],
@@ -285,19 +351,24 @@ class TestCLI(unittest.TestCase):
         for i in range(10, 25):
             (self.dir / f"QA-{i}.rofl").write_bytes(big)
         last = self.dir / "QA-24_Hero_Loss_4k5d6a.rofl"
-        with subprocess.Popen([EXE, "rename", self.dir, *PLAYER, "--apply"],
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-            deadline = time.monotonic() + 5
-            while child.poll() is None and time.monotonic() < deadline:
-                try:
-                    with self.file.open("rb"):
-                        pass
-                except PermissionError:
-                    with last.open("xb") as f:
-                        f.write(b"reserved")
-                    break
-                time.sleep(.001)
-            out, err = child.communicate(timeout=10)
+        for _ in range(20):
+            with subprocess.Popen([EXE, "rename", self.dir, *PLAYER, "--apply"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                deadline = time.monotonic() + TIMEOUT
+                while child.poll() is None and time.monotonic() < deadline:
+                    try:
+                        with self.file.open("rb"):
+                            pass
+                    except PermissionError:
+                        with last.open("xb") as f:
+                            f.write(b"reserved")
+                        break
+                    time.sleep(.001)
+                out, err = finish(child)
+            # The probe above can itself deny the child its first open. Nothing
+            # has moved then, so start again.
+            if last.exists() or err != b"Kind.Io stage=open\n":
+                break
         self.assertEqual((child.returncode, out), (1, b""))
         self.assertIn(b"apply-completed-15", err)
         self.assertEqual(last.read_bytes(), b"reserved")
@@ -400,7 +471,7 @@ class TestCLI(unittest.TestCase):
         children = [subprocess.Popen([EXE, "rename", self.dir, *PLAYER, "--apply"],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(4)]
         for p in children:
-            out, err = p.communicate(timeout=10)
+            out, err = finish(p)
             self.assertIn(p.returncode, [0, 1])
             self.assertEqual(bool(out), not p.returncode)
             self.assertEqual(bool(err), bool(p.returncode))
@@ -421,10 +492,10 @@ def verify_private(directory, source):
     for name, args, _, expected in jobs:
         if name == "normalize":
             continue
-        child = subprocess.run(args, capture_output=True, timeout=5)
+        child = subprocess.run(args, capture_output=True, timeout=TIMEOUT)
         require((child.returncode, child.stderr, child.stdout) == (0, b"", expected))
     child = subprocess.run([EXE, "batch", directory, "--player", manifest["player"],
-                            "--format", "csv"], capture_output=True, timeout=5)
+                            "--format", "csv"], capture_output=True, timeout=TIMEOUT)
     require(child.returncode == 0 and not child.stderr)
     actual = list(csv.DictReader(io.StringIO(child.stdout.decode())))
     require(len(actual) == 7)
