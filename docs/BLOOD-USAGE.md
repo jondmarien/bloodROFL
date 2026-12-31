@@ -1,7 +1,8 @@
 # Native Blood replay reader for Windows x64
 
-The executable reads local ROFL2 scoreboard metadata offline. It uses Blood
-and Windows file APIs directly. It never launches Rust, Python, a client or
+The executable reads local ROFL2 scoreboard metadata offline and can check
+the transport layer of thirteen exact builds. It uses Blood, Windows file
+APIs and a statically linked Zstandard 1.5.7. It never launches Rust, Python, a client or
 a game. See the [MIT license](../LICENSE) and [credits](../CREDITS.md),
 including Mowokuma's original parser work.
 
@@ -12,12 +13,19 @@ shell. Start at the repository root. Pick a separate output directory and
 Blood database per worktree. The example assumes the toolchain is installed
 under the root configured by the environment script.
 
+Linking needs `zstd.lib`, the static library that the pinned zstd-sys crate
+builds for the [transport comparator](benchmarks/transport/setup.md). Build
+that comparator first. Any static x64 build of Zstandard 1.5.7 also works.
+Other versions are refused at run time.
+
 ```powershell
 . .\scripts\native-env.ps1 -Blood
 $out = Join-Path $Root 'scratch\mvp'
 New-Item -ItemType Directory -Force $out | Out-Null
 $env:BLOOD_DB = Join-Path $out 'store'
 $env:BLOOD_OFFLINE = '1'
+$zstd = Get-ChildItem "$env:CARGO_TARGET_DIR\release\build" -Recurse -Filter zstd.lib | Select-Object -First 1
+$env:LIB = "$($zstd.DirectoryName);$env:LIB"
 Push-Location blood
 blood check
 blood lint
@@ -49,8 +57,8 @@ $player = 'Example#TEST'
   milliseconds, player count and support states. Only the tested build
   16.24.846.9498 gets `scoreboardVerified`. Other valid versions report
   `unverified`. The opaque signature is reserved but never authenticated.
-  All commands report transport as `notChecked` and events as `unsupported`
-  where those fields appear.
+  Every command except `transport` reports transport as `notChecked`. Events
+  are always `unsupported`.
 * `summary` requires exactly one case-sensitive name and tag match and a
   unique uppercase ASCII platform and numeric match token in the basename
   (for example `QA-1`). Inspection also works without a token. Team position
@@ -63,13 +71,59 @@ $player = 'Example#TEST'
   text if the replay is untrusted. A spreadsheet may evaluate formula-like
   text even when quoted.
 
-The reader opens each file once and reads only the 15-byte prefix, version,
+Except for `transport`, the reader opens each file once and reads only the 15-byte prefix, version,
 four-byte trailer and footer. The limits are 256 MiB per file, 4 MiB per
 footer, 64 players and JSON depth 128. Directory commands examine up to
 1,024 entries without recursion and accept 1–64 regular files with a
 case-insensitive `.rofl` extension. Replay links, hard links and reparse
 entries fail the command. Use local drive paths without wildcards or
 alternate streams. Batch retains the bounded footers before parsing.
+
+## Check transport
+
+```powershell
+& $exe transport $file
+```
+
+This walks every record and block of one replay and prints counts. It is
+separate from `inspect`, which never opens the record region. No match token
+is needed.
+
+| Result | Meaning |
+|---|---|
+| exit 0, `"transport":"ok"` | Every stream was read exactly to the signature |
+| exit 0, `"transport":"unverified"`, `"counts":null` | Valid metadata, but the build is not in the table below. Nothing was walked |
+| exit 1, no output | Invalid file, or a listed build that broke a rule. No partial counts |
+
+`counts` holds records (`chunks`), Zstandard `frames`, `blocks`,
+`inflatedBytes`, `payloadBytes`, and `streamChunks` and `streamBlocks` for
+streams 1 to 4 in order. Counts describe framing only. Packets are not
+interpreted, and no time or event is reported.
+
+| Byte 4 after the record header | Clock after block time | Exact builds |
+|---|---|---|
+| no | no | 15.15.701.6241, 15.18.710.2811, 15.19.714.7225, 15.19.715.1836, 15.23.728.3286, 16.8.764.3737, 16.13.791.5903, 16.14.794.5912, 16.14.794.9266, 16.18.817.5716 |
+| yes | no | 16.21.834.2754 |
+| yes | yes | 16.24.845.1217, 16.24.846.9498 |
+
+The build alone selects the two settings. The reader never tries another
+layout. [Legacy builds](research/legacy-builds.md) and [16.24](research/16.24.md)
+hold the evidence.
+
+* **Records.** At most 65,536. Counters must run without gaps and match
+  `lastGameChunkId` and `lastKeyFrameId`, or the command reports `Conflict`.
+  The four slot bytes are opaque and not checked.
+* **Frames.** Exactly one single-segment frame that fills the record, states
+  the declared size and inflates to it. Limits are 64 MiB per record and 1 GiB
+  per replay, checked before allocation. These frames have no checksum, so
+  changed payload bytes can go unnoticed.
+* **Blocks.** All state starts again in each record. Low marker bits must be 1
+  to 3, the first block must store every field, and time must be finite and
+  never decrease. Time counts whole milliseconds since the last absolute value.
+* **Clock.** It must stay within 2 ms of its offset in the first block of the
+  same record. Offsets are never compared between records. The evidence stops
+  below 4,096 seconds (about 68 minutes), so a 16.24 replay that reaches that
+  time or clock is refused with `clock-range`, not read with a wider tolerance.
 
 Success writes UTF-8 with a final LF and exits 0. Input failures return 1
 with a sanitized error kind and stage on stderr and no partial rows. A
@@ -122,10 +176,20 @@ Pop-Location
 python -B scripts/bench/run.py "$out\rofl-bench.exe" $corpus
 ```
 
+The separate [transport benchmark](benchmarks/transport/contract.md) has its
+own entry and keeps its own frozen block rules:
+
+```powershell
+Push-Location blood
+blood build replay.transport_bench.main --release -o "$out\transport-bench.exe"
+Pop-Location
+```
+
 Windows x64 verification used Blood 0.0.28 (#905363dd, store #b6a0044a).
-Check and both release builds passed. Lint reported zero findings and
-all three Blood tests executed and passed. All 17 release process tests
-passed, including 960 truncations, invalid Unicode and JSON, path and
+Check and all three release builds passed. Lint reported zero findings and
+all 12 Blood tests passed, one of them over 500 generated seeds. All 23
+release process tests passed, six of them for transport. The metadata tests
+include 960 truncations, invalid Unicode and JSON, path and
 directory limits, locked files, hard links, junctions, four competing
 apply processes and a late collision after 15 moves.
 
@@ -135,3 +199,13 @@ rows matched field by field. Totals were 7 games, 1 win, 6 losses, 35
 kills, 41 deaths and 37 assists. The separate driver passed one gate of
 nine byte comparisons, including normalization. These are correctness
 results only.
+
+Transport was checked on 25 private ROFL2 replays of the 13 listed builds.
+Every total matched a separately written Python reader: 2,473 records, 2,448
+frames and 43,935,677 blocks across all four streams. Four format 0 replays
+were refused by their format field. In 3,000 damaged or intact synthetic
+replays both readers accepted and counted the same ones. On the 14 replays
+that the pinned Rust reader supports, the transport benchmark entry returned
+the same bytes: 1,428 records and 20,071,224 stream 1 blocks. No Rust result
+exists for the other 11 replays. Both readers use libzstd, so a shared
+decoder fault would not show.
