@@ -11,6 +11,7 @@ Findings: docs/research/16.24-units.md
     python -I scripts/research/units_16_24.py DIR [DIR ...] --expect 10 [--exe rofl.exe]
 """
 import argparse
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import json
@@ -209,17 +210,14 @@ def waves_of(game):
     return waves
 
 
-def ends(game):
-    """When each unit died, or else was removed."""
-    out = {}
-    for name in ("gone", "died"):
-        first = {}
-        for time, unit, raw in game[name]:
-            # Six bytes of packet 1137 tick on some units again and again: no death.
-            if name == "gone" or len(raw) > 6:
-                first.setdefault(unit, time)
-        out.update(first)
-    return out
+def ends(game, name):
+    """When each unit first died or was removed."""
+    first = {}
+    for time, unit, raw in game[name]:
+        # Six bytes of packet 1137 tick on some units again and again: no death.
+        if name == "gone" or len(raw) > 6:
+            first.setdefault(unit, time)
+    return first
 
 
 def ms(time):
@@ -228,8 +226,18 @@ def ms(time):
 
 def report(game, units_t, monster_t, place, owners):
     """What rofl.exe units must print for one replay."""
-    end = ends(game)
-    until = lambda unit: ms(end[unit]) if unit in end else None
+    died, gone = ends(game, "died"), ends(game, "gone")
+    taken = sum(int(p["RIFT_HERALD_KILLS"]) for p in game["players"]) > 0
+
+    def end_of(unit, category, name, jungle):
+        """endedMs and end. Nothing shows when a plant was used; 1137 is a kill for lane and jungle units only."""
+        if category == "plant":
+            return dict(endedMs=None, end=None)
+        if unit in died:
+            end = ("removed" if name == "SRU_RiftHerald" and not taken else "killed") if jungle else None
+            return dict(endedMs=ms(died[unit]), end=end)
+        return dict(endedMs=ms(gone[unit]), end="removed") if unit in gone else dict(endedMs=None, end=None)
+
     units, unnamed = [], 0
     for time, unit, raw in game["spawns"]:
         name = unit_name(units_t, raw)
@@ -243,20 +251,20 @@ def report(game, units_t, monster_t, place, owners):
         wild = category in ("plant", "monster")
         owned = not wild and raw[-20] in OWNED
         units.append(dict(kind=name, category=category, team=None if wild else SIDES.get(raw[-20]),
-                          owner=owners.get(raw[-19]) if owned else None, spawnMs=ms(time), endMs=until(unit),
+                          owner=owners.get(raw[-19]) if owned else None, spawnedMs=ms(time), **end_of(unit, category, name, False),
                           x=floor(x + 1000.5) - 1000, z=floor(z + 1000.5) - 1000))
     for time, unit, raw in game["monsters"]:
         name = monster_name(monster_t, raw)
-        units.append(dict(kind=name, category="monster", team=None, owner=None, spawnMs=ms(time), endMs=until(unit),
+        units.append(dict(kind=name, category="monster", team=None, owner=None, spawnedMs=ms(time), **end_of(unit, "monster", name, True),
                           x=None, z=None))
-    units.sort(key=lambda u: u["spawnMs"])
+    units.sort(key=lambda u: u["spawnedMs"])
     waves = []
     for _, records in waves_of(game):
         lanes = {}
         for time, unit, raw in records:
             team, lane = BARRACKS[raw[4]]
-            wave = lanes.setdefault(raw[4], dict(spawnMs=ms(time), team=team, lane=lane, melee=[], caster=[], siege=[], super=[]))
-            wave[minion_kind(raw)].append(until(unit))
+            wave = lanes.setdefault(raw[4], dict(spawnedMs=ms(time), team=team, lane=lane, melee=[], caster=[], siege=[], super=[]))
+            wave[minion_kind(raw)].append(ms(died[unit]) if unit in died else None)
         waves += lanes.values()
     return dict(unnamed=unnamed, units=units, waves=waves)
 
@@ -416,7 +424,47 @@ def main():
     reports = [report(g, units_t, monster_t, place, owners) if g["roster"] else None for g in games]
     kinds = Counter(u["category"] for r in reports if r for u in r["units"])
     print("listed units:", dict(kinds), "| unnamed 1248 units:", sum(r["unnamed"] for r in reports if r))
-    print("listed units without an end:", sum(u["endMs"] is None for r in reports if r for u in r["units"]))
+    print("listed units by end:", dict(Counter(str(u["end"]) for r in reports if r for u in r["units"])))
+
+    # Why a plant has no end: nobody is near when it gets one.
+    near, early, regrown, plants = 0, 0, 0, 0
+    for g, (_, paths) in zip(games, found):
+        if not g["roster"]:
+            continue
+        died, spots = ends(g, "died"), defaultdict(list)
+        for time, unit, raw in g["spawns"]:
+            if CATEGORY.get(unit_name(units_t, raw)) == "plant":
+                spots[tuple(round(v) for v in ward.place(place, raw))].append((time, unit))
+        for spot, grown in spots.items():
+            for i, (time, unit) in enumerate(grown):
+                if unit not in died:
+                    continue
+                plants += 1
+                regrown += i + 1 < len(grown) and abs(grown[i + 1][0] - died[unit]) < 1
+                for at, count in ((died[unit], "near"), (died[unit] - 60, "early")):
+                    close = False
+                    for path in paths:
+                        j = bisect_right([t for t, *_ in path], at) - 1
+                        close = close or (j >= 0 and ward.apart(spot, moving.walk(path[j], at)) < 900)
+                    near += close and count == "near"
+                    early += close and count == "early"
+    print(f"plant deaths with a champion within 900: {near:,} of {plants:,}, one minute earlier {early:,};"
+          f" as the next one grows on the spot: {regrown:,}")
+    check("plant deaths are no sign of use (a champion near under a quarter of them)", near < 0.25 * plants, 1)
+
+    # The pets no one champion could be tested on.
+    for name, maker in (("KindredWolf", "Kindred"), ("QuinnValor", "Quinn")):
+        rows = [(g, raw) for g in main_games for _, _, raw in g["spawns"] if unit_name(units_t, raw) == name]
+        right = sum((slot := owners.get(raw[-19])) is not None and g["players"][slot]["SKIN"] == maker for g, raw in rows)
+        given = sum(raw[-20] in OWNED and raw[-19] in owners for _, raw in rows)
+        print(f"{name}, left out of the owner test: {len(rows):,} units, owner byte names {maker} on {right:,}, owner reported for {given:,}")
+
+    only_removed = sum(len({u for _, u, _ in g["minions"]} & (ends(g, "gone").keys() - ends(g, "died").keys())) for g in main_games)
+    check("lane minions removed without a death", only_removed, 0)
+    left = [floor(ends(g, "died")[unit]) for g in main_games if not sum(int(p["RIFT_HERALD_KILLS"]) for p in g["players"])
+            for _, unit, raw in g["monsters"] if monster_name(monster_t, raw) == "SRU_RiftHerald" and unit in ends(g, "died")]
+    print("heralds that died with no credit, at second:", *left)
+    check("of those, the ones that did not leave at 19:45", sum(not 1184 <= t <= 1196 for t in left), 0)
 
     if args.exe:
         def run(g):

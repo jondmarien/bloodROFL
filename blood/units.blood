@@ -13,6 +13,7 @@ priv struct Born {
     unit: u32
     name: str = ""
     category: str = ""
+    jungle: bool = false
     team: Option<u64> = .None
     owner: Option<u8> = .None
     x: Option<f64> = .None
@@ -97,7 +98,7 @@ priv fn keep_unit(mut c: Census, packet: u16, unit: u32, payload: [u8], time: f6
     if packet == 1225 {
         c.lanes.push(lane(unit, payload, time, at)?)
     } else if packet == 627 {
-        c.monsters.push(Born { time, unit, name: monster_name(payload, monsters), category: "monster" })
+        c.monsters.push(Born { time, unit, name: monster_name(payload, monsters), category: "monster", jungle: true })
     } else {
         let name = unit_name(payload, names)
         if name.is_empty() {
@@ -187,16 +188,17 @@ priv struct Unit {
     category: str
     team: Option<u64>
     owner: Option<u64>
-    spawnMs: u64
-    endMs: Option<u64>
+    spawnedMs: u64
+    endedMs: Option<u64>
+    end: Option<str>
     x: Option<i64>
     z: Option<i64>
 }
 
-// One barrack's share of a wave: when each minion ended, by kind.
+// One barrack's share of a wave: when each minion was killed, by kind.
 @derive(std.Json)
 priv struct Wave {
-    spawnMs: u64
+    spawnedMs: u64
     team: u64
     lane: str
     melee: Vec<Option<u64>> = []
@@ -217,33 +219,47 @@ priv struct UnitReport {
     waves: Option<Vec<Wave>> = .None
 }
 
-priv fn ended(c: Census, unit: u32) -> Option<u64> {
+priv fn died_at(c: Census, unit: u32) -> Option<u64> {
     if c.died.lookup(unit) is .Some(time) { return .Some(to_ms(time)) }
-    if c.gone.lookup(unit) is .Some(time) { return .Some(to_ms(time)) }
     .None
 }
 
-priv fn row(c: Census, b: Born, base: u32) -> Unit {
+// Packet 1137 is a kill for lane and jungle units only: pets, traps and objects
+// also get it when their time runs out, and a herald that leaves gets it too, so
+// only the scoreboard's credit makes its end a kill. A plant gets it long after
+// it was used, or never, so a plant has no end.
+priv fn row(c: Census, b: Born, base: u32, herald: bool) -> Unit {
     let owner: Option<u64> = if b.owner is .Some(byte) { owner_slot(byte, base) } else { .None }
     let x: Option<i64> = if b.x is .Some(v) { .Some(whole(v)) } else { .None }
     let z: Option<i64> = if b.z is .Some(v) { .Some(whole(v)) } else { .None }
     let kind: Option<str> = if b.name.is_empty() { .None } else { .Some(b.name.clone()) }
-    Unit { kind, category: b.category.clone(), team: b.team, owner, spawnMs: to_ms(b.time), endMs: ended(c, b.unit), x, z }
+    let ended: Option<u64> = .None
+    let end: Option<str> = .None
+    if b.category != "plant" {
+        if died_at(c, b.unit) is .Some(ms) {
+            ended = .Some(ms)
+            if b.jungle { end = .Some(if b.name == "SRU_RiftHerald" && !herald { "removed" } else { "killed" }) }
+        } else if c.gone.lookup(b.unit) is .Some(time) {
+            ended = .Some(to_ms(time))
+            end = .Some("removed")
+        }
+    }
+    Unit { kind, category: b.category.clone(), team: b.team, owner, spawnedMs: to_ms(b.time), endedMs: ended, end, x, z }
 }
 
 // Both lists are in the order of the file, so merging keeps spawn order.
-priv fn merged(c: Census, base: u32) -> Vec<Unit> {
+priv fn merged(c: Census, base: u32, herald: bool) -> Vec<Unit> {
     let out: Vec<Unit> = []
     let m: u64 = 0
     for b in c.others {
         while m < c.monsters.len() && to_ms(c.monsters[m].time) < to_ms(b.time) {
-            out.push(row(c, c.monsters[m], base))
+            out.push(row(c, c.monsters[m], base, herald))
             m += 1
         }
-        out.push(row(c, b, base))
+        out.push(row(c, b, base, herald))
     }
     while m < c.monsters.len() {
-        out.push(row(c, c.monsters[m], base))
+        out.push(row(c, c.monsters[m], base, herald))
         m += 1
     }
     move out
@@ -267,9 +283,9 @@ priv fn waves_of(c: Census) -> Vec<Wave> {
             barracks.push(l.barrack)
             let team: u64 = if l.barrack == 0x23 || l.barrack == 0xf3 || l.barrack == 0xd9 { 100 } else { 200 }
             let lane = if l.barrack == 0x23 || l.barrack == 0xbb { "bot" } else if l.barrack == 0xf3 || l.barrack == 0xd7 { "mid" } else { "top" }
-            out.push(Wave { spawnMs: to_ms(l.time), team, lane })
+            out.push(Wave { spawnedMs: to_ms(l.time), team, lane })
         }
-        let end = ended(c, l.unit)
+        let end = died_at(c, l.unit)
         if l.kind == 0x40 { out[first + at].melee.push(end) }
         else if l.kind == 0x07 { out[first + at].caster.push(end) }
         else if l.kind == 0x5d { out[first + at].siege.push(end) }
@@ -279,16 +295,18 @@ priv fn waves_of(c: Census) -> Vec<Wave> {
 }
 
 // The scoreboard counts who killed each epic monster, and each player's minions.
-priv fn check_units(stats: str, c: Census) fails { Fault, std.json.Bad } {
+priv fn check_units(stats: str, c: Census) -> bool fails { Fault, std.json.Bad } {
     let barons: u64 = 0
     let dragons: u64 = 0
     let grubs: u64 = 0
+    let heralds: u64 = 0
     let minions: u64 = 0
     for fields in entries(stats)? {
         let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() }
         barons = add(barons, number(m, "BARON_KILLS")?)?
         dragons = add(dragons, number(m, "DRAGON_KILLS")?)?
         grubs = add(grubs, number(m, "HORDE_KILLS")?)?
+        heralds = add(heralds, number(m, "RIFT_HERALD_KILLS")?)?
         minions = add(minions, number(m, "MINIONS_KILLED")?)?
     }
     for b in c.monsters {
@@ -310,6 +328,7 @@ priv fn check_units(stats: str, c: Census) fails { Fault, std.json.Bad } {
         if c.died.lookup(l.unit) is .Some(_) { dead += 1 }
     }
     if minions > dead { fail problem(.Conflict, "minion-count") }
+    heralds > 0
 }
 
 priv fn units(path: str) -> UnitReport needs { Win } fails { Fault } {
@@ -318,7 +337,7 @@ priv fn units(path: str) -> UnitReport needs { Win } fails { Fault } {
     // The barracks and the owner bytes were learned with one roster only.
     if base != 0x40000151 { return UnitReport { version: s.version.clone() } }
     check_lanes(s.events.census.lanes)?
-    check_units(s.stats, s.events.census) catch {
+    let herald = check_units(s.stats, s.events.census) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
         _ => ?,
     }
@@ -326,6 +345,6 @@ priv fn units(path: str) -> UnitReport needs { Win } fails { Fault } {
     for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
     UnitReport {
         version: s.version.clone(), timeline: "ok", unnamed: s.events.census.unnamed,
-        players: .Some(move players), units: .Some(merged(s.events.census, base)), waves: .Some(waves_of(s.events.census)),
+        players: .Some(move players), units: .Some(merged(s.events.census, base, herald)), waves: .Some(waves_of(s.events.census)),
     }
 }
