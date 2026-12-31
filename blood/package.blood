@@ -5,7 +5,7 @@ Package {
     ffi: Ffi {
         symbols: ["CreateFileW", "CloseHandle", "GetFileInformationByHandle", "ReadFile",
                   "SetFilePointerEx", "FindFirstFileW", "FindNextFileW", "FindClose",
-                  "GetLastError", "SetFileInformationByHandle", "GetFullPathNameW"]
+                  "GetFileInformationByHandleEx", "GetLastError", "SetFileInformationByHandle", "GetFullPathNameW"]
         windows: Link { libs: ["kernel32"] }
     }
 }

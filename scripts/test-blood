@@ -92,6 +92,154 @@ class TestCLI(unittest.TestCase):
         self.file.write_bytes(b"")
         self.call(*args, "json", error=True)
 
+    def test_basename_and_inspect(self):
+        directory = self.dir / "XB-9"
+        directory.mkdir()
+        orphan = directory / "no-id.rofl"
+        self.file.rename(orphan)
+        self.call("summary", orphan, *PLAYER, error=True)
+        self.assertEqual(json.loads(self.call("inspect", orphan)), dict(
+            schemaVersion=1, format=2, version=VERSION.decode(), playerCount=1, durationMs=234,
+            metadata="ok", transport="notChecked", events="unsupported",
+            compatibility="scoreboardVerified"))
+        orphan.write_bytes(make().replace(VERSION, b"99.99.999.9999"))
+        self.assertEqual(json.loads(self.call("inspect", orphan))["compatibility"], "unverified")
+        game = directory / "QA-1.rofl"
+        orphan.rename(game)
+        self.assertEqual(json.loads(self.call("summary", game, *PLAYER))["matchId"], "QA-1")
+
+    def test_flags_and_selection(self):
+        for args in [[], ["inspect"], ["summary", self.file], ["inspect", self.file, *PLAYER],
+                     ["batch", self.dir, *PLAYER], ["batch", self.dir, *PLAYER, "--format", "xml"],
+                     ["normalize", self.dir, *PLAYER, "--format", "json"],
+                     ["summary", self.file, *PLAYER, "--apply"]]:
+            self.call(*args, error=True)
+        for who in ("", "#", "Sýnthetic#", "#XYZ", "A#B#C", "Sýnthetic#xyz", "sýnthetic#XYZ"):
+            self.call("summary", self.file, "--player", who, error=True)
+        self.file.write_bytes(make([PERSON | dict(RIOT_ID_TAG_LINE="xyz", TEAM="200"), PERSON]))
+        self.test_summary()
+
+    def test_limits_and_offsets(self):
+        self.file.write_bytes(make(footer=b"\xff"))
+        self.assertIn(b"byte=285", self.call("inspect", self.file, error=True))
+        self.file.write_bytes(make(statsJson="[?]"))
+        self.assertIn(b"decodedByte=", self.call("inspect", self.file, error=True))
+        self.file.write_bytes(make()[:-4] + (4194305).to_bytes(4, "little"))
+        self.assertIn(b"Limit", self.call("inspect", self.file, error=True))
+        with self.file.open("wb") as f:
+            f.truncate((256 << 20) + 1)
+        self.assertIn(b"Limit", self.call("inspect", self.file, error=True))
+        self.file.write_bytes(make([PERSON | dict(ASSISTS=str(2**64-1))]))
+        args = ["batch", self.dir, *PLAYER, "--format", "json"]
+        (self.dir / "QA-2.rofl").write_bytes(make())
+        self.assertIn(b"sum", self.call(*args, error=True))
+        for i in range(3, 66):
+            (self.dir / f"QA-{i}.rofl").touch()
+        self.assertIn(b"files", self.call(*args, error=True))
+
+    def test_enumeration_cap(self):
+        for i in range(1024):
+            (self.dir / str(i)).touch()
+        self.assertIn(b"directory", self.call("batch", self.dir, *PLAYER, "--format", "json", error=True))
+
+    def test_late_destination(self):
+        # A locked source proves enumeration finished. Create a conflicting
+        # last target while the rest of the synthetic metadata is parsed.
+        import time
+        big = make(padding="x" * (2 << 20))
+        for i in range(10, 25):
+            (self.dir / f"QA-{i}.rofl").write_bytes(big)
+        last = self.dir / "QA-24_Hero_Loss_4k5d6a.rofl"
+        with subprocess.Popen([EXE, "rename", self.dir, *PLAYER, "--apply"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            deadline = time.monotonic() + 5
+            while child.poll() is None and time.monotonic() < deadline:
+                try:
+                    with self.file.open("rb"):
+                        pass
+                except PermissionError:
+                    with last.open("xb") as f:
+                        f.write(b"reserved")
+                    break
+                time.sleep(.001)
+            out, err = child.communicate(timeout=10)
+        self.assertEqual((child.returncode, out), (1, b""))
+        self.assertIn(b"apply-completed-15", err)
+        self.assertEqual(last.read_bytes(), b"reserved")
+        self.assertEqual((self.dir / "QA-24.rofl").read_bytes(), big)
+
+    def test_rename(self):
+        args = ["rename", self.dir, *PLAYER]
+        for flags in ([], ["--dry-run", "--apply"], ["--apply", "--apply"]):
+            self.call(*args, *flags, error=True)
+        self.call(*args, "--dry-run")
+        self.assertTrue(self.file.exists())
+        self.call(*args, "--apply")
+        self.assertFalse(self.file.exists())
+        new, = self.dir.iterdir()
+        self.assertEqual(new.read_bytes(), make())
+        self.assertEqual(json.loads(self.call("summary", new, *PLAYER)), ROW)
+
+
+    def test_collision_and_late_failure(self):
+        args = ["rename", self.dir, *PLAYER]
+        extra = self.dir / "QA-0.rofl"
+        extra.write_bytes(make())
+        for name, content in [("QA-1_hero_loss_4K5D6A.ROFL", make([PERSON | dict(WIN="Win")])),
+                              ("also QA-1.rofl", make()), ("QA-2.rofl", b"corrupt"),
+                              ("QA-2 QA-3.rofl", make()), ("orphan.rofl", make())]:
+            conflict = self.dir / name
+            conflict.write_bytes(content)
+            before = {f.name: f.read_bytes() for f in self.dir.iterdir()}
+            for flag in ("--dry-run", "--apply"):
+                self.call(*args, flag, error=True)
+                self.assertEqual(before, {f.name: f.read_bytes() for f in self.dir.iterdir()})
+            conflict.unlink()
+
+    def test_safe_destination(self):
+        args = ["rename", self.dir, *PLAYER]
+        self.file.write_bytes(make([PERSON | dict(SKIN="../outside\\:bad")]))
+        plan = json.loads(self.call(*args, "--dry-run"))
+        self.assertEqual(plan["changes"][0]["destination"], "QA-1_Champion_Loss_4k5d6a.rofl")
+        self.call(*args, "--apply")
+        self.assertEqual(json.loads(self.call(*args, "--apply"))["changes"], [])
+
+    def test_link(self):
+        link = self.dir / "QA-2.rofl"
+        link.hardlink_to(self.file)
+        self.call("summary", self.file, *PLAYER, error=True)
+        self.call("rename", self.dir, *PLAYER, "--apply", error=True)
+        self.assertTrue(link.samefile(self.file))
+
+    def test_locked(self):
+        import ctypes
+        from ctypes import wintypes as w
+        win = ctypes.WinDLL("kernel32", use_last_error=True)
+        win.CreateFileW.restype = w.HANDLE
+        win.CloseHandle.argtypes = [w.HANDLE]
+        handle = win.CreateFileW(str(self.file), 0x80000000, 0, None, 3, 0, None)
+        self.assertNotIn(handle, [None, w.HANDLE(-1).value])
+        try:
+            self.call("summary", self.file, *PLAYER, error=True)
+            self.call("rename", self.dir, *PLAYER, "--apply", error=True)
+        finally:
+            win.CloseHandle(handle)
+        self.assertEqual(self.file.read_bytes(), make())
+
+    def test_concurrent_apply(self):
+        for i in range(2, 17):
+            (self.dir / f"QA-{i}.rofl").write_bytes(make())
+        children = [subprocess.Popen([EXE, "rename", self.dir, *PLAYER, "--apply"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(4)]
+        for p in children:
+            out, err = p.communicate(timeout=10)
+            self.assertIn(p.returncode, [0, 1])
+            self.assertEqual(bool(out), not p.returncode)
+            self.assertEqual(bool(err), bool(p.returncode))
+        self.assertIn(0, [p.returncode for p in children])
+        self.assertEqual({f.name: f.read_bytes() for f in self.dir.iterdir()},
+                         {f"QA-{i}_Hero_Loss_4k5d6a.rofl": make() for i in range(1, 17)})
+
 
 if __name__ == "__main__":
     unittest.main()

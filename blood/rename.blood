@@ -1,0 +1,99 @@
+namespace replay
+
+@derive(std.Json)
+priv struct Change {
+    matchId: str
+    destination: str
+}
+
+@derive(std.Json)
+priv struct Plan {
+    schemaVersion: u64 = 1
+    apply: bool
+    changes: Vec<Change>
+}
+
+priv fn destination(r: Row) -> str fails { Fault } {
+    let champion = r.champion.clone()
+    if champion.len() > 40 { champion = "Champion" }
+    for i in 0..champion.len() {
+        if !std.text.is_ascii_alnum(champion.byte(i)) {
+            champion = "Champion"
+            break
+        }
+    }
+    let target = "${r.matchId}_${champion}_${r.result}_${r.kills}k${r.deaths}d${r.assists}a.rofl"
+    if target.len() > 255 { fail problem(.Limit, "filename") }
+    target
+}
+
+// Windows x64 FILE_RENAME_INFO, no replacement and an absolute UTF-16 name.
+// Unlike renaming by source pathname this operates on the validated file.
+priv fn move_once(handle: u64, target: str, completed: u64) needs { Win } fails { Fault } {
+    let path = std.utf16.utf8_to_utf16(target)
+    let info = std.bytes.Bytes.with_capacity(22 + 2 * path.len())
+    info.push_u64_le(0)
+    info.push_u64_le(0)
+    info.push_u32_le((2 * path.len()).to_u32())
+    for unit in path { info.push_u16_le(unit) }
+    info.push_u16_le(0)
+    if Win.rename(handle, 3, info, info.len().to_u32()) == 0 {
+        let code = Win.error()
+        let kind: Kind = if code == 80 || code == 183 { .Conflict } else { .Io }
+        fail problem(kind, "apply-completed-$completed-win32-$code")
+    }
+}
+
+priv fn execute(dir: str, player: Selector, apply: bool, mut handles: Vec<u64>) -> str needs { Win } fails { Fault } {
+    // Pin every directory component before descending. Never follow a
+    // junction or allow an ancestor to be swapped during application.
+    let path = dir[0..3].clone()
+    if dir.len() == 3 { fail problem(.Unsupported, "volume-root") }
+    for part in dir[3..dir.len()].clone().split("\\") {
+        if part.is_empty() { continue }
+        path = std.path.join_in(.Windows, path, part)
+        let h = open_file(path, true, false)?
+        handles.push(h)
+        let _ = file_size(h, true)?
+    }
+    if handles.is_empty() { fail problem(.Unsupported, "volume-root") }
+    // FileCaseSensitiveInfo. A case-sensitive directory cannot guarantee
+    // case-insensitive exclusion for a destination created after preflight.
+    let case_flags: u32 = 0
+    if Win.case_info(handles[handles.len() - 1], 23, mut case_flags, 4) == 0 || case_flags != 0 {
+        fail problem(.Unsupported, "directory-case")
+    }
+    let names = list(dir)?
+    let occupied: std.Set<str> = std.Set.new()
+    for name in names { let _ = occupied.insert(std.text.ascii_lower_str(name)) }
+    let changes: Vec<Change> = []
+    let sources: Vec<u64> = []
+    for name in names {
+        let id = match_id(name)?
+        let h = open_file(std.path.join_in(.Windows, dir, name), false, apply)?
+        handles.push(h)
+        let target = destination(score(load(h, id)?, player)?)?
+        if target == name { continue }
+        if !occupied.insert(std.text.ascii_lower_str(target)) { fail problem(.Conflict, "destination") }
+        let full = std.path.join_in(.Windows, dir, target)
+        if std.utf16.utf8_to_utf16(full).len() >= 260 { fail problem(.Limit, "path") }
+        changes.push(Change { matchId: id, destination: target })
+        sources.push(h)
+    }
+    if apply {
+        for i in 0..changes.len() {
+            move_once(sources[i], std.path.join_in(.Windows, dir, changes[i].destination), i)?
+        }
+    }
+    std.json.encode(Plan { apply, changes: move changes })
+}
+
+priv fn rename_files(dir: str, player: Selector, apply: bool) -> str needs { Win } fails { Fault } {
+    let handles: Vec<u64> = []
+    let outcome = try execute(dir, player, apply, mut handles)
+    for file in handles { close_file(file) }
+    match move outcome {
+        .Ok(s) => s,
+        .Err(e) => fail e,
+    }
+}

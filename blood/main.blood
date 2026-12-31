@@ -28,7 +28,7 @@ priv fn collect(dir: str) -> Vec<Footer> needs { Win } fails { Fault } {
     let _ = file_size(h, true)?
     let files: Vec<Footer> = []
     for name in list(dir)? {
-        files.push(read_file(std.path.join(dir, name), match_id(name)?)?)
+        files.push(read_file(std.path.join_in(.Windows, dir, name), match_id(name)?)?)
     }
     move files
 }
@@ -46,7 +46,7 @@ priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
     }
     let player = selector(args)?
     if args[0] == "summary" && args.len() == 4 {
-        let name = std.path.file_name(path) catch { _ => fail problem(.Usage, "filename") }
+        let name = std.path.file_name_in(.Windows, path) catch { _ => fail problem(.Usage, "filename") }
         let f = read_file(path, match_id(name)?)?
         return std.json.encode(score(f, player)?)
     }
@@ -54,6 +54,9 @@ priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
         if args[5] != "json" && args[5] != "csv" { fail problem(.Usage, "format") }
         let data = batch(collect(path)?, player)?
         return if args[5] == "csv" { csv(data) } else { std.json.encode(data) }
+    }
+    if args[0] == "rename" && args.len() == 5 && (args[4] == "--dry-run" || args[4] == "--apply") {
+        return rename_files(path, player, args[4] == "--apply")?
     }
     fail problem(.Usage, "command")
 }

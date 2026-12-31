@@ -5,6 +5,7 @@ pub extern service Win {
     fn open(@ptr path: [u16], access: u32, share: u32, sa: u64, creation: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
     fn close(handle: u64) -> i32 = "CloseHandle"
     fn info(handle: u64, @ptr mut data: [u32]) -> i32 = "GetFileInformationByHandle"
+    fn case_info(handle: u64, class_id: u32, mut data: u32, size: u32) -> i32 = "GetFileInformationByHandleEx"
     fn read(handle: u64, @ptr mut data: [u8], size: u32, mut got: u32, overlapped: u64) -> i32 = "ReadFile"
     fn seek(handle: u64, offset: i64, pos: u64, origin: u32) -> i32 = "SetFilePointerEx"
     fn first(@ptr path: [u16], @ptr mut data: [u16]) -> u64 = "FindFirstFileW"
@@ -36,12 +37,13 @@ priv fn local_path(path: str) -> str needs { Win } fails { Fault } {
     full
 }
 
-// OPEN_EXISTING, OPEN_REPARSE_POINT and no sharing for writes or deletion.
+// OPEN_EXISTING with OPEN_REPARSE_POINT. Share directory writes so Windows
+// can update entries, but deny writes and deletion on every replay.
 // For apply, hold DELETE on the exact handles that supplied the metadata.
 priv fn open_file(path: str, directory: bool, apply: bool) -> u64 needs { Win } fails { Fault } {
     let flags: u32 = if directory { 0x02200000 } else { 0x00200000 }
     let access: u32 = if apply { 0x80010000 } else { 0x80000000 }
-    let h = Win.open(std.sys.utf8_to_utf16_nul(path), access, 1, 0, 3, flags, 0)
+    let h = Win.open(std.sys.utf8_to_utf16_nul(path), access, if directory { 3 } else { 1 }, 0, 3, flags, 0)
     if h == std.u64.MAX { fail problem(.Io, "open") }
     h
 }
@@ -94,7 +96,7 @@ priv fn read_file(path: str, id: str) -> Footer needs { Win } fails { Fault } {
 priv fn list(dir: str) -> Vec<str> needs { Win } fails { Fault } {
     // WIN32_FIND_DATAW: 44 bytes before WCHAR cFileName[260], 592 bytes total.
     let data: Vec<u16> = Vec.filled(296, 0)
-    let search = Win.first(std.sys.utf8_to_utf16_nul(std.path.join(dir, "*")), mut data)
+    let search = Win.first(std.sys.utf8_to_utf16_nul(std.path.join_in(.Windows, dir, "*")), mut data)
     if search == std.u64.MAX { fail problem(.Io, "list") }
     defer finish_list(search)
     let names: Vec<str> = []
