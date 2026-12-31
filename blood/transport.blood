@@ -144,13 +144,16 @@ priv fn scan(body: [u8], at: u64, mode: Mode, mut events: Events) -> BlockState 
         pos += d
         if n > body.len() - pos { fail at_byte(.Length, "block-payload", at) }
         pos += n
-        if events.want_marks && c != 0 {
+        if events.in_keyframe {
+            if state.packet == 539 { keep_snap(mut events.snaps, body[pos - n..pos], time, state.param, at)? }
+        } else if events.want_marks && c != 0 {
             keep_mark(mut events.marks, time, state.packet, state.param, body[pos - n..pos])
             if events.want_legs && state.packet == 666 { keep_legs(mut events, body[pos - n..pos], time, at)? }
             if events.want_spawns && state.packet == 1248 { keep_spawn(mut events.spawns, body[pos - n..pos], time, at)? }
             if events.want_score { keep_update(mut events.updates, time, state.packet, state.param, body[pos - n..pos], at)? }
             if events.want_units { keep_unit(mut events.census, state.packet, state.param, body[pos - n..pos], time, at, events.names, events.monsters)? }
             if events.want_notes { keep_note(mut events.notes, time, state.packet, state.param, body[pos - n..pos], at)? }
+            if events.want_economy { keep_slip(mut events.slips, body[pos - n..pos], time, state.packet, state.param)? }
         }
         state.count += 1
         state.payload += n
@@ -203,7 +206,9 @@ priv fn walk(h: u64, f: Footer, m: Metadata, a: Adapter, mut events: Events) -> 
         } else {
             counts.frames += 1
             let body = inflate(raw, r.decoded, r.start, true)?
-            if r.tag == 1 { scan(body, r.start, a.mode, mut events)? } else { blocks(body, r.start, a.mode)? }
+            // Keyframes repeat state, so only the scoreboard in them is ever read.
+            events.in_keyframe = r.tag == 2
+            if r.tag == 1 || (r.tag == 2 && events.want_economy) { scan(body, r.start, a.mode, mut events)? } else { blocks(body, r.start, a.mode)? }
         }
         counts.blocks += state.count
         counts.streamBlocks[stream] += state.count

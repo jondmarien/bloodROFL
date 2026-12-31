@@ -1,0 +1,453 @@
+namespace replay
+
+// Levels, gold, experience, CS and items on 16.24. Keyframes hold the scoreboard of
+// each champion once a minute, live packets the level-ups and the shop. How packets,
+// tables and slot codes were proved: docs/research/16.24-economy.md
+// Never extend this to another build without the same evidence.
+
+// Plain byte for each hidden byte of an item id. 0 is unknown and never occurs in one.
+priv const ITEM: [u8; 256] = [
+    0x00, 0x96, 0xc8, 0x34, 0xc7, 0x00, 0xeb, 0x00, 0x00, 0xbe, 0x00, 0x00, 0xb1, 0x00, 0xd8, 0xbd,
+    0xa7, 0xdb, 0x22, 0x91, 0xc5, 0x8b, 0x00, 0x00, 0x00, 0x09, 0xb6, 0x00, 0x00, 0x8d, 0x00, 0x00,
+    0x00, 0xdc, 0x00, 0xef, 0x00, 0x00, 0x00, 0x00, 0x8f, 0x00, 0x81, 0x00, 0x3e, 0x00, 0xa2, 0x00,
+    0xa9, 0xab, 0xe6, 0x94, 0xcc, 0x00, 0x00, 0x00, 0xfd, 0x00, 0x00, 0x00, 0x10, 0x00, 0xba, 0x00,
+    0xa8, 0xb4, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0xf4, 0x00, 0x86, 0xb0, 0x00, 0x8a, 0xcb, 0xa5,
+    0x00, 0xca, 0xec, 0xe0, 0xfc, 0x00, 0x00, 0x00, 0xa6, 0x00, 0xd9, 0xa4, 0x00, 0xe1, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0xb8, 0x9f, 0xdd, 0xd2, 0x88, 0xb3, 0xff, 0x00, 0x00, 0xe9, 0x00,
+    0xfb, 0xf3, 0xd1, 0x00, 0x80, 0xae, 0x1b, 0xd3, 0x00, 0x33, 0xa1, 0x00, 0xbf, 0x00, 0x00, 0x00,
+    0xb7, 0xe3, 0x00, 0x12, 0xb9, 0x9d, 0x00, 0x89, 0x00, 0x00, 0x99, 0x00, 0x31, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0xce, 0x00, 0x00, 0xc4, 0xde, 0x00, 0x00, 0x00, 0x00,
+    0xd6, 0x00, 0xf5, 0x00, 0x00, 0xa3, 0x00, 0xc9, 0x0d, 0xd5, 0x00, 0x00, 0x00, 0xf1, 0x00, 0x00,
+    0xe2, 0xe7, 0x00, 0x00, 0xfa, 0x00, 0xd7, 0x18, 0xfe, 0x93, 0x00, 0xa0, 0x9e, 0xc6, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0xea, 0x00, 0x00, 0xac, 0x00, 0xee, 0x00, 0x1e, 0x82, 0x8e, 0xd4,
+    0x07, 0x00, 0x1f, 0xc1, 0x00, 0x24, 0xe5, 0x85, 0xbb, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x13,
+    0xda, 0x84, 0x00, 0x00, 0x83, 0x00, 0xc0, 0x8c, 0x87, 0xaa, 0x00, 0x00, 0xf6, 0x00, 0xed, 0x00,
+    0x00, 0x00, 0x98, 0x97, 0x00, 0x19, 0x00, 0x90, 0xe4, 0x1d, 0xd0, 0x92, 0xf9, 0x9c, 0x00, 0x1a,
+]
+
+// Most packets of this kind in one replay: 9,214.
+priv const MAX_SLIPS: u64 = 131072
+
+// A level or shop packet of one champion. The bytes stay hidden until its turn.
+priv struct Slip {
+    time: f64
+    packet: u16
+    param: u32
+    bytes: Vec<u8>
+}
+
+@derive(std.Json, Copy)
+priv struct Minute {
+    timeMs: u64
+    exp: u64
+    goldEarned: u64
+    goldSpent: u64
+    minions: u64
+    monsters: u64
+    itemsBought: u64
+}
+
+// One champion's scoreboard in one keyframe.
+priv struct Snap {
+    time: f64
+    param: u32
+    deaths: u64
+    row: Minute
+}
+
+priv fn keep_slip(mut slips: Vec<Slip>, payload: [u8], time: f64, packet: u16, param: u32) fails { Fault } {
+    match packet {
+        204 | 225 | 252 | 417 | 937 | 1288 => {}
+        _ => return,
+    }
+    if roster_base(param) is .None { return }
+    if slips.len() >= MAX_SLIPS { fail problem(.Limit, "economy") }
+    slips.push(Slip { time, packet, param, bytes: payload.to_vec() })
+}
+
+priv fn turned(b: u8, flip: u64, left: u64) -> u64 {
+    let v = (b.to_u64() ^ flip) * left
+    v % 256 + v / 256
+}
+
+// Fields of the scoreboard are big-endian and share one table.
+priv fn board_u32(payload: [u8], at: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..4 { v = v * 256 + (turned(payload[at + i], 0x26, 4) + 203) % 256 }
+    v
+}
+
+priv fn board_whole(payload: [u8], at: u64) -> u64 fails { Fault } {
+    let v = std.f32.from_bits(board_u32(payload, at).to_u32()).to_f64()
+    if !(v >= 0.0 && v < 10000000.0) { fail problem(.Conflict, "keyframe-score") }
+    v.to_u64()
+}
+
+priv fn keep_snap(mut snaps: Vec<Snap>, payload: [u8], time: f64, param: u32, at: u64) fails { Fault } {
+    if roster_base(param) is .None { return }
+    if payload.len() != 1263 { fail at_byte(.Unsupported, "keyframe", at) }
+    if snaps.len() >= MAX_SLIPS { fail problem(.Limit, "economy") }
+    snaps.push(Snap { time, param, deaths: board_u32(payload, 1179), row: Minute {
+        timeMs: to_ms(time), exp: board_whole(payload, 1219)?, goldEarned: board_whole(payload, 1203)?,
+        goldSpent: board_whole(payload, 1207)?, minions: board_whole(payload, 1199)?,
+        monsters: board_whole(payload, 1195)?, itemsBought: board_u32(payload, 1003),
+    } })
+}
+
+@derive(std.Json, Copy)
+priv struct Rise {
+    timeMs: u64
+    level: u64
+}
+
+// `removed` is sold or built into something. `undone` takes back the last visit to
+// the shop that still stands. Fields that do not apply or are unknown are null.
+@derive(std.Json)
+priv struct Trade {
+    timeMs: u64
+    event: str
+    slot: Option<u64> = .None
+    to: Option<u64> = .None
+    item: Option<u64> = .None
+    price: Option<u64> = .None
+    goldLeft: Option<u64> = .None
+}
+
+@derive(std.Json)
+priv struct Holder {
+    slot: u64
+    champion: str
+    team: u64
+    levels: Vec<Rise>
+    minutes: Vec<Minute>
+    items: Option<Vec<Trade>>
+}
+
+@derive(std.Json)
+priv struct EconomyReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Holder>> = .None
+}
+
+// Level 2 has no byte of its own. An unknown code gives 0.
+priv fn level_of(b: [u8]) -> u64 {
+    if b.len() == 1 { return 2 }
+    if b.is_empty() { return 0 }
+    let codes: [u8; 18] = [0x9e, 0xc6, 0xd6, 0xce, 0xde, 0x36, 0xa6, 0x3e, 0xae, 0x76, 0xe6, 0x7e, 0xee, 0x8b, 0x9b, 0x87, 0x97, 0xcb]
+    for i in 0..18 {
+        if codes[i] == b[1] { return i + 3 }
+    }
+    0
+}
+
+priv fn rises(slips: Vec<Slip>, unit: u32, final: u64) -> Vec<Rise> fails { Fault } {
+    let out: Vec<Rise> = []
+    let level: u64 = 1
+    for s in slips {
+        if s.packet != 204 || s.param != unit { continue }
+        let now = level_of(s.bytes)
+        // One champion repeats a level when an ability evolves.
+        if now == level && level > 1 { continue }
+        if now != level + 1 { fail problem(.Conflict, "level") }
+        level = now
+        out.push(Rise { timeMs: to_ms(s.time), level })
+    }
+    if level != final { fail problem(.Conflict, "level") }
+    move out
+}
+
+priv fn minutes(s: Study, unit: u32, m: Metadata) -> Vec<Minute> fails { Fault } {
+    let end = Minute {
+        timeMs: 0, exp: number(m, "EXP")?, goldEarned: number(m, "GOLD_EARNED")?, goldSpent: number(m, "GOLD_SPENT")?,
+        minions: number(m, "MINIONS_KILLED")?, monsters: number(m, "NEUTRAL_MINIONS_KILLED")?, itemsBought: 0,
+    }
+    let out: Vec<Minute> = []
+    for snap in s.events.snaps {
+        if snap.param != unit { continue }
+        let died: u64 = 0
+        for d in s.events.marks {
+            if d.packet == 197 && d.param == unit && d.time <= snap.time { died += 1 }
+        }
+        if died != snap.deaths { fail problem(.Conflict, "keyframe-deaths") }
+        if !below(snap.row, end) || (out.len() > 0 && !below(out[out.len() - 1], snap.row)) {
+            fail problem(.Conflict, "keyframe-score")
+        }
+        out.push(snap.row)
+    }
+    move out
+}
+
+priv fn below(a: Minute, b: Minute) -> bool {
+    a.exp <= b.exp && a.goldEarned <= b.goldEarned && a.goldSpent <= b.goldSpent && a.minions <= b.minions && a.monsters <= b.monsters
+}
+
+// Slots 3 and up follow as a byte, in one of two tables.
+priv fn slot_byte(b: u8) -> Option<u64> {
+    match b {
+        0x40 => .Some(3), 0xcb => .Some(4), 0xb0 => .Some(5),
+        0x32 => .Some(6), 0x77 => .Some(7), 0x34 => .Some(8),
+        _ => .None,
+    }
+}
+
+priv fn slot_byte2(b: u8) -> Option<u64> {
+    match b {
+        0x63 => .Some(3), 0x8b => .Some(4), 0xb5 => .Some(5), 0x19 => .Some(6), 0xdb => .Some(7),
+        _ => .None,
+    }
+}
+
+// Slots 0 to 2 have a code of their own. .None means that a byte follows.
+priv fn slot_code(code: u64) -> Option<u64> {
+    match code { 7 => .Some(0), 1 => .Some(1), 3 => .Some(2), _ => .None }
+}
+
+priv fn slot_code2(code: u64) -> Option<u64> {
+    match code { 5 => .Some(0), 7 => .Some(1), 6 => .Some(2), _ => .None }
+}
+
+priv fn money(b: [u8], at: u64, price: bool) -> Option<u64> {
+    let bits: u64 = 0
+    for k in 0..4 {
+        let h = b[at + 3 - k]
+        let plain = if price { (turned(h, 0xbf, 2) + 0xda) % 256 ^ 4 } else { (turned(h, 0x85, 4) + 0xe4) % 256 }
+        bits = bits * 256 + plain
+    }
+    let v = std.f32.from_bits(bits.to_u32()).to_f64()
+    if !(v >= 0.0 && v < 1000000.0) { return .None }
+    // No price has a fraction, so one means that the packet was misread.
+    if price && v.to_u64().to_f64() != v { return .None }
+    .Some(v.to_u64())
+}
+
+// A varint, low group first. 0 if a byte is unknown or the bytes are no varint.
+priv fn item_id(b: [u8]) -> u64 {
+    let id: u64 = 0
+    let scale: u64 = 1
+    for i in 0..b.len() {
+        let plain = ITEM[b[i].to_u64()].to_u64()
+        if plain == 0 || (plain >= 128) != (i + 1 < b.len()) { return 0 }
+        id += plain % 128 * scale
+        scale *= 128
+    }
+    id
+}
+
+@derive(Copy)
+priv struct Deal {
+    slot: u64
+    item: u64
+    price: u64
+    gold: u64
+}
+
+// Flags, gold left, item flags, count, id, slot and price. Zeros and common values
+// are left out and only show in the flags. .None if anything does not fit.
+priv fn deal(b: [u8], wide: bool) -> Option<Deal> {
+    if b.is_empty() { return .None }
+    let at: u64 = 1
+    let gold: u64 = 0
+    match b[0] % 8 {
+        6 => {}
+        0 | 1 | 2 | 4 => {
+            if b.len() < 5 { return .None }
+            let .Some(left) = money(b, 1, false) else { return .None }
+            gold = left
+            at = 5
+        }
+        _ => return .None,
+    }
+    if b.len() < at + 3 { return .None }
+    let flags = b[at + 1].to_u64()
+    let more = b[at + 2].to_u64() / 16 % 8
+    let end = b.len()
+    let price: u64 = 0
+    match b[at] {
+        0x51 => {}
+        0x50 | 0x54 | 0x55 | 0x57 => {
+            if end < at + 7 { return .None }
+            end -= 4
+            let .Some(paid) = money(b, end, true) else { return .None }
+            price = paid
+        }
+        _ => return .None,
+    }
+    at += 3
+    let slot = slot_code(flags / 2 % 8)
+    if slot is .None {
+        if end < at + 1 { return .None }
+        end -= 1
+        slot = slot_byte(b[end])
+    }
+    let .Some(place) = slot else { return .None }
+    // A count of three or more has a byte ahead of the id.
+    if flags / 16 % 8 == 0 { at += 1 }
+    if end < at + 2 { return .None }
+    // Some first purchases have a field ahead of the id that is not understood.
+    let extra = more == 3 || more == 5 || more == 6 || more == 7
+    if extra { at = end - 2 }
+    // Where ids can take three bytes, such a field leaves the id open.
+    let item = if extra && wide { UNKNOWN } else { item_id(b[at..end]) }
+    .Some(Deal { slot: place, item, price, gold })
+}
+
+priv fn removal(b: [u8]) -> Option<u64> {
+    if b.len() < 2 { return .None }
+    let slot = slot_code(b[1].to_u64() % 4 * 2 + b[0].to_u64() / 128)
+    if slot is .None && b.len() > 2 { slot_byte(b[b.len() - 1]) } else { slot }
+}
+
+priv fn exchange(b: [u8]) -> Option<(u64, u64)> {
+    if b.is_empty() { return .None }
+    let at: u64 = 1
+    let from = slot_code(b[0].to_u64() % 8)
+    if from is .None {
+        if b.len() < 2 { return .None }
+        from = slot_byte(b[1])
+        at = 2
+    }
+    let to = slot_code2(b[0].to_u64() / 8 % 8)
+    if to is .None {
+        if b.len() <= at { return .None }
+        to = slot_byte2(b[at])
+    }
+    if from is .Some(x) {
+        if to is .Some(y) { return .Some((x, y)) }
+    }
+    .None
+}
+
+// Slot of an item whose last charge went. The trinket stays without charges, and
+// slots outside the inventory, such as recall, never count.
+priv fn emptied(b: [u8]) -> Option<Option<u64>> {
+    if b.is_empty() { return .None }
+    if b[0] % 8 != 7 { return if b.len() < 2 { .None } else { .Some(.None) } }
+    let slot = slot_code2(b[0].to_u64() / 8 % 8)
+    if slot is .None {
+        if b.len() < 3 { return .None }
+        slot = slot_byte2(b[2])
+    } else if b.len() < 2 {
+        return .None
+    }
+    if slot is .Some(n) { if n == 6 { return .Some(.None) } }
+    .Some(slot)
+}
+
+priv fn known(item: u64) -> Option<u64> {
+    if item == 0 { .None } else { .Some(item) }
+}
+
+// Marks a filled slot whose item is unknown.
+priv const UNKNOWN: u64 = 0
+priv const EMPTY: u64 = 4294967295
+
+priv struct Bag {
+    slots: Vec<u64>
+    undo: Vec<Vec<u64>> = []
+    trades: Vec<Trade> = []
+}
+
+priv fn taken(mut bag: Bag, slot: u64) -> Option<u64> {
+    let item = bag.slots[slot]
+    bag.slots[slot] = EMPTY
+    if item == EMPTY { .None } else { known(item) }
+}
+
+// Everything one champion did at one instant. False if a packet was not understood.
+// A recipe takes its parts at the instant of the purchase, but lists them after it.
+priv fn visit(mut bag: Bag, slips: Vec<Slip>, now: Vec<u64>, wide: bool) -> bool {
+    let timeMs = to_ms(slips[now[0]].time)
+    let shop = false
+    for i in now {
+        let packet = slips[i].packet
+        if packet == 225 || packet == 1288 { shop = true }
+        if packet == 417 && bag.undo.len() > 0 {
+            bag.slots = bag.undo[bag.undo.len() - 1].clone()
+            bag.undo.truncate(bag.undo.len() - 1)
+            bag.trades.push(Trade { timeMs, event: "undone" })
+        }
+    }
+    if shop { bag.undo.push(bag.slots.clone()) }
+    for i in now {
+        if slips[i].packet != 225 { continue }
+        let .Some(slot) = removal(slips[i].bytes) else { return false }
+        let item = taken(mut bag, slot)
+        bag.trades.push(Trade { timeMs, event: "removed", slot: .Some(slot), item })
+    }
+    for i in now {
+        if slips[i].packet != 1288 { continue }
+        let .Some(d) = deal(slips[i].bytes, wide) else { return false }
+        bag.slots[d.slot] = d.item
+        bag.trades.push(Trade {
+            timeMs, event: "bought", slot: .Some(d.slot), item: known(d.item), price: .Some(d.price), goldLeft: .Some(d.gold),
+        })
+    }
+    for i in now {
+        if slips[i].packet == 252 {
+            let .Some((from, to)) = exchange(slips[i].bytes) else { return false }
+            let item = bag.slots[from]
+            bag.slots[from] = bag.slots[to]
+            bag.slots[to] = item
+            bag.trades.push(Trade { timeMs, event: "swapped", slot: .Some(from), to: .Some(to) })
+        }
+        if slips[i].packet == 937 {
+            let .Some(gone) = emptied(slips[i].bytes) else { return false }
+            if gone is .Some(slot) {
+                let item = taken(mut bag, slot)
+                bag.trades.push(Trade { timeMs, event: "usedUp", slot: .Some(slot), item })
+            }
+        }
+    }
+    true
+}
+
+// The shop events of one champion, or .None unless they rebuild the final items.
+priv fn trades(slips: Vec<Slip>, unit: u32, m: Metadata, wide: bool) -> Option<Vec<Trade>> fails { Fault } {
+    let bag = Bag { slots: Vec.filled(9, EMPTY) }
+    let now: Vec<u64> = []
+    for i in 0..slips.len() {
+        if slips[i].param != unit || slips[i].packet == 204 { continue }
+        if now.len() > 0 && slips[now[0]].time != slips[i].time {
+            if !visit(mut bag, slips, now, wide) { return .None }
+            now = []
+        }
+        now.push(i)
+    }
+    if now.len() > 0 && !visit(mut bag, slips, now, wide) { return .None }
+    for slot in 0..8 {
+        // Slot 7 belongs to the role quest and is missing in modes without one.
+        let want = if slot == 7 { objective(m, "ROLE_BOUND_ITEM")? ?? 0 } else { number(m, "ITEM$slot")? }
+        let have = bag.slots[slot]
+        if have == EMPTY { have = 0 } else if have == UNKNOWN { return .None }
+        if have != want { return .None }
+    }
+    .Some(bag.trades)
+}
+
+// A game without a champion death leaves the champion ids unproved.
+priv fn economy(path: str) -> EconomyReport needs { Win } fails { Fault } {
+    let s = study(path, Events { want_economy: true })?
+    let .Some(base) = s.base else { return EconomyReport { version: s.version.clone() } }
+    let all = entries(s.stats) catch {
+        std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
+        _ => ?,
+    }
+    let players: Vec<Holder> = []
+    let missing: u64 = 0
+    for p in s.people {
+        let unit = base + p.slot.to_u32()
+        let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: all[p.slot].clone() }
+        let items = trades(s.events.slips, unit, m, base == 0x4000003d)?
+        if items is .None { missing += 1 }
+        players.push(Holder {
+            slot: p.slot, champion: p.champion.clone(), team: p.team,
+            levels: rises(s.events.slips, unit, number(m, "LEVEL")?)?, minutes: minutes(s, unit, m)?, items: move items,
+        })
+    }
+    // Policy: one player of a replay at most is missing in those studied.
+    if missing > 3 { fail problem(.Conflict, "items") }
+    EconomyReport { version: s.version.clone(), timeline: "ok", players: .Some(move players) }
+}
