@@ -1,0 +1,29 @@
+namespace replay
+
+test "footer can't overlap signature or header" {
+    for size in 0..279 {
+        assert (try footer_start(size, 18, 1)).is_err()
+    }
+    assert footer_start(279, 18, 1)? == 274
+    assert (try footer_start(279, 18, 0)).is_err()
+    assert (try footer_start(std.u64.MAX, 18, 4194305)).is_err()
+}
+
+test "reject malformed version and overflow" {
+    assert valid_version("16.24.1")
+    for s in ["1", "1.", ".1", "a.b", "1..3", "1.٢"] {
+        assert !valid_version(s)
+    }
+    assert decimal("18446744073709551615")? == std.u64.MAX
+    for s in ["18446744073709551616", "-1", "+1", "", " 4"] {
+        assert (try decimal(s)).is_err()
+    }
+    assert (try add(std.u64.MAX, 1)).is_err()
+}
+
+test "require unique token" {
+    assert match_id("other QA1-123 note.ROFL")? == "QA1-123"
+    for s in ["foo.rofl", "aQA-1.rofl", "QA-1x.rofl", "QA-1 QA-2.rofl"] {
+        assert (try match_id(s)).is_err()
+    }
+}

@@ -1,0 +1,112 @@
+namespace replay
+
+priv struct Footer {
+    id: str
+    version: str
+    at: u64
+    bytes: Vec<u8>
+}
+
+priv struct Selector {
+    name: str
+    tag: str
+}
+
+priv struct Metadata {
+    duration: u64
+    count: u64
+    fields: Map<str, str>
+}
+
+priv fn outer(bytes: [u8], base: u64) -> (u64, str) fails { Fault, std.json.Bad } {
+    let input = std.json.Pull.with_surrogates(bytes, .Reject)
+    input.enter_object()?
+    let duration: u64 = 0
+    let stats = ""
+    let seen: std.Set<str> = std.Set.new()
+    loop {
+        let .Some(raw) = input.next_field_key()? else { break }
+        let key = std.json.key_str(raw)?
+        if key == "gameLength" || key == "lastGameChunkId" || key == "lastKeyFrameId" || key == "statsJson" {
+            if !seen.insert(key.clone()) { fail at_byte(.Field, "duplicate", base + input.offset()) }
+            if key == "statsJson" {
+                stats = input.read_str()?
+            } else {
+                let n = input.read_u64()?
+                if key == "gameLength" { duration = n }
+            }
+        } else {
+            input.skip_value()?
+        }
+    }
+    if !input.at_end() { fail at_byte(.OuterJson, "trailing", base + input.offset()) }
+    if seen.len() != 4 { fail problem(.Field, "footer") }
+    (duration, stats)
+}
+
+// Only retain known keys. Bound the map independently of the input object size.
+priv fn used(key: str) -> bool {
+    match key {
+        "RIOT_ID_GAME_NAME" | "RIOT_ID_TAG_LINE" | "SKIN" | "TEAM_POSITION" |
+        "TEAM" | "WIN" | "CHAMPIONS_KILLED" | "NUM_DEATHS" | "ASSISTS" |
+        "GOLD_EARNED" | "MINIONS_KILLED" | "NEUTRAL_MINIONS_KILLED" |
+        "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS" | "VISION_SCORE" |
+        "ITEM0" | "ITEM1" | "ITEM2" | "ITEM3" | "ITEM4" | "ITEM5" | "ITEM6" |
+        "BARON_KILLS" | "DRAGON_KILLS" | "ELDER_DRAGON_KILLS" | "RIFT_HERALD_KILLS" |
+        "HORDE_KILLS" | "TURRETS_KILLED" | "BARRACKS_KILLED" | "HQ_KILLED" |
+        "OBJECTIVES_STOLEN" => true,
+        _ => false,
+    }
+}
+
+priv fn players(stats: str, selector: Selector, duration: u64) -> Metadata fails { Fault, std.json.Bad } {
+    let input = std.json.Pull.with_surrogates(stats, .Reject)
+    input.enter_array()?
+    let count: u64 = 0
+    let hit: Map<str, str> = Map.new()
+    loop {
+        let .Some(_) = input.next_elem_kind()? else { break }
+        if count >= 64 { fail problem(.Limit, "players") }
+        count += 1
+        input.enter_object()?
+        let fields: Map<str, str> = Map.new()
+        loop {
+            let .Some(raw) = input.next_field_key()? else { break }
+            let key = std.json.key_str(raw)?
+            if used(key) {
+                if fields.contains(key) { fail at_byte(.Field, "stats", input.offset()) }
+                // A non-string is invalid if selected. Keep a sentinel distinct from absence.
+                if input.peek_kind()? is .Str {
+                    fields.insert(move key, input.read_str()?)
+                } else {
+                    input.skip_value()?
+                    fields.insert(move key, "")
+                }
+            } else {
+                input.skip_value()?
+            }
+        }
+        if !selector.name.is_empty() && (fields.get("RIOT_ID_GAME_NAME") ?? "") == selector.name &&
+           (fields.get("RIOT_ID_TAG_LINE") ?? "") == selector.tag {
+            if hit.len() != 0 { fail problem(.AmbiguousPlayer, "selector") }
+            hit = move fields
+        }
+    }
+    if !input.at_end() { fail at_byte(.InnerJson, "stats", input.offset()) }
+    if !selector.name.is_empty() && hit.len() == 0 { fail problem(.MissingPlayer, "selector") }
+    Metadata { duration, count, fields: move hit }
+}
+
+priv fn parse(f: Footer, selector: Selector) -> Metadata fails { Fault } {
+    std.bytes.validate_utf8(f.bytes) catch {
+        std.Malformed { at } => fail at_byte(.Utf8, "footer", f.at + at),
+    }
+    let (duration, stats) = outer(f.bytes, f.at) catch {
+        std.json.Bad { at, .. } => fail at_byte(.OuterJson, "footer", f.at + at),
+        _ => ?,
+    }
+    players(stats, selector, duration) catch {
+        std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
+        _ => ?,
+    }
+}

@@ -1,0 +1,11 @@
+Package {
+    name: "replay"
+    version: "0.1.0"
+    entry: "replay.main"
+    ffi: Ffi {
+        symbols: ["CreateFileW", "CloseHandle", "GetFileInformationByHandle", "ReadFile",
+                  "SetFilePointerEx", "FindFirstFileW", "FindNextFileW", "FindClose",
+                  "GetLastError", "SetFileInformationByHandle", "GetFullPathNameW"]
+        windows: Link { libs: ["kernel32"] }
+    }
+}

@@ -1,0 +1,97 @@
+"""Offline process checks. Only synthetic inputs are written."""
+import csv
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+EXE = Path(sys.argv.pop(1)).resolve()
+PLAYER = ["--player", "Sýnthetic#XYZ"]
+VERSION = b"16.24.846.9498"
+PERSON = dict(RIOT_ID_GAME_NAME="Sýnthetic", RIOT_ID_TAG_LINE="XYZ", PUUID="secret",
+              SKIN="Hero", TEAM_POSITION="MID", TEAM="100", WIN="Fail", CHAMPIONS_KILLED="4",
+              NUM_DEATHS="5", ASSISTS="6", GOLD_EARNED="700", MINIONS_KILLED="8",
+              NEUTRAL_MINIONS_KILLED="9", TOTAL_DAMAGE_DEALT_TO_CHAMPIONS="10", VISION_SCORE="11",
+              BARON_KILLS="0", DRAGON_KILLS="1", **{f"ITEM{i}": str(i) for i in range(7)})
+ROW = dict(schemaVersion=1, matchId="QA-1", version=VERSION.decode(), durationMs=234,
+           champion="Hero", role="MID", team=100, result="Loss", kills=4, deaths=5,
+           assists=6, gold=700, cs=17, damageToChampions=10, vision=11, items=list(range(7)),
+           objectives=dict(barons=0, dragons=1, elders=None, heralds=None, grubs=None,
+                           turrets=None, inhibitors=None, nexus=None, stolen=None),
+           metadata="ok", transport="notChecked", events="unsupported")
+
+
+def make(players=None, footer=None, **fields):
+    obj = dict(gameLength=234, lastGameChunkId=1, lastKeyFrameId=2,
+               statsJson=json.dumps([PERSON] if players is None else players))
+    if footer is None:
+        footer = json.dumps(obj | fields).encode()
+    return (b"RIOT\x02\x00" + bytes(8) + bytes([len(VERSION)]) + VERSION
+            + bytes(256) + footer + len(footer).to_bytes(4, "little"))
+
+
+class TestCLI(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="synthetic Ω ")
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        self.file = self.dir / "QA-1.rofl"
+        self.file.write_bytes(make())
+
+    def call(self, *args, error=False):
+        p = subprocess.run([EXE, *args], capture_output=True, timeout=5)
+        for token in ("Sýnthetic", "XYZ", "secret", ".rofl", str(self.dir)):
+            self.assertNotIn(token.encode(), p.stderr)
+        if error:
+            self.assertEqual(p.stdout, b"")
+            self.assertIn(p.returncode, [1, 2])
+            self.assertTrue(p.stderr)
+            return p.stderr
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        for token in ("Sýnthetic", "XYZ", "secret", str(self.dir)):
+            self.assertNotIn(token.encode(), p.stdout)
+        return p.stdout
+
+    def test_summary(self):
+        self.assertEqual(self.call("summary", self.file, *PLAYER),
+                         (json.dumps(ROW, separators=(",", ":")) + "\n").encode())
+
+    def test_truncation(self):
+        data = make()
+        for i in range(len(data)):
+            self.file.write_bytes(data[:i])
+            self.call("inspect", self.file, error=True)
+
+    def test_invalid(self):
+        data = make()
+        for bad in [b"x" + data[1:], data[:4] + b"\x03" + data[5:],
+                    data[:15] + b"." + data[16:], data[:-4] + b"\xff"*4,
+                    make(footer=b"\xff"), make(footer=b"{}[]"), make(gameLength=-2),
+                    make(statsJson="{}"), make(statsJson="[null]"), make(statsJson="[]!"),
+                    make(lastGameChunkId=1.2), make([PERSON]*65), make(statsJson="["*150+"]"*150),
+                    make([]), make([PERSON, PERSON]), make([PERSON | dict(TEAM="300")]),
+                    make([PERSON | dict(ITEM5=0)]), make([PERSON | dict(WIN="Lost")]),
+                    make([PERSON | dict(MINIONS_KILLED=str(2**64-1))])]:
+            self.file.write_bytes(bad)
+            self.call("summary", self.file, *PLAYER, error=True)
+
+    def test_batch(self):
+        (self.dir / "QA-0.ROFL").write_bytes(make([PERSON | dict(SKIN='H,"Ω"', WIN="Win")]))
+        args = ["batch", self.dir, *PLAYER, "--format"]
+        out = self.call(*args, "json")
+        self.assertEqual(out, self.call(*args, "json"))
+        self.assertEqual(json.loads(out), dict(schemaVersion=1,
+            rows=[ROW | dict(matchId="QA-0", champion='H,"Ω"', result="Win"), ROW],
+            totals=dict(games=2, wins=1, losses=1, kills=8, deaths=10, assists=12)))
+        rows = list(csv.DictReader(io.StringIO(self.call(*args, "csv").decode())))
+        self.assertEqual([r["champion"] for r in rows], ['H,"Ω"', "Hero"])
+        self.assertEqual((rows[0]["barons"], rows[0]["elders"]), ("0", ""))
+        self.file.write_bytes(b"")
+        self.call(*args, "json", error=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

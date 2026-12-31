@@ -1,0 +1,90 @@
+namespace replay
+
+@derive(std.Show, Copy)
+priv enum Kind {
+    Io, Magic, Format, Version, Length, Limit, Utf8, OuterJson, InnerJson,
+    Field, MissingPlayer, AmbiguousPlayer, Conflict, Unsupported, MatchId, Usage,
+}
+
+priv struct Fault {
+    kind: Kind
+    stage: str
+    offset: Option<u64>
+}
+
+priv fn problem(kind: Kind, stage: str) -> Fault {
+    Fault { kind, stage: stage.clone(), offset: .None }
+}
+
+priv fn at_byte(kind: Kind, stage: str, at: u64) -> Fault {
+    Fault { kind, stage: stage.clone(), offset: .Some(at) }
+}
+
+priv fn footer_start(size: u64, header: u64, length: u64) -> u64 fails { Fault } {
+    if size < 4 { fail problem(.Length, "trailer") }
+    let end = size - 4
+    if length > 4194304 { fail at_byte(.Limit, "footer", end) }
+    if length == 0 || length > end || header > end - length || end - length - header < 256 {
+        fail at_byte(.Length, "footer", end)
+    }
+    end - length
+}
+
+priv fn valid_version(s: str) -> bool {
+    let digit = false
+    let dotted = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '.' && digit {
+            digit = false
+            dotted = true
+        } else if std.text.is_ascii_digit(b) {
+            digit = true
+        } else {
+            return false
+        }
+    }
+    digit && dotted
+}
+
+priv fn decimal(s: str) -> u64 fails { Fault } {
+    if s.is_empty() { fail problem(.Field, "number") }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { fail problem(.Field, "number") }
+    }
+    std.num.parse_u64(s) catch { _ => fail problem(.Field, "number") }
+}
+
+priv fn add(a: u64, b: u64) -> u64 fails { Fault } {
+    if b > std.u64.MAX - a { fail problem(.Limit, "sum") }
+    a + b
+}
+
+// Extract a single complete ASCII token from the basename only.
+priv fn match_id(name: str) -> str fails { Fault } {
+    let found = ""
+    let i: u64 = 0
+    while i < name.len() {
+        let first = i
+        while i < name.len() && std.text.is_ascii_alnum(name.byte(i)) { i += 1 }
+        if i > first && i < name.len() && name.byte(i) == '-' {
+            let dash = i
+            i += 1
+            let start = i
+            while i < name.len() && std.text.is_ascii_digit(name.byte(i)) { i += 1 }
+            if i > start && (i == name.len() || !std.text.is_ascii_alnum(name.byte(i))) {
+                let platform = name[first..dash].clone()
+                if platform == std.text.ascii_upper_str(platform) {
+                    if !found.is_empty() { fail problem(.MatchId, "ambiguous") }
+                    found = name[first..i].clone()
+                }
+            } else {
+                i = start
+            }
+        } else {
+            i += 1
+        }
+    }
+    if found.is_empty() { fail problem(.MatchId, "missing") }
+    found
+}

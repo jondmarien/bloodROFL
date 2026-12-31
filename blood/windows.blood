@@ -1,0 +1,123 @@
+namespace replay
+
+// Windows x64 ABI. Keep all range checks, parsing and policy in Blood.
+pub extern service Win {
+    fn open(@ptr path: [u16], access: u32, share: u32, sa: u64, creation: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
+    fn close(handle: u64) -> i32 = "CloseHandle"
+    fn info(handle: u64, @ptr mut data: [u32]) -> i32 = "GetFileInformationByHandle"
+    fn read(handle: u64, @ptr mut data: [u8], size: u32, mut got: u32, overlapped: u64) -> i32 = "ReadFile"
+    fn seek(handle: u64, offset: i64, pos: u64, origin: u32) -> i32 = "SetFilePointerEx"
+    fn first(@ptr path: [u16], @ptr mut data: [u16]) -> u64 = "FindFirstFileW"
+    fn next(handle: u64, @ptr mut data: [u16]) -> i32 = "FindNextFileW"
+    fn finish(handle: u64) -> i32 = "FindClose"
+    fn error() -> u32 = "GetLastError"
+    fn rename(handle: u64, class_id: u32, @ptr data: [u8], size: u32) -> i32 = "SetFileInformationByHandle"
+    fn absolute(@ptr path: [u16], size: u32, @ptr mut data: [u16], part: u64) -> u32 = "GetFullPathNameW"
+}
+
+priv fn close_file(handle: u64) needs { Win } {
+    let _ = Win.close(handle)
+}
+
+priv fn finish_list(handle: u64) needs { Win } {
+    let _ = Win.finish(handle)
+}
+
+priv fn local_path(path: str) -> str needs { Win } fails { Fault } {
+    let p = path.replace("/", "\\")
+    if p.is_empty() || p.starts_with("\\\\") || p.contains("*") || p.contains("?") {
+        fail problem(.Unsupported, "path")
+    }
+    let buf: Vec<u16> = Vec.filled(32768, 0)
+    let n = Win.absolute(std.sys.utf8_to_utf16_nul(p), 32768, mut buf, 0).to_u64()
+    if n < 3 || n >= buf.len() { fail problem(.Io, "path") }
+    let full = std.sys.utf16_slice_to_utf8(buf[0..n]) catch { _ => fail problem(.Utf8, "path") }
+    if full.byte(1) != ':' || full[2..full.len()].contains(":") { fail problem(.Unsupported, "path") }
+    full
+}
+
+// OPEN_EXISTING, OPEN_REPARSE_POINT and no sharing for writes or deletion.
+// For apply, hold DELETE on the exact handles that supplied the metadata.
+priv fn open_file(path: str, directory: bool, apply: bool) -> u64 needs { Win } fails { Fault } {
+    let flags: u32 = if directory { 0x02200000 } else { 0x00200000 }
+    let access: u32 = if apply { 0x80010000 } else { 0x80000000 }
+    let h = Win.open(std.sys.utf8_to_utf16_nul(path), access, 1, 0, 3, flags, 0)
+    if h == std.u64.MAX { fail problem(.Io, "open") }
+    h
+}
+
+priv fn file_size(h: u64, directory: bool) -> u64 needs { Win } fails { Fault } {
+    // BY_HANDLE_FILE_INFORMATION consists of thirteen DWORDs.
+    let data: Vec<u32> = Vec.filled(13, 0)
+    if Win.info(h, mut data) == 0 { fail problem(.Io, "stat") }
+    if (data[0] & 0x400) != 0 || ((data[0] & 16) != 0) != directory || (!directory && data[10] != 1) {
+        fail problem(.Unsupported, "link-or-type")
+    }
+    data[8].to_u64() * 4294967296 + data[9].to_u64()
+}
+
+priv fn read_at(h: u64, size: u64, offset: u64, n: u64) -> Vec<u8> needs { Win } fails { Fault } {
+    if offset > size || n > size - offset { fail at_byte(.Length, "read", offset) }
+    if Win.seek(h, offset.to_i64(), 0, 0) == 0 { fail at_byte(.Io, "seek", offset) }
+    let bytes: Vec<u8> = Vec.filled(n, 0)
+    let got: u32 = 0
+    if Win.read(h, mut bytes, n.to_u32(), mut got, 0) == 0 || got.to_u64() != n {
+        fail at_byte(.Io, "read", offset)
+    }
+    move bytes
+}
+
+priv fn load(h: u64, id: str) -> Footer needs { Win } fails { Fault } {
+    let size = file_size(h, false)?
+    if size > 268435456 { fail problem(.Limit, "file") }
+    let prefix = read_at(h, size, 0, 15)?
+    if std.bytes.load_u32_le(prefix, 0) != 0x544f4952 { fail at_byte(.Magic, "header", 0) }
+    if std.bytes.load_u16_le(prefix, 4) != 2 { fail at_byte(.Format, "header", 4) }
+    let n = prefix[14].to_u64()
+    if n == 0 { fail at_byte(.Version, "header", 14) }
+    let version = std.text.from_utf8(read_at(h, size, 15, n)?) catch {
+        std.Malformed { at } => fail at_byte(.Version, "header", 15 + at),
+        _ => ?,
+    }
+    if !valid_version(version) { fail at_byte(.Version, "header", 15) }
+    let length = std.bytes.load_u32_le(read_at(h, size, size - 4, 4)?, 0).to_u64()
+    let at = footer_start(size, 15 + n, length)?
+    Footer { id: id.clone(), version, at, bytes: read_at(h, size, at, length)? }
+}
+
+priv fn read_file(path: str, id: str) -> Footer needs { Win } fails { Fault } {
+    let h = open_file(path, false, false)?
+    defer close_file(h)
+    load(h, id)?
+}
+
+priv fn list(dir: str) -> Vec<str> needs { Win } fails { Fault } {
+    // WIN32_FIND_DATAW: 44 bytes before WCHAR cFileName[260], 592 bytes total.
+    let data: Vec<u16> = Vec.filled(296, 0)
+    let search = Win.first(std.sys.utf8_to_utf16_nul(std.path.join(dir, "*")), mut data)
+    if search == std.u64.MAX { fail problem(.Io, "list") }
+    defer finish_list(search)
+    let names: Vec<str> = []
+    let count: u64 = 0
+    loop {
+        let end: u64 = 22
+        while end < 282 && data[end] != 0 { end += 1 }
+        let name = std.sys.utf16_slice_to_utf8(data[22..end]) catch { _ => fail problem(.Utf8, "list") }
+        if name != "." && name != ".." {
+            count += 1
+            if count > 1024 { fail problem(.Limit, "directory") }
+            if std.text.ascii_lower_str(name).ends_with(".rofl") {
+                if (data[0] & 0x410) != 0 { fail problem(.Unsupported, "entry") }
+                if names.len() >= 64 { fail problem(.Limit, "files") }
+                names.push(move name)
+            }
+        }
+        if Win.next(search, mut data) == 0 {
+            if Win.error() != 18 { fail problem(.Io, "enumeration") }
+            break
+        }
+    }
+    if names.is_empty() { fail problem(.Length, "directory") }
+    names.sort()
+    move names
+}

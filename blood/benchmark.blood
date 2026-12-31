@@ -1,0 +1,26 @@
+namespace replay
+
+// Only the benchmark executable reaches this function. The driver validates
+// stdout bytes and reads the normalization interval from stderr.
+priv fn normalize(args: Vec<str>) -> str needs { Win, std.sys.Clock, std.sys.Stdio } fails { Fault } {
+    if args.len() != 6 || args[4] != "--format" || args[5] != "json" {
+        fail problem(.Usage, "normalize")
+    }
+    let player = selector(args)?
+    let files = collect(local_path(args[1])?)?
+    let start = std.sys.Clock.now()
+    let data = std.json.encode(batch(files, player)?)
+    let elapsed = std.sys.Clock.now() - start
+    std.sys.Stdio.eprintln("$elapsed")
+    data
+}
+
+pub fn benchmark() -> u8 needs { Win, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if !args.is_empty() && args[0] == "normalize" {
+        let data = normalize(args) catch { e => return report(e) }
+        return output(move data)
+    }
+    let data = command(args) catch { e => return report(e) }
+    output(move data)
+}

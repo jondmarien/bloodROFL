@@ -1,0 +1,134 @@
+namespace replay
+
+@derive(std.Json)
+priv struct Objectives {
+    barons: Option<u64>
+    dragons: Option<u64>
+    elders: Option<u64>
+    heralds: Option<u64>
+    grubs: Option<u64>
+    turrets: Option<u64>
+    inhibitors: Option<u64>
+    nexus: Option<u64>
+    stolen: Option<u64>
+}
+
+@derive(std.Json)
+priv struct Row {
+    schemaVersion: u64 = 1
+    matchId: str
+    version: str
+    durationMs: u64
+    champion: str
+    role: str
+    team: u64
+    result: str
+    kills: u64
+    deaths: u64
+    assists: u64
+    gold: u64
+    cs: u64
+    damageToChampions: u64
+    vision: u64
+    items: Vec<u64>
+    objectives: Objectives
+    metadata: str = "ok"
+    transport: str = "notChecked"
+    events: str = "unsupported"
+}
+
+@derive(std.Json, Copy)
+priv struct Totals {
+    games: u64 = 0
+    wins: u64 = 0
+    losses: u64 = 0
+    kills: u64 = 0
+    deaths: u64 = 0
+    assists: u64 = 0
+}
+
+@derive(std.Json)
+priv struct Batch {
+    schemaVersion: u64 = 1
+    rows: Vec<Row>
+    totals: Totals
+}
+
+priv fn field(m: Metadata, key: str) -> str fails { Fault } {
+    let s = m.fields.get(key) ?? ""
+    if s.is_empty() { fail problem(.Field, "scoreboard") }
+    s
+}
+
+priv fn number(m: Metadata, key: str) -> u64 fails { Fault } {
+    decimal(field(m, key)?)?
+}
+
+priv fn objective(m: Metadata, key: str) -> Option<u64> fails { Fault } {
+    if m.fields.contains(key) { .Some(number(m, key)?) } else { .None }
+}
+
+priv fn score(f: Footer, selector: Selector) -> Row fails { Fault } {
+    let m = parse(f, selector)?
+    let team = number(m, "TEAM")?
+    if team != 100 && team != 200 { fail problem(.Field, "team") }
+    let result = match field(m, "WIN")? {
+        "Win" => "Win",
+        "Fail" => "Loss",
+        _ => fail problem(.Field, "result"),
+    }
+    let items: Vec<u64> = []
+    for i in 0..7 { items.push(number(m, "ITEM$i")?) }
+    Row {
+        matchId: f.id.clone(), version: f.version.clone(), durationMs: m.duration,
+        champion: field(m, "SKIN")?, role: field(m, "TEAM_POSITION")?, team, result,
+        kills: number(m, "CHAMPIONS_KILLED")?, deaths: number(m, "NUM_DEATHS")?,
+        assists: number(m, "ASSISTS")?, gold: number(m, "GOLD_EARNED")?,
+        cs: add(number(m, "MINIONS_KILLED")?, number(m, "NEUTRAL_MINIONS_KILLED")?)?,
+        damageToChampions: number(m, "TOTAL_DAMAGE_DEALT_TO_CHAMPIONS")?,
+        vision: number(m, "VISION_SCORE")?, items: move items,
+        objectives: Objectives {
+            barons: objective(m, "BARON_KILLS")?, dragons: objective(m, "DRAGON_KILLS")?,
+            elders: objective(m, "ELDER_DRAGON_KILLS")?, heralds: objective(m, "RIFT_HERALD_KILLS")?,
+            grubs: objective(m, "HORDE_KILLS")?, turrets: objective(m, "TURRETS_KILLED")?,
+            inhibitors: objective(m, "BARRACKS_KILLED")?, nexus: objective(m, "HQ_KILLED")?,
+            stolen: objective(m, "OBJECTIVES_STOLEN")?,
+        },
+    }
+}
+
+priv fn batch(files: Vec<Footer>, selector: Selector) -> Batch fails { Fault } {
+    let rows: Vec<Row> = []
+    let totals = Totals {}
+    for f in files {
+        let row = score(f, selector)?
+        totals.games += 1
+        if row.result == "Win" { totals.wins += 1 } else { totals.losses += 1 }
+        totals.kills = add(totals.kills, row.kills)?
+        totals.deaths = add(totals.deaths, row.deaths)?
+        totals.assists = add(totals.assists, row.assists)?
+        rows.push(move row)
+    }
+    Batch { rows: move rows, totals }
+}
+
+priv fn quoted(s: str) -> str {
+    let escaped = s.replace("\"", "\"\"")
+    "\"$escaped\""
+}
+
+priv fn csv(data: Batch) -> str {
+    let out = "schemaVersion,matchId,version,durationMs,champion,role,team,result,kills,deaths,assists,gold,cs,damageToChampions,vision,item0,item1,item2,item3,item4,item5,item6,barons,dragons,elders,heralds,grubs,turrets,inhibitors,nexus,stolen,metadata,transport,events"
+    for r in data.rows {
+        out.push("\n1,${r.matchId},${r.version},${r.durationMs},${quoted(r.champion)},${quoted(r.role)}")
+        out.push(",${r.team},${r.result},${r.kills},${r.deaths},${r.assists},${r.gold},${r.cs},${r.damageToChampions},${r.vision}")
+        for item in r.items { out.push(",$item") }
+        let o = r.objectives
+        for n in [o.barons, o.dragons, o.elders, o.heralds, o.grubs, o.turrets, o.inhibitors, o.nexus, o.stolen] {
+            out.push(",")
+            if n is .Some(value) { std.text.push_u64(mut out, value) }
+        }
+        out.push(",${r.metadata},${r.transport},${r.events}")
+    }
+    out
+}

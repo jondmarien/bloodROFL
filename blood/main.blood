@@ -1,0 +1,81 @@
+namespace replay
+
+@derive(std.Json)
+priv struct Inspection {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    durationMs: u64
+    playerCount: u64
+    metadata: str = "ok"
+    transport: str = "notChecked"
+    events: str = "unsupported"
+    compatibility: str
+}
+
+priv fn selector(args: Vec<str>) -> Selector fails { Fault } {
+    if args.len() < 4 || args[2] != "--player" { fail problem(.Usage, "player") }
+    let parts = args[3].split("#")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+        fail problem(.Usage, "player")
+    }
+    Selector { name: parts[0].clone(), tag: parts[1].clone() }
+}
+
+priv fn collect(dir: str) -> Vec<Footer> needs { Win } fails { Fault } {
+    let h = open_file(dir, true, false)?
+    defer close_file(h)
+    let _ = file_size(h, true)?
+    let files: Vec<Footer> = []
+    for name in list(dir)? {
+        files.push(read_file(std.path.join(dir, name), match_id(name)?)?)
+    }
+    move files
+}
+
+priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
+    if args.len() < 2 { fail problem(.Usage, "command") }
+    let path = local_path(args[1])?
+    if args[0] == "inspect" && args.len() == 2 {
+        let f = read_file(path, "")?
+        let m = parse(f, Selector { name: "", tag: "" })?
+        return std.json.encode(Inspection {
+            version: f.version.clone(), durationMs: m.duration, playerCount: m.count,
+            compatibility: if f.version == "16.24.846.9498" { "scoreboardVerified" } else { "unverified" },
+        })
+    }
+    let player = selector(args)?
+    if args[0] == "summary" && args.len() == 4 {
+        let name = std.path.file_name(path) catch { _ => fail problem(.Usage, "filename") }
+        let f = read_file(path, match_id(name)?)?
+        return std.json.encode(score(f, player)?)
+    }
+    if args[0] == "batch" && args.len() == 6 && args[4] == "--format" {
+        if args[5] != "json" && args[5] != "csv" { fail problem(.Usage, "format") }
+        let data = batch(collect(path)?, player)?
+        return if args[5] == "csv" { csv(data) } else { std.json.encode(data) }
+    }
+    fail problem(.Usage, "command")
+}
+
+priv fn report(e: Fault) -> u8 needs { std.sys.Stdio } {
+    let msg = "${e.kind} stage=${e.stage}"
+    if e.offset is .Some(n) {
+        if e.stage == "stats" { msg.push(" decodedByte=$n") } else { msg.push(" byte=$n") }
+    }
+    std.sys.Stdio.eprintln(msg)
+    1
+}
+
+priv fn output(move data: str) -> u8 needs { std.sys.Stdio } {
+    data.push("\n")
+    std.sys.Stdio.write_out(data) catch { _ => return report(problem(.Io, "output")) }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Win } {
+        let data = command(std.os.args()) catch { e => return report(e) }
+        output(move data)
+    }
+}
