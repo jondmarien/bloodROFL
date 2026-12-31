@@ -217,8 +217,8 @@ class Feed(unittest.TestCase):
 
     # Each death is (seconds, victim, killer) with None for no champion.
     def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10,
-             sights=(), moves=(), spawns=(), blocks=(), extra=None, units=()):
-        events = [(time, 666, 0, payload) for time, payload in moves]
+             sights=(), moves=(), spawns=(), blocks=(), extra=None, units=(), more=()):
+        events = [*more, *((time, 666, 0, payload) for time, payload in moves)]
         events += [(time, 1248, 0x40000500, payload) for time, payload in spawns]
         events += units
         for time, victim, killer in deaths:
@@ -307,7 +307,8 @@ class TestDeaths(Feed):
                      ["vision"], ["vision", self.file, "x"], ["vision", self.file],
                      ["positions"], ["positions", self.file, "x"], ["positions", self.file],
                      ["wards"], ["wards", self.file, "x"], ["wards", self.file],
-                     ["score"], ["score", self.file, "x"], ["score", self.file]):
+                     ["score"], ["score", self.file, "x"], ["score", self.file],
+                     ["objectives"], ["objectives", self.file, "x"], ["objectives", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
@@ -656,7 +657,7 @@ def minion(time, netid, barrack, kind, more=b""):
     return (time, 1225, netid, bytes(4) + bytes([barrack]) + bytes(3) + bytes([kind]) + bytes(4) + more)
 
 
-def monster(time, netid, name, more=b""):
+def jungle(time, netid, name, more=b""):
     return (time, 627, netid, bytes(20) + bytes.fromhex(MONSTER_NAMES[name]) + b"\xef\xa2\x28" + more)
 
 
@@ -676,7 +677,7 @@ class TestUnits(Feed):
         report = self.units(
             minion(30, 0x40000600, 0x23, 0x40), minion(30, 0x40000601, 0xd7, 0x40), minion(30.8, 0x40000602, 0x23, 0x07, b"\x0d"),
             minion(60, 0x40000603, 0x23, 0x5d), minion(60, 0x40000604, 0x23, 0x47),
-            monster(55, 0x40000700, "SRU_Baron"), monster(56, 0x40000701, "SRU_Horde", b"\x54"), monster(57, 0x40000702, "sru_dragon_fire"),
+            jungle(55, 0x40000700, "SRU_Baron"), jungle(56, 0x40000701, "SRU_Horde", b"\x54"), jungle(57, 0x40000702, "sru_dragon_fire"),
             unit(20, 0x40000800, "MilioMinion", way=1), unit(21, 0x40000801, "CaitlynTrap", 5000, 6000, way=2, team=0x82, owner=7),
             unit(22, 0x40000802, "SRU_Plant_Vision", team=0x89, owner=None), unit(23, 0x40000803, "TestCubeRender"),
             (24, 1248, 0x40000804, bytes(60)),
@@ -701,7 +702,7 @@ class TestUnits(Feed):
             result = self.units(*events, **fields)
             self.assertIsInstance(result, bytes)
             self.assertIn(b"stage=" + stage, result)
-        refuse(b"epic-count", monster(55, 0x40000700, "SRU_Baron"), died(58, 0x40000700))
+        refuse(b"epic-count", jungle(55, 0x40000700, "SRU_Baron"), died(58, 0x40000700))
         refuse(b"epic-count", stats=dict(DRAGON_KILLS="1"))
         refuse(b"minion-count", stats=dict(MINIONS_KILLED="1"))
         refuse(b"minion-lane", minion(30, 0x40000600, 0x24, 0x40))
@@ -716,6 +717,184 @@ class TestUnits(Feed):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d, units=other))):
             report = self.call(deaths, **fields)
             self.assertEqual((report["timeline"], report["units"], report["waves"]), ("unverified", None, None))
+
+
+# Hidden types of epic monsters. Evidence: docs/research/16.24-objectives.md
+MONSTERS = {
+    ("dragon", "Fire"): "e09c4d22ff", ("dragon", "Water"): "e0a602488d", ("dragon", "Earth"): "e0b4f5b951",
+    ("dragon", "Hextech"): "e032590f9a", ("dragon", "Chemtech"): "e0022d320c", ("elderDragon", None): "e049df36d0",
+    ("baron", None): "d3c7d562fa", ("riftHerald", None): "f072e480f1", ("voidGrub", None): "f0e0e0e0e0",
+}
+TURRETS = {
+    0x12f: (100, "top", "outer"), 0x14e: (100, "top", "inner"), 0x145: (100, "top", "inhibitor"),
+    0x146: (100, "mid", "outer"), 0x130: (100, "mid", "inner"), 0x131: (100, "mid", "inhibitor"),
+    0x149: (100, "bot", "outer"), 0x12b: (100, "bot", "inner"), 0x12e: (100, "bot", "inhibitor"),
+    0x137: (100, "mid", "nexus"), 0x13d: (100, "mid", "nexus"),
+    0x144: (200, "top", "outer"), 0x13a: (200, "top", "inner"), 0x139: (200, "top", "inhibitor"),
+    0x143: (200, "mid", "outer"), 0x136: (200, "mid", "inner"), 0x148: (200, "mid", "inhibitor"),
+    0x147: (200, "bot", "outer"), 0x13e: (200, "bot", "inner"), 0x13b: (200, "bot", "inhibitor"),
+    0x135: (200, "mid", "nexus"), 0x14a: (200, "mid", "nexus"),
+}
+INHIBITORS = {0x12d: (100, "top"), 0x134: (100, "mid"), 0x140: (100, "bot"), 0x141: (200, "top"), 0x132: (200, "mid"), 0x142: (200, "bot")}
+NEXUS = {0x14f: 100, 0x14b: 200}
+BREAKERS = {0: 0xb2, 3: 0x91, 5: 0x08, 6: 0xd8, 7: 0xfe, 8: 0x8c, 9: 0xc1}
+UNITS = 0x40000000
+
+
+def by(slot):
+    return b"\x5e\x1a" if slot is None else KILLERS[0x40000151][slot:slot + 1] + b"\x10"
+
+
+def monster(time, unit, kind, element, slot, alone=False, team=None, size=141, made=True, hidden=None):
+    """The blocks of one epic monster: created, announced, dead, and the team for a dragon."""
+    raw = bytearray(size)
+    raw[20:25] = bytes.fromhex(hidden or MONSTERS[kind, element])
+    raw[9:13] = b"\1\2\3\4" if alone or kind == "voidGrub" else b"\5\6\7\x08"
+    raw[117:121] = b"\1\2\3\4"
+    out = [(1, 627, UNITS + unit, b"name")] if made else []
+    out += [(time, 1190, 0, bytes(raw)), (time, 1137, UNITS + unit, b"payload" + by(slot))]
+    if "ragon" in kind:
+        team = team or (100 if slot < 5 else 200)
+        out.append((time, 759, 0, b"dragon" + (b"\xf7" if team == 100 else b"\x54\x5e")))
+    return out
+
+
+def turret(time, low, slot):
+    return [(time, 1015, UNITS + low, b"payload" + by(slot))]
+
+
+def building(time, low, slot, short=False):
+    return [(time, 969, UNITS + low, b"\x2e" if short else b"xyz" + (b"\x01\xab" if slot is None else bytes([BREAKERS[slot], 0x25])))]
+
+
+def event(timeMs, kind, team, killer, element=None, lane=None, tier=None, taken=True):
+    return dict(timeMs=timeMs, kind=kind, element=element, lane=lane, tier=tier, team=team, killer=killer, taken=taken)
+
+
+class TestObjectives(Feed):
+    COMMAND = "objectives"
+    CREDIT = dict(dragon="DRAGON_KILLS", elderDragon="DRAGON_KILLS", baron="BARON_KILLS", riftHerald="RIFT_HERALD_KILLS",
+                  voidGrub="HORDE_KILLS", turret="TURRETS_KILLED", inhibitor="BARRACKS_KILLED", nexus="HQ_KILLED")
+    LOST = dict(turret="FRIENDLY_TURRET_LOST", inhibitor="FRIENDLY_DAMPEN_LOST", nexus="FRIENDLY_HQ_LOST")
+
+    def stats(self, want, surrender=0, **changes):
+        """The scoreboard that fits these events. `changes` are {field: {slot: value}}."""
+        rows = [dict.fromkeys([*self.CREDIT.values(), *self.LOST.values()], 0) | dict(GAME_ENDED_IN_SURRENDER=surrender) for _ in range(10)]
+        for e in want:
+            if e["killer"] is not None:
+                rows[e["killer"]][self.CREDIT[e["kind"]]] += 1
+            if e["kind"] in self.LOST:
+                for s in range(10):
+                    rows[s][self.LOST[e["kind"]]] += (s < 5) == (e["team"] == 200)
+        for field, values in changes.items():
+            for s, v in values.items():
+                rows[s][field] = v
+        return [{k: str(v) for k, v in r.items()} for r in rows]
+
+    def objectives(self, blocks, want, **fields):
+        made = {k: fields.pop(k) for k in ("base", "version", "stream") if k in fields}
+        extra = fields.pop("extra", None) or self.stats(want, **fields)
+        return self.call(self.FEED, more=[b for part in blocks for b in part], extra=extra, **made)
+
+    def test_game(self):
+        want = [event(400500, "dragon", 200, 6, element="Fire"), event(505000, "voidGrub", 100, 1),
+                event(900000, "turret", 100, 0, lane="bot", tier="outer"), event(950000, "turret", 200, None, lane="top", tier="outer"),
+                event(1000000, "riftHerald", 100, 4), event(1600000, "baron", 200, 9), event(1700000, "inhibitor", 200, 5, lane="mid"),
+                event(1800000, "elderDragon", 100, 2), event(1900000, "nexus", 200, 7)]
+        report = self.objectives([
+            monster(400.5, 0x2237, "dragon", "Fire", 6), monster(505, 0x3cce, "voidGrub", None, 1, size=142), turret(900, 0x147, 0),
+            turret(950, 0x12f, None), monster(1000, 0x84cd, "riftHerald", None, 4), monster(1600, 0xbc4f, "baron", None, 9),
+            building(1700, 0x134, 5), monster(1800, 0x11f53, "elderDragon", None, 2), building(1900, 0x14f, 7)], want)
+        self.assertEqual((report["timeline"], report["objectives"]), ("ok", want))
+        self.assertEqual(report["players"], [dict(slot=i, champion=f"Hero{i}", team=100 if i < 5 else 200) for i in range(10)])
+
+    def test_every_monster_and_slot(self):
+        for start in (0, 1):
+            rows = [(400 + i, kind, element, (i + start) % 10) for i, (kind, element) in enumerate(MONSTERS)]
+            want = [event(t * 1000, k, 100 if s < 5 else 200, s, element=e) for t, k, e, s in rows]
+            self.assertEqual(self.objectives([monster(t, 0x3000 + t, k, e, s) for t, k, e, s in rows], want)["objectives"], want)
+
+    def test_every_building(self):
+        want = [event(900000 + i, "turret", 300 - o, None, lane=l, tier=t) for i, (o, l, t) in enumerate(TURRETS.values())]
+        want += [event(1000000 + i, "inhibitor", 300 - o, None, lane=l) for i, (o, l) in enumerate(INHIBITORS.values())]
+        blocks = [turret(900 + i / 1000, low, None) for i, low in enumerate(TURRETS)]
+        blocks += [building(1000 + i / 1000, low, None) for i, low in enumerate(INHIBITORS)]
+        self.assertEqual(self.objectives(blocks, want)["objectives"], want)
+        for slot in BREAKERS:
+            low = 0x141 if slot < 5 else 0x140
+            want = [event(1000000, "inhibitor", 100 if slot < 5 else 200, slot, lane=INHIBITORS[low][1])]
+            self.assertEqual(self.objectives([building(1000, low, slot)], want)["objectives"], want)
+
+    def test_not_taken(self):
+        want = [event(1185125, "riftHerald", None, None, taken=False), event(1200000, "nexus", 100, None, taken=False)]
+        blocks = [monster(1185.125, 0x84cd, "riftHerald", None, None, alone=True), building(1200, 0x14b, None, short=True)]
+        self.assertEqual(self.objectives(blocks, want, surrender=1)["objectives"], want)
+        # Without a surrender the same nexus fell to the other team.
+        want[1]["taken"] = True
+        self.assertEqual(self.objectives(blocks, want)["objectives"], want)
+
+    def test_killer_that_is_no_champion(self):
+        blocks = [monster(621, 0x5000, "dragon", "Earth", None, team=200), building(1000, 0x134, None), turret(900, 0x12f, None)]
+        want = [event(621000, "dragon", 200, None, element="Earth"), event(900000, "turret", 200, None, lane="top", tier="outer"),
+                event(1000000, "inhibitor", 200, None, lane="mid")]
+        report = self.objectives(blocks, want, DRAGON_KILLS={6: 1}, BARRACKS_KILLED={7: 1})
+        self.assertEqual(report["objectives"], want)
+
+    def test_unknown_dragon(self):
+        want = [event(400000, "dragon", 100, 1)]
+        self.assertEqual(self.objectives([monster(400, 0x2000, "dragon", None, 1, hidden="e001020304")], want)["objectives"], want)
+
+    def test_other_units(self):
+        noise = [(400, 1190, 0, b"\0" * 18), (400, 1137, UNITS + 0x999, b"payload" + by(3)), (400, 1137, UNITS + 0x2001, b""),
+                 (401, 1015, UNITS + 0x4f10, b"payload" + by(3)), (402, 759, 0, b"")]
+        want = [event(400000, "dragon", 100, 1, element="Water")]
+        self.assertEqual(self.objectives([noise, monster(400, 0x2000, "dragon", "Water", 1)], want)["objectives"], want)
+        self.assertEqual(self.objectives([], [])["objectives"], [])
+
+    def refuse(self, stage, *args, **fields):
+        result = self.objectives(*args, **fields)
+        self.assertIsInstance(result, bytes)
+        self.assertIn(b"stage=" + stage, result)
+
+    def test_scoreboard_conflicts(self):
+        dragon, grub = monster(400, 0x2000, "dragon", "Fire", 6), monster(500, 0x3000, "voidGrub", None, 1)
+        want = [event(400000, "dragon", 200, 6, element="Fire")]
+        self.refuse(b"objective-count", [dragon], [])
+        self.refuse(b"objective-count", [], want)
+        self.refuse(b"objective-credit", [dragon], [], DRAGON_KILLS={7: 1})
+        self.refuse(b"objective-count", [grub], [event(500000, "voidGrub", 100, 1)] * 2)
+        self.refuse(b"objective-count", [turret(900, 0x147, 0)], [])
+        tower = [event(900000, "turret", 100, 0)]
+        self.refuse(b"objective-credit", [turret(900, 0x147, 0)], tower, TURRETS_KILLED={0: 0})
+        self.refuse(b"objective-count", [turret(900, 0x147, 0)], tower, FRIENDLY_TURRET_LOST={9: 2})
+        self.refuse(b"objective-count", [building(900, 0x134, 5)], [])
+        self.refuse(b"objective-count", [building(900, 0x14f, 7)], [])
+        self.refuse(b"objective-credit", [building(900, 0x14f, 7)], [event(1, "nexus", 200, 7)], HQ_KILLED={7: 0})
+        self.refuse(b"scoreboard", [dragon], want, extra=[{}] * 10)
+
+    def test_packet_conflicts(self):
+        want = [event(400000, "dragon", 200, 6, element="Fire")]
+        dragon = monster(400, 0x2000, "dragon", "Fire", 6)
+        self.refuse(b"objective-unit", [monster(400, 0x2000, "dragon", "Fire", 6, made=False)], want)
+        self.refuse(b"objective-unit", [dragon, [(1, 627, UNITS + 7, b"name"), (400, 1137, UNITS + 7, b"payload")]], want)
+        self.refuse(b"objective-unit", [dragon[:2]], want)
+        self.refuse(b"objective-team", [monster(400, 0x2000, "dragon", "Fire", 6, team=100)], want)
+        self.refuse(b"objective-team", [dragon[:3]], want)
+        self.refuse(b"objective-team", [turret(900, 0x147, 5)], [event(900000, "turret", 100, 5)])
+        self.refuse(b"objective-team", [building(900, 0x134, 0)], [event(900000, "inhibitor", 200, 0)])
+        for bad in (dict(size=140), dict(size=61), dict(size=143), dict(hidden="aa01020304")):
+            self.refuse(b"objective", [monster(400, 0x2000, "dragon", "Fire", 6, **bad)], want)
+        self.refuse(b"objective", [[(900, 969, UNITS + 0x155, b"xyz\x08\x25")]], [])
+
+    def test_limit(self):
+        self.refuse(b"objectives", [turret(900, 0x147, None) * 300], [])
+
+    def test_unverified(self):
+        for fields in (dict(version=b"16.24.846.9499"), dict(version=b"16.18.817.5716"), dict(base=0x4000003d)):
+            report = self.objectives([], [], **fields)
+            self.assertEqual((report["timeline"], report["players"], report["objectives"]), ("unverified", None, None))
+        self.assertEqual(self.call([])["timeline"], "unverified")
+        self.assertEqual(self.objectives([], [], version=b"16.24.845.1217")["timeline"], "ok")
 
 
 class TestLinkage(unittest.TestCase):

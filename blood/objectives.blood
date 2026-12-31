@@ -1,0 +1,276 @@
+namespace replay
+
+// Epic monsters, turrets, inhibitors and the nexus on 16.24. How the packets, the
+// types and the building ids were proved: docs/research/16.24-objectives.md
+// Never extend this to another build without the same evidence.
+
+// A block about an objective. `class` and `name` hide the type of an epic monster.
+// `alone` is set if it names itself in place of a killer.
+@derive(Copy)
+priv struct Note {
+    time: f64
+    packet: u16
+    param: u32
+    low: u8
+    high: u8
+    class: u8 = 0
+    name: u32 = 0
+    alone: bool = false
+}
+
+// Most notes in one replay: 7,196, nearly all of them deaths of minions. Most
+// objectives: 37.
+priv const MAX_NOTES: u64 = 65536
+priv const MAX_OBJECTIVES: u64 = 256
+
+priv fn keep_note(mut notes: Vec<Note>, time: f64, packet: u16, param: u32, payload: [u8], at: u64) fails { Fault } {
+    match packet {
+        627 | 759 | 969 | 1015 | 1137 | 1190 => {},
+        _ => return,
+    }
+    let n = payload.len()
+    // Short blocks of 1190 announce something else.
+    if packet == 1190 && n <= 60 { return }
+    if packet == 1190 && n != 141 && n != 142 { fail at_byte(.Unsupported, "objective", at) }
+    if notes.len() >= MAX_NOTES { fail problem(.Limit, "objectives") }
+    let note = Note {
+        time, packet, param,
+        low: if n >= 2 { payload[n - 2] } else { 0 },
+        high: if n >= 2 { payload[n - 1] } else { 0 },
+    }
+    if packet == 1190 {
+        note.class = payload[20]
+        note.name = std.bytes.load_u32_be(payload, 21)
+        note.alone = std.bytes.load_u32_le(payload, 9) == std.bytes.load_u32_le(payload, 117)
+    }
+    notes.push(note)
+}
+
+@derive(std.Json)
+priv struct Objective {
+    timeMs: u64
+    kind: str
+    element: Option<str> = .None
+    lane: Option<str> = .None
+    tier: Option<str> = .None
+    team: Option<u64> = .None
+    killer: Option<u64> = .None
+    taken: bool = true
+}
+
+@derive(std.Json)
+priv struct ObjectiveReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Placer>> = .None
+    objectives: Option<Vec<Objective>> = .None
+}
+
+// Kind and element. A dragon of a type never seen keeps an unknown element.
+priv fn monster(n: Note) -> (str, Option<str>) fails { Fault } {
+    match n.class {
+        0xe0 => match n.name {
+            0x9c4d22ff => ("dragon", .Some("Fire")),
+            0xa602488d => ("dragon", .Some("Water")),
+            0xb4f5b951 => ("dragon", .Some("Earth")),
+            0x32590f9a => ("dragon", .Some("Hextech")),
+            0x022d320c => ("dragon", .Some("Chemtech")),
+            0x49df36d0 => ("elderDragon", .None),
+            _ => ("dragon", .None),
+        },
+        0xf0 if n.name == 0x72e480f1 => ("riftHerald", .None),
+        0xf0 if n.name == 0xe0e0e0e0 => ("voidGrub", .None),
+        0xd3 if n.name == 0xc7d562fa => ("baron", .None),
+        _ => fail problem(.Unsupported, "objective-kind"),
+    }
+}
+
+// Owner, lane and tier of a turret. Other units that die in 1015 are not turrets.
+priv fn turret(param: u32) -> Option<(u64, str, str)> {
+    match param {
+        0x4000012f => .Some((100, "top", "outer")),
+        0x4000014e => .Some((100, "top", "inner")),
+        0x40000145 => .Some((100, "top", "inhibitor")),
+        0x40000146 => .Some((100, "mid", "outer")),
+        0x40000130 => .Some((100, "mid", "inner")),
+        0x40000131 => .Some((100, "mid", "inhibitor")),
+        0x40000149 => .Some((100, "bot", "outer")),
+        0x4000012b => .Some((100, "bot", "inner")),
+        0x4000012e => .Some((100, "bot", "inhibitor")),
+        0x40000137 | 0x4000013d => .Some((100, "mid", "nexus")),
+        0x40000144 => .Some((200, "top", "outer")),
+        0x4000013a => .Some((200, "top", "inner")),
+        0x40000139 => .Some((200, "top", "inhibitor")),
+        0x40000143 => .Some((200, "mid", "outer")),
+        0x40000136 => .Some((200, "mid", "inner")),
+        0x40000148 => .Some((200, "mid", "inhibitor")),
+        0x40000147 => .Some((200, "bot", "outer")),
+        0x4000013e => .Some((200, "bot", "inner")),
+        0x4000013b => .Some((200, "bot", "inhibitor")),
+        0x40000135 | 0x4000014a => .Some((200, "mid", "nexus")),
+        _ => .None,
+    }
+}
+
+// Owner and lane of an inhibitor, or no lane for the nexus.
+priv fn building(param: u32) -> (u64, Option<str>) fails { Fault } {
+    match param {
+        0x4000012d => (100, .Some("top")),
+        0x40000134 => (100, .Some("mid")),
+        0x40000140 => (100, .Some("bot")),
+        0x40000141 => (200, .Some("top")),
+        0x40000132 => (200, .Some("mid")),
+        0x40000142 => (200, .Some("bot")),
+        0x4000014f => (100, .None),
+        0x4000014b => (200, .None),
+        _ => fail problem(.Unsupported, "objective-building"),
+    }
+}
+
+// Slots 1, 2 and 4 never broke a building in the replays studied.
+priv fn breaker(n: Note) -> Option<u64> {
+    if n.high != 0x25 { return .None }
+    match n.low {
+        0xb2 => .Some(0),
+        0x91 => .Some(3),
+        0x08 => .Some(5),
+        0xd8 => .Some(6),
+        0xfe => .Some(7),
+        0x8c => .Some(8),
+        0xc1 => .Some(9),
+        _ => .None,
+    }
+}
+
+priv fn slot_of(n: Note, base: u32) -> Option<u64> {
+    killer_slot(Mark { time: n.time, packet: n.packet, param: n.param, low: n.low, high: n.high }, base)
+}
+
+// An epic monster is the one neutral unit that dies in the millisecond of its
+// announcement. Its death names the killer, and 759 the team that took a dragon.
+priv fn epic(notes: Vec<Note>, made: Set<u32>, at: u64, base: u32, people: Vec<Fighter>) -> Objective fails { Fault } {
+    let n = notes[at]
+    let now = to_ms(n.time)
+    let (kind, element) = monster(n)?
+    let dead: u64 = 0
+    let killer: Option<u64> = .None
+    let team: Option<u64> = .None
+    let told = false
+    let i = at
+    while i > 0 && to_ms(notes[i - 1].time) == now { i -= 1 }
+    while i < notes.len() && to_ms(notes[i].time) == now {
+        let other = notes[i]
+        if other.packet == 1137 && made.contains(other.param) {
+            dead += 1
+            killer = slot_of(other, base)
+        }
+        if other.packet == 759 && (other.high == 0xf7 || other.high == 0x5e) {
+            told = true
+            team = .Some(if other.high == 0xf7 { 100 } else { 200 })
+        }
+        i += 1
+    }
+    if dead != 1 { fail problem(.Conflict, "objective-unit") }
+    let dragon = n.class == 0xe0
+    if dragon && !told { fail problem(.Conflict, "objective-team") }
+    if !dragon { team = .None }
+    if killer is .Some(k) {
+        if team is .Some(t) { if t != people[k].team { fail problem(.Conflict, "objective-team") } }
+        team = .Some(people[k].team)
+    }
+    Objective { timeMs: now, kind, element, team, killer, taken: !n.alone || killer is .Some(_) }
+}
+
+priv fn fallen(n: Note, owner: u64, kind: str, killer: Option<u64>, people: Vec<Fighter>) -> Objective fails { Fault } {
+    if killer is .Some(k) { if people[k].team == owner { fail problem(.Conflict, "objective-team") } }
+    Objective { timeMs: to_ms(n.time), kind: kind.clone(), team: .Some(300 - owner), killer }
+}
+
+priv fn objective_list(notes: Vec<Note>, base: u32, people: Vec<Fighter>, surrender: bool) -> Vec<Objective> fails { Fault } {
+    let made: Set<u32> = Set.new()
+    for n in notes {
+        if n.packet == 627 { made.insert(n.param) }
+    }
+    let all: Vec<Objective> = []
+    for i in 0..notes.len() {
+        let n = notes[i]
+        if all.len() >= MAX_OBJECTIVES { fail problem(.Limit, "objectives") }
+        if n.packet == 1190 { all.push(epic(notes, made, i, base, people)?) }
+        if n.packet == 1015 && turret(n.param) is .Some((owner, lane, tier)) {
+            let o = fallen(n, owner, "turret", slot_of(n, base), people)?
+            o.lane = .Some(lane)
+            o.tier = .Some(tier)
+            all.push(move o)
+        }
+        if n.packet == 969 {
+            let (owner, lane) = building(n.param)?
+            let nexus = lane is .None
+            let o = fallen(n, owner, if nexus { "nexus" } else { "inhibitor" }, breaker(n), people)?
+            o.lane = move lane
+            o.taken = !(nexus && surrender)
+            all.push(move o)
+        }
+    }
+    move all
+}
+
+// The scoreboard counts elder dragons among the dragons.
+priv fn counts_as(kind: str, wanted: str) -> bool {
+    kind == wanted || (wanted == "dragon" && kind == "elderDragon")
+}
+
+// What the scoreboard must say about one kind: how many each player is credited
+// with and, for buildings, how many the team of each player lost.
+priv fn tally(rows: Vec<Metadata>, people: Vec<Fighter>, all: Vec<Objective>, kind: str, credit: str, lost: str) fails { Fault } {
+    let taken: u64 = 0
+    let named: Vec<u64> = Vec.filled(10, 0)
+    for o in all {
+        if !counts_as(o.kind, kind) { continue }
+        if o.taken { taken += 1 }
+        if o.killer is .Some(k) { named[k] += 1 }
+    }
+    let credited: u64 = 0
+    for i in 0..10 {
+        credited = add(credited, number(rows[i], credit)?)?
+        if lost.is_empty() { continue }
+        let gone: u64 = 0
+        for o in all {
+            if o.kind == kind && o.team != .Some(people[i].team) { gone += 1 }
+        }
+        if gone != number(rows[i], lost)? { fail problem(.Conflict, "objective-count") }
+    }
+    // A building can fall to minions. Every monster taken is credited to someone.
+    if if lost.is_empty() { credited != taken } else { credited > taken } { fail problem(.Conflict, "objective-count") }
+    for i in 0..10 {
+        if named[i] > number(rows[i], credit)? { fail problem(.Conflict, "objective-credit") }
+    }
+}
+
+priv fn objectives(path: str) -> ObjectiveReport needs { Win } fails { Fault } {
+    let s = study(path, Events { want_marks: true, want_notes: true })?
+    let base = s.base ?? 0
+    // The building ids and the killer bytes of 969 were read with this roster only.
+    if base != 0x40000151 { return ObjectiveReport { version: s.version.clone() } }
+    let rows: Vec<Metadata> = []
+    let listed = entries(s.stats) catch {
+        std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
+        _ => ?,
+    }
+    for fields in listed {
+        rows.push(Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() })
+    }
+    let surrender = number(rows[0], "GAME_ENDED_IN_SURRENDER")? != 0
+    let all = objective_list(s.events.notes, base, s.people, surrender)?
+    tally(rows, s.people, all, "dragon", "DRAGON_KILLS", "")?
+    tally(rows, s.people, all, "baron", "BARON_KILLS", "")?
+    tally(rows, s.people, all, "riftHerald", "RIFT_HERALD_KILLS", "")?
+    tally(rows, s.people, all, "voidGrub", "HORDE_KILLS", "")?
+    tally(rows, s.people, all, "turret", "TURRETS_KILLED", "FRIENDLY_TURRET_LOST")?
+    tally(rows, s.people, all, "inhibitor", "BARRACKS_KILLED", "FRIENDLY_DAMPEN_LOST")?
+    tally(rows, s.people, all, "nexus", "HQ_KILLED", "FRIENDLY_HQ_LOST")?
+    let players: Vec<Placer> = []
+    for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
+    ObjectiveReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), objectives: .Some(move all) }
+}

@@ -51,6 +51,7 @@ priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
     if args[0] == "wards" && args.len() == 2 { return std.json.encode(wards(path)?) }
     if args[0] == "score" && args.len() == 2 { return std.json.encode(running_score(path)?) }
     if args[0] == "units" && args.len() == 2 { return std.json.encode(units(path)?) }
+    if args[0] == "objectives" && args.len() == 2 { return std.json.encode(objectives(path)?) }
     let player = selector(args)?
     if args[0] == "summary" && args.len() == 4 {
         let name = std.path.file_name_in(.Windows, path) catch { _ => fail problem(.Usage, "filename") }

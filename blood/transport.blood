@@ -150,6 +150,7 @@ priv fn scan(body: [u8], at: u64, mode: Mode, mut events: Events) -> BlockState 
             if events.want_spawns && state.packet == 1248 { keep_spawn(mut events.spawns, body[pos - n..pos], time, at)? }
             if events.want_score { keep_update(mut events.updates, time, state.packet, state.param, body[pos - n..pos], at)? }
             if events.want_units { keep_unit(mut events.census, state.packet, state.param, body[pos - n..pos], time, at, events.names, events.monsters)? }
+            if events.want_notes { keep_note(mut events.notes, time, state.packet, state.param, body[pos - n..pos], at)? }
         }
         state.count += 1
         state.payload += n
