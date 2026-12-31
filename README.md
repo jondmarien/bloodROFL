@@ -191,19 +191,19 @@ The [format research](docs/research/legacy-builds.md) and [16.24 notes](docs/res
 
 ## ⚡ Speed
 
-Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.5.0, and [every release is timed again](docs/benchmarks/releases.md):
+Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.6.0, and [every release is timed again](docs/benchmarks/releases.md):
 
 | Workload | Rust median | Blood median | Rust ÷ Blood | p95, Rust / Blood |
 |---|---:|---:|---:|---:|
-| One scoreboard | 10.47 ms | 8.42 ms | **1.24×** | 30.50 / 9.66 ms |
-| Seven scoreboards | 16.48 ms | 11.17 ms | **1.48×** | 32.01 / 12.57 ms |
-| Parsing only, seven footers in memory | 6.47 ms | 2.06 ms | **3.15×** | 9.00 / 2.17 ms |
-| Transport, batch A | 439.87 ms | 347.55 ms | **1.27×** | 480.33 / 391.69 ms |
-| Transport, batch B | 458.02 ms | 366.65 ms | **1.25×** | 512.45 / 428.30 ms |
+| One scoreboard | 8.53 ms | 8.41 ms | **1.02×** | 10.49 / 9.28 ms |
+| Seven scoreboards | 15.73 ms | 11.49 ms | **1.37×** | 17.45 / 13.40 ms |
+| Parsing only, seven footers in memory | 6.30 ms | 2.05 ms | **3.08×** | 7.21 / 2.22 ms |
+| Transport, batch A | 461.72 ms | 362.45 ms | **1.27×** | 556.29 / 400.73 ms |
+| Transport, batch B | 484.42 ms | 381.82 ms | **1.27×** | 705.92 / 429.70 ms |
 
-Sessions vary, and this one suited Blood on the scoreboard rows. When all programs take turns, Blood leads by 7 to 10% on one scoreboard and by about 40% on seven, and no release is slower than the one before beyond the noise. On a 16.24 replay `deaths`, `vision` and `wards` take under 90 ms and `positions` 124 ms, with no Rust counterpart to compare.
+Sessions vary, and one scoreboard was close to a tie in this one. When all programs take turns, Blood leads by 7 to 10% on one scoreboard and by 35 to 45% on seven, and no release is slower than the one before beyond the noise. The 14 timelines take 88 to 127 ms on a 16.24 replay, with no Rust counterpart to compare.
 
-Every output was checked for correctness and no sample was dropped, including unexplained stalls of up to 2.4 seconds on both sides. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
+Every output was checked for correctness and no sample was dropped, including unexplained stalls of up to 4.7 seconds for Blood and 1.0 for Rust. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
 
 ## 🚧 Limits
 
