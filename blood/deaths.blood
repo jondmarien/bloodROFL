@@ -29,6 +29,8 @@ priv struct Events {
     want_economy: bool = false
     want_snaps: bool = false
     in_keyframe: bool = false
+    want_hits: bool = false
+    want_casts: bool = false
     marks: Vec<Mark> = []
     legs: Vec<Leg> = []
     spawns: Vec<Spawn> = []
@@ -36,6 +38,8 @@ priv struct Events {
     notes: Vec<Note> = []
     slips: Vec<Slip> = []
     snaps: Vec<Snap> = []
+    hits: Vec<Hit> = []
+    casts: Vec<Cast> = []
     census: Census = Census {}
     names: Vec<str> = []
     monsters: Vec<str> = []
@@ -174,6 +178,7 @@ priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } 
     let events = Events { want_marks: true, want_legs: wanted.want_legs, want_spawns: wanted.want_spawns,
         want_score: wanted.want_score, want_units: wanted.want_units, want_notes: wanted.want_notes, want_economy: wanted.want_economy, want_snaps: wanted.want_snaps,
         names: by_length(UNIT_NAMES), monsters: by_length(MONSTER_NAMES),
+        want_hits: wanted.want_hits, want_casts: wanted.want_casts,
     }
     let _ = walk(h, f, m, adapter(f.version)?, mut events)?
     if events.marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }

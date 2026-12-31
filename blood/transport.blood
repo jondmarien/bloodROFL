@@ -154,6 +154,10 @@ priv fn scan(body: [u8], at: u64, mode: Mode, mut events: Events) -> BlockState 
             if events.want_units { keep_unit(mut events.census, state.packet, state.param, body[pos - n..pos], time, at, events.names, events.monsters)? }
             if events.want_notes { keep_note(mut events.notes, time, state.packet, state.param, body[pos - n..pos], at)? }
             if events.want_economy { keep_slip(mut events.slips, body[pos - n..pos], time, state.packet, state.param)? }
+            if (events.want_hits || events.want_casts) && roster_base(state.param) is .Some(_) {
+                if events.want_hits && state.packet == 1268 { keep_hit(mut events.hits, body[pos - n..pos], time, state.param, at)? }
+                if events.want_casts && state.packet == 901 { keep_cast(mut events.casts, body[pos - n..pos], time, state.param, at)? }
+            }
         }
         state.count += 1
         state.payload += n
