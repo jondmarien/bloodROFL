@@ -34,6 +34,8 @@ priv struct Census {
     monsters: Vec<Born> = []
     others: Vec<Born> = []
     died: Map<u32, f64> = Map.new()
+    // The dead whose 1137 ends in a champion, as a killer.
+    slain: Map<u32, bool> = Map.new()
     gone: Map<u32, f64> = Map.new()
     seen: u64 = 0
     unnamed: u64 = 0
@@ -86,7 +88,12 @@ priv fn keep_unit(mut c: Census, packet: u16, unit: u32, payload: [u8], time: f6
         // Six bytes of 1137 tick on some units again and again: no death.
         if packet == 1137 {
             if payload.len() <= 6 { return }
-            if c.died.lookup(unit) is .None { c.died.insert(unit, time) }
+            if c.died.lookup(unit) is .None {
+                c.died.insert(unit, time)
+                let n = payload.len()
+                let mark = Mark { time, packet, param: unit, low: payload[n - 2], high: payload[n - 1] }
+                if killer_slot(mark, 0x40000151) is .Some(_) { c.slain.insert(unit, true) }
+            }
         } else if c.gone.lookup(unit) is .None {
             c.gone.insert(unit, time)
         }
@@ -225,10 +232,10 @@ priv fn died_at(c: Census, unit: u32) -> Option<u64> {
 }
 
 // Packet 1137 is a kill for lane and jungle units only: pets, traps and objects
-// also get it when their time runs out, and a herald that leaves gets it too, so
-// only the scoreboard's credit makes its end a kill. A plant gets it long after
-// it was used, or never, so a plant has no end.
-priv fn row(c: Census, b: Born, base: u32, herald: bool) -> Unit {
+// also get it when their time runs out. Grubs and the herald get it when they
+// leave too, so `fates` says how theirs ended, empty where that is in doubt.
+// A plant gets 1137 long after it was used, or never, so a plant has no end.
+priv fn row(c: Census, b: Born, base: u32, fates: Map<u32, str>) -> Unit {
     let owner: Option<u64> = if b.owner is .Some(byte) { owner_slot(byte, base) } else { .None }
     let x: Option<i64> = if b.x is .Some(v) { .Some(whole(v)) } else { .None }
     let z: Option<i64> = if b.z is .Some(v) { .Some(whole(v)) } else { .None }
@@ -238,7 +245,10 @@ priv fn row(c: Census, b: Born, base: u32, herald: bool) -> Unit {
     if b.category != "plant" {
         if died_at(c, b.unit) is .Some(ms) {
             ended = .Some(ms)
-            if b.jungle { end = .Some(if b.name == "SRU_RiftHerald" && !herald { "removed" } else { "killed" }) }
+            if b.jungle {
+                let fate = if fates.lookup(b.unit) is .Some(f) { f } else { "killed" }
+                if !fate.is_empty() { end = .Some(fate) }
+            }
         } else if c.gone.lookup(b.unit) is .Some(time) {
             ended = .Some(to_ms(time))
             end = .Some("removed")
@@ -248,18 +258,18 @@ priv fn row(c: Census, b: Born, base: u32, herald: bool) -> Unit {
 }
 
 // Both lists are in the order of the file, so merging keeps spawn order.
-priv fn merged(c: Census, base: u32, herald: bool) -> Vec<Unit> {
+priv fn merged(c: Census, base: u32, fates: Map<u32, str>) -> Vec<Unit> {
     let out: Vec<Unit> = []
     let m: u64 = 0
     for b in c.others {
         while m < c.monsters.len() && to_ms(c.monsters[m].time) < to_ms(b.time) {
-            out.push(row(c, c.monsters[m], base, herald))
+            out.push(row(c, c.monsters[m], base, fates))
             m += 1
         }
-        out.push(row(c, b, base, herald))
+        out.push(row(c, b, base, fates))
     }
     while m < c.monsters.len() {
-        out.push(row(c, c.monsters[m], base, herald))
+        out.push(row(c, c.monsters[m], base, fates))
         m += 1
     }
     move out
@@ -294,8 +304,31 @@ priv fn waves_of(c: Census) -> Vec<Wave> {
     move out
 }
 
+// Grubs and the herald leave by themselves, so more may die than were killed,
+// never fewer. With a champion at the end of just as many as were killed, those
+// are the killed ones. With fewer, the rest are in doubt, and with more, all are.
+priv fn leavers(c: Census, name: str, killed: u64, mut fates: Map<u32, str>) fails { Fault } {
+    let dead: Vec<u32> = []
+    let named: u64 = 0
+    for b in c.monsters {
+        if b.name != name || c.died.lookup(b.unit) is .None { continue }
+        dead.push(b.unit)
+        if c.slain.lookup(b.unit) is .Some(_) { named += 1 }
+    }
+    if dead.len() < killed { fail problem(.Conflict, "epic-count") }
+    if dead.len() == killed { return }
+    for unit in dead {
+        let slain = c.slain.lookup(unit) is .Some(_)
+        let fate = if named > killed { "" }
+            else if slain { "killed" }
+            else if named == killed { "removed" }
+            else { "" }
+        fates.insert(unit, fate)
+    }
+}
+
 // The scoreboard counts who killed each epic monster, and each player's minions.
-priv fn check_units(stats: str, c: Census) -> bool fails { Fault, std.json.Bad } {
+priv fn check_units(stats: str, c: Census) -> Map<u32, str> fails { Fault, std.json.Bad } {
     let barons: u64 = 0
     let dragons: u64 = 0
     let grubs: u64 = 0
@@ -314,21 +347,21 @@ priv fn check_units(stats: str, c: Census) -> bool fails { Fault, std.json.Bad }
         if b.name == "SRU_Baron" {
             if barons == 0 { fail problem(.Conflict, "epic-count") }
             barons -= 1
-        } else if b.name == "SRU_Horde" {
-            if grubs == 0 { fail problem(.Conflict, "epic-count") }
-            grubs -= 1
         } else if b.name.starts_with("sru_dragon") {
             if dragons == 0 { fail problem(.Conflict, "epic-count") }
             dragons -= 1
         }
     }
-    if barons != 0 || dragons != 0 || grubs != 0 { fail problem(.Conflict, "epic-count") }
+    if barons != 0 || dragons != 0 { fail problem(.Conflict, "epic-count") }
+    let fates: Map<u32, str> = Map.new()
+    leavers(c, "SRU_Horde", grubs, mut fates)?
+    leavers(c, "SRU_RiftHerald", heralds, mut fates)?
     let dead: u64 = 0
     for l in c.lanes {
         if c.died.lookup(l.unit) is .Some(_) { dead += 1 }
     }
     if minions > dead { fail problem(.Conflict, "minion-count") }
-    heralds > 0
+    move fates
 }
 
 priv fn units(path: str) -> UnitReport needs { Win } fails { Fault } {
@@ -337,7 +370,7 @@ priv fn units(path: str) -> UnitReport needs { Win } fails { Fault } {
     // The barracks and the owner bytes were learned with one roster only.
     if base != 0x40000151 { return UnitReport { version: s.version.clone() } }
     check_lanes(s.events.census.lanes)?
-    let herald = check_units(s.stats, s.events.census) catch {
+    let fates = check_units(s.stats, s.events.census) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
         _ => ?,
     }
@@ -345,6 +378,6 @@ priv fn units(path: str) -> UnitReport needs { Win } fails { Fault } {
     for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
     UnitReport {
         version: s.version.clone(), timeline: "ok", unnamed: s.events.census.unnamed,
-        players: .Some(move players), units: .Some(merged(s.events.census, base, herald)), waves: .Some(waves_of(s.events.census)),
+        players: .Some(move players), units: .Some(merged(s.events.census, base, fates)), waves: .Some(waves_of(s.events.census)),
     }
 }

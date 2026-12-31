@@ -595,6 +595,22 @@ class TestUnits(Feed):
             report = self.units(jungle(55, 0x40000700, "SRU_RiftHerald"), died(58, 0x40000700), stats=dict(RIFT_HERALD_KILLS=credit))
             self.assertEqual([(u["endedMs"], u["end"]) for u in report["units"]], [(58000, end)])
 
+    def test_grubs_that_left(self):
+        # A grub or herald that leaves gets 1137 too. A champion killer at its end marks a kill.
+        slain = lambda time, netid: (time, 1137, netid, bytes(7) + b"\xb3\x10")
+        for credit, deaths, ends in (
+                ("0", (died, died, died), ["removed"] * 3),
+                ("1", (slain, died, died), ["killed", "removed", "removed"]),
+                ("3", (died, died, died), ["killed"] * 3),
+                ("1", (died, died, died), [None] * 3),
+                ("2", (slain, died, died), ["killed", None, None]),
+                ("1", (slain, slain, died), [None] * 3)):
+            events = [jungle(50, 0x40000700 + i, "SRU_Horde") for i in range(3)]
+            events += [death(60 + i, 0x40000700 + i) for i, death in enumerate(deaths)]
+            report = self.units(*events, stats=dict(HORDE_KILLS=credit))
+            self.assertEqual([u["end"] for u in report["units"]], ends, (credit, ends))
+            self.assertEqual([u["endedMs"] for u in report["units"]], [60000, 61000, 62000])
+
     def test_refusals(self):
         def refuse(stage, *events, **fields):
             result = self.units(*events, **fields)
@@ -602,6 +618,8 @@ class TestUnits(Feed):
             self.assertIn(b"stage=" + stage, result)
         refuse(b"epic-count", jungle(55, 0x40000700, "SRU_Baron"), died(58, 0x40000700))
         refuse(b"epic-count", stats=dict(DRAGON_KILLS="1"))
+        refuse(b"epic-count", stats=dict(HORDE_KILLS="1"))
+        refuse(b"epic-count", stats=dict(RIFT_HERALD_KILLS="1"))
         refuse(b"minion-count", stats=dict(MINIONS_KILLED="1"))
         refuse(b"minion-lane", minion(30, 0x40000600, 0x24, 0x40))
         refuse(b"minion-kind", minion(30, 0x40000600, 0x23, 0x41))

@@ -63,6 +63,9 @@ BARRACKS = {0x23: (100, "bot"), 0xf3: (100, "mid"), 0xd9: (100, "top"),
 MINIONS = {0x40: "melee", 0x07: "caster", 0x5d: "siege", 0x47: "super"}
 SIDES = {0xaf: 100, 0x82: 200}
 OWNED = (0xaf, 0x82, 0x71)
+# Epic monsters that leave by themselves, and the champion killer bytes of 1137.
+LEAVERS = {"SRU_Horde": "HORDE_KILLS", "SRU_RiftHerald": "RIFT_HERALD_KILLS"}
+CHAMPION_KILLERS = bytes((0xb3, 0xb0, 0xb2, 0xb9, 0xbb, 0xb8, 0xba, 0xb5, 0xb7, 0xb4))
 
 
 def load(path):
@@ -220,6 +223,27 @@ def ends(game, name):
     return first
 
 
+def leavers(game, monster_t, died):
+    """How grubs and the herald ended, where more of a kind died than the scoreboard credits."""
+    slain = set()
+    seen = set()
+    for _, unit, raw in game["died"]:
+        if len(raw) > 6 and unit not in seen:
+            seen.add(unit)
+            if raw[-1] == 0x10 and raw[-2] in CHAMPION_KILLERS:
+                slain.add(unit)
+    fates = {}
+    for name, field in LEAVERS.items():
+        dead = [unit for _, unit, raw in game["monsters"] if unit in died and monster_name(monster_t, raw) == name]
+        killed = sum(int(p[field]) for p in game["players"])
+        if len(dead) == killed:
+            continue
+        named = len(slain.intersection(dead))
+        for unit in dead:
+            fates[unit] = None if named > killed else "killed" if unit in slain else "removed" if named == killed else None
+    return fates
+
+
 def ms(time):
     return floor(time * 1000 + 0.5)
 
@@ -227,14 +251,14 @@ def ms(time):
 def report(game, units_t, monster_t, place, owners):
     """What rofl.exe units must print for one replay."""
     died, gone = ends(game, "died"), ends(game, "gone")
-    taken = sum(int(p["RIFT_HERALD_KILLS"]) for p in game["players"]) > 0
+    fates = leavers(game, monster_t, died)
 
     def end_of(unit, category, name, jungle):
         """endedMs and end. Nothing shows when a plant was used; 1137 is a kill for lane and jungle units only."""
         if category == "plant":
             return dict(endedMs=None, end=None)
         if unit in died:
-            end = ("removed" if name == "SRU_RiftHerald" and not taken else "killed") if jungle else None
+            end = fates.get(unit, "killed") if jungle else None
             return dict(endedMs=ms(died[unit]), end=end)
         return dict(endedMs=ms(gone[unit]), end="removed") if unit in gone else dict(endedMs=None, end=None)
 
@@ -367,7 +391,7 @@ def main():
         twice += sum(n > 1 for n in deaths.values())
     check("units that die twice", twice, 0)
 
-    base = {k: v for k, v in zip(("BARON_KILLS", "DRAGON_KILLS", "HORDE_KILLS"), ("SRU_Baron", "sru_dragon", "SRU_Horde"))}
+    base = {"BARON_KILLS": "SRU_Baron", "DRAGON_KILLS": "sru_dragon"}
     for field, name in base.items():
         exact = 0
         for g in main_games:
@@ -375,6 +399,13 @@ def main():
             n = sum(unit in dead for _, unit, raw in g["monsters"] if (monster_name(monster_t, raw) or "").startswith(name))
             exact += n == sum(int(p[field]) for p in g["players"])
         check(f"replays whose dead {name} equal {field}", exact, len(main_games))
+    for name, field in LEAVERS.items():
+        enough = 0
+        for g in main_games:
+            died = ends(g, "died")
+            n = sum(unit in died and monster_name(monster_t, raw) == name for _, unit, raw in g["monsters"])
+            enough += n >= sum(int(p[field]) for p in g["players"])
+        check(f"replays with no fewer dead {name} than {field}", enough, len(main_games))
     check("replays with no more minion kills than dead minions", sum(
         sum(unit in {u for _, u, raw in g["died"] if len(raw) > 6} for _, unit, _ in g["minions"]) >= sum(int(p["MINIONS_KILLED"]) for p in g["players"])
         for g in main_games), len(main_games))
