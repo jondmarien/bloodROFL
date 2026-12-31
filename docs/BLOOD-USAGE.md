@@ -4,7 +4,8 @@ The executable reads local ROFL2 scoreboard metadata offline and can check
 the transport layer of thirteen exact builds. It uses Blood, Windows file
 APIs and a statically linked Zstandard 1.5.7. It never launches Rust, Python, a client or
 a game. See the [MIT license](../LICENSE) and [credits](../CREDITS.md),
-including Mowokuma's original parser work.
+including Mowokuma's original parser work. Anyone who passes on an executable
+must include the [third-party notices](../THIRD-PARTY-NOTICES.md).
 
 ## Build
 
@@ -16,7 +17,13 @@ under the root configured by the environment script.
 Linking needs `zstd.lib`, the static library that the pinned zstd-sys crate
 builds for the [transport comparator](benchmarks/transport/setup.md). Build
 that comparator first. Any static x64 build of Zstandard 1.5.7 also works.
-Other versions are refused at run time.
+Other versions are refused at run time. The hash depends on the C compiler.
+The recorded build used SHA-256
+`a5946fcec49fd27591e1bec7d5ac5b23b47cf25f8fe0de553774da88145ed736`.
+
+The executable needs `VCRUNTIME140.dll`, part of the Microsoft Visual C++
+2015–2022 x64 runtime, and otherwise only DLLs that ship with Windows 10 and
+later. It never loads a Zstandard DLL, and a process test checks its imports.
 
 ```powershell
 . .\scripts\native-env.ps1 -Blood
@@ -24,8 +31,10 @@ $out = Join-Path $Root 'scratch\mvp'
 New-Item -ItemType Directory -Force $out | Out-Null
 $env:BLOOD_DB = Join-Path $out 'store'
 $env:BLOOD_OFFLINE = '1'
-$zstd = Get-ChildItem "$env:CARGO_TARGET_DIR\release\build" -Recurse -Filter zstd.lib | Select-Object -First 1
-$env:LIB = "$($zstd.DirectoryName);$env:LIB"
+$zstd = @(Get-ChildItem "$env:CARGO_TARGET_DIR\release\build" -Recurse -Filter zstd.lib)
+if ($zstd.Count -ne 1) { throw 'Choose one zstd.lib' }
+Get-FileHash $zstd[0]
+$env:LIB = "$($zstd[0].DirectoryName);$env:LIB"
 Push-Location blood
 blood check
 blood lint
@@ -60,9 +69,14 @@ $player = 'Example#TEST'
   Every command except `transport` reports transport as `notChecked`. Events
   are always `unsupported`.
 * `summary` requires exactly one case-sensitive name and tag match and a
-  unique uppercase ASCII platform and numeric match token in the basename
-  (for example `QA-1`). Inspection also works without a token. Team position
-  comes from the scoreboard. CS combines lane and neutral minions.
+  unique match token in the basename (for example `QA-1`). A token is a
+  platform of uppercase ASCII letters and digits that starts with a letter, a
+  hyphen and a number. It must not touch other letters or digits, or continue
+  a hyphenated number, so `2026-12-30` and `30-DEC-2026` are not tokens and
+  `2026-12-30-QA-1` is refused. Other uppercase words before a number, such as
+  `GAME-7`, cannot be told apart from a platform. Inspection also works without
+  a token. Team position comes from the scoreboard. CS combines lane and
+  neutral minions.
 * `batch` sorts by filename in ordinal order. JSON contains rows and totals
   for games, wins, losses, kills, deaths and assists. The [v1 contract](benchmarks/contract.md)
   specifies the row fields and order. CSV expands items to `item0` through
@@ -114,16 +128,19 @@ hold the evidence.
   `lastGameChunkId` and `lastKeyFrameId`, or the command reports `Conflict`.
   The four slot bytes are opaque and not checked.
 * **Frames.** Exactly one single-segment frame that fills the record, states
-  the declared size and inflates to it. Limits are 64 MiB per record and 1 GiB
+  the declared size and inflates to it, including sizes below 256 bytes.
+  Dictionaries are refused. Limits are 64 MiB per record and 1 GiB
   per replay, checked before allocation. These frames have no checksum, so
   changed payload bytes can go unnoticed.
 * **Blocks.** All state starts again in each record. Low marker bits must be 1
   to 3, the first block must store every field, and time must be finite and
   never decrease. Time counts whole milliseconds since the last absolute value.
 * **Clock.** It must stay within 2 ms of its offset in the first block of the
-  same record. Offsets are never compared between records. The evidence stops
-  below 4,096 seconds (about 68 minutes), so a 16.24 replay that reaches that
-  time or clock is refused with `clock-range`, not read with a wider tolerance.
+  same record. Offsets are never compared between records. A 16.24 replay whose
+  time or clock reaches 4,096 seconds is refused in full with `clock-range`. The
+  clock runs 19 to 68 seconds ahead, so this starts at about 67 minutes of play.
+  It is a policy margin: the rule should hold up to 8,192 seconds, but the
+  longest clock studied is 2,788 seconds.
 
 Success writes UTF-8 with a final LF and exits 0. Input failures return 1
 with a sanitized error kind and stage on stderr and no partial rows. A
@@ -170,6 +187,8 @@ nanoseconds to stderr before writing the LF-terminated JSON to stdout.
 ```powershell
 python -B -X utf8 scripts/test-blood "$out\rofl.exe" -v
 python -B -X utf8 scripts/test-blood "$out\rofl.exe" --private $corpus $oracle
+python -I scripts/research/transport_diff.py "$out\rofl.exe" --fuzz 3000
+python -I scripts/research/transport_diff.py "$out\rofl.exe" --corpus $corpus $legacy --expect 29
 Push-Location blood
 blood build replay.bench.main --release -o "$out\rofl-bench.exe"
 Pop-Location
@@ -177,7 +196,8 @@ python -B scripts/bench/run.py "$out\rofl-bench.exe" $corpus
 ```
 
 The separate [transport benchmark](benchmarks/transport/contract.md) has its
-own entry and keeps its own frozen block rules:
+own entry and keeps its own frozen block and frame rules. No Blood timing has
+been published.
 
 ```powershell
 Push-Location blood
@@ -185,11 +205,29 @@ blood build replay.transport_bench.main --release -o "$out\transport-bench.exe"
 Pop-Location
 ```
 
+Read any later comparison with these points in mind:
+
+* **Report inflation and framing separately, beside any overall figure.** Both
+  sides use Zstandard 1.5.7, but Blood makes one `ZSTD_decompress` call per
+  record and Rust uses the streaming decoder. The contract allows both. A
+  difference there shows how the library is called, not which language is
+  faster, and inflation was 27 of the 44 seconds in the Rust run.
+* **Framing decodes time, packet and parameter for every block on both sides.**
+  Blood uses the three results after the timer stops, because the optimizer
+  otherwise deletes that work. In the recorded executable the f32 conversion,
+  multiplication and addition sit in the block loop between the two clock
+  reads, and the decoded buffer is freed after the second. Check this again in
+  the disassembly after any change of compiler or source.
+
+Process tests allow 30 seconds per launch. The limit only stops hangs. Five
+seconds was exceeded once under parallel load, and 1,500 trivial launches on
+a loaded host took up to 2.9 seconds. The timing drivers keep their own limits.
+
 Windows x64 verification used Blood 0.0.28 (#905363dd, store #b6a0044a).
 Check and all three release builds passed. Lint reported zero findings and
-all 12 Blood tests passed, one of them over 500 generated seeds. All 23
-release process tests passed, six of them for transport. The metadata tests
-include 960 truncations, invalid Unicode and JSON, path and
+all 17 Blood tests passed, one of them also over 500 generated seeds. All 26
+release process tests passed, seven of them for transport. The metadata tests
+include 960 truncations, invalid Unicode and JSON, dates in filenames, path and
 directory limits, locked files, hard links, junctions, four competing
 apply processes and a late collision after 15 moves.
 
@@ -201,11 +239,12 @@ nine byte comparisons, including normalization. These are correctness
 results only.
 
 Transport was checked on 25 private ROFL2 replays of the 13 listed builds.
-Every total matched a separately written Python reader: 2,473 records, 2,448
-frames and 43,935,677 blocks across all four streams. Four format 0 replays
-were refused by their format field. In 3,000 damaged or intact synthetic
-replays both readers accepted and counted the same ones. On the 14 replays
-that the pinned Rust reader supports, the transport benchmark entry returned
-the same bytes: 1,428 records and 20,071,224 stream 1 blocks. No Rust result
-exists for the other 11 replays. Both readers use libzstd, so a shared
-decoder fault would not show.
+Every total matched [transport_diff.py](../scripts/research/transport_diff.py),
+which uses the Python research readers: 2,473 records, 2,448 frames and
+43,935,677 blocks across all four streams. Both refused the four format 0
+replays. In 3,000 seeded synthetic replays, most of them damaged, both
+accepted and counted the same ones. The script needs Python 3.14 and prints
+totals, seeds and ordinals only. On the 14 replays that the pinned Rust reader
+supports, the transport benchmark entry returned the same bytes: 1,428 records
+and 20,071,224 stream 1 blocks. No Rust result exists for the other 11 replays.
+All readers use libzstd, so a shared decoder fault would not show.

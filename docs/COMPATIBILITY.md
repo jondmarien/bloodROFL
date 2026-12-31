@@ -29,6 +29,12 @@ Columns:
 | 16.10 – 16.18 | untested | unknown | the binary packing below appeared somewhere in this range |
 | 16.19  | green (20 replays) | **none possible**: the shipped binary is packed | no emulation. File-only ([EXPLORE.md](EXPLORE.md)): scoreboard, champion entity ids, per-champion timeline; the visibility pair's payload **read without the binary** (37.9 % of blocks, 31,154 labelled champion blocks, 0 exceptions) giving a vision timeline; netid 1080 proved to be the champion-death packet and its killer field read too (199 of 200 player-games predicted right), giving a kill feed; netid 590 proved to be the running score and 601 the death timer; the movement class identified (1267) with its wire format settled; 63 of 273 netids matched to a 16.9 class by behaviour, 62.3 % of blocks |
 
+The table describes the Rust crate. The separate [Blood reader](BLOOD-USAGE.md)
+selects transport by exact build, thirteen in all from 15.15.701.6241 to
+16.24.846.9498, and never decodes packets. It includes three builds of 16.21
+and 16.24 whose changed framing the Rust crate rejects. Its scoreboard commands
+are verified on 16.24.846.9498 only.
+
 ## The 16.19 binary is packed
 
 From some patch after 16.9, `League of Legends.exe` ships with its

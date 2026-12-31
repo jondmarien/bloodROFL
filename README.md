@@ -288,6 +288,7 @@ Read in this order:
 | [docs/MODULE_LAYOUT.md](docs/MODULE_LAYOUT.md) | Rust crate layout, as built and as first proposed |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Phase-by-phase project plan with stop points |
 | [docs/DATASETS.md](docs/DATASETS.md) | Fetch + profile Henry Zhu's public Hugging Face corpus |
+| [docs/BLOOD-USAGE.md](docs/BLOOD-USAGE.md) | Separate native Windows reader in Blood: scoreboard summaries, safe renaming and a transport check |
 
 ---
 
@@ -345,7 +346,8 @@ replay; prints the annotated structure used in
 ## License
 
 MIT, with a formal attribution section in the [LICENSE](LICENSE) file pointing
-to [CREDITS.md](CREDITS.md).
+to [CREDITS.md](CREDITS.md). The Blood executables also contain Zstandard and
+the Blood runtime, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Mowokuma's upstream ships with no LICENSE file, which would ordinarily make
 its status "all rights reserved". She has confirmed (April 2026) that she is
