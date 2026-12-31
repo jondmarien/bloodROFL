@@ -800,7 +800,7 @@ class TestHealth(Feed):
         refuse((5, 2, 601, None))  # More than the maximum.
         refuse((5, 2, None, 599))
         refuse(falls=False)  # Champions that die without losing their health.
-        # Some champions act on after their death. One of five is allowed to.
+        # Not every death shows it in time. One of five may miss.
         late = [(t + 0.03, v, 0.0, None) for t, v, _ in self.FEED]
         self.assertEqual(self.vitals(*late[:4], falls=False)["timeline"], "ok")
         refuse(*late[:3], falls=False)

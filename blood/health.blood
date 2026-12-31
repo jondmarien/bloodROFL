@@ -170,8 +170,8 @@ priv fn health(path: str) -> HealthReport needs { Win } fails { Fault } {
         if levels.is_empty() { fail problem(.Conflict, "health") }
         players.push(Patient { slot: p.slot, champion: p.champion.clone(), team: p.team, health: move levels })
     }
-    // Policy. Champions that act after death keep some health. In the replays studied
-    // at least 92% of the deaths come with health 0.
+    // Policy. A few deaths do not show health 0 in time, and why is not known. In the
+    // replays studied at least 92% of them do.
     let zero: u64 = 0
     for hit in lost { if hit { zero += 1 } }
     if zero * 5 < lost.len() * 4 { fail problem(.Conflict, "health") }
