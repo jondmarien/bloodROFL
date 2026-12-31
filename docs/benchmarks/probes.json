@@ -1,0 +1,24 @@
+{
+  "timeoutSeconds": 3,
+  "results": {
+    "inspect": [
+      "exit 1",
+      "exit 1",
+      "exit 1",
+      "exit 1",
+      "exit 1",
+      "exit 1",
+      "exit 1"
+    ],
+    "summary": [
+      "timeout",
+      "timeout",
+      "timeout",
+      "timeout",
+      "timeout",
+      "timeout",
+      "timeout"
+    ],
+    "transport_smoke": "exit 101"
+  }
+}
