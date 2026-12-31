@@ -528,14 +528,14 @@ def rotl(v, n):
     return (v << n | v >> 8 - n) & 255
 
 
-def swap(v):
+def cross(v):
     return (v & 0x55) << 1 | v >> 1 & 0x55
 
 
 # Plain to hidden byte in packet 1268: source id, target id and amount.
-SOURCE = bytes((swap(x ^ 0x27) + 9 & 255) ^ 0x0c for x in range(256))
+SOURCE = bytes((cross(x ^ 0x27) + 9 & 255) ^ 0x0c for x in range(256))
 TARGET = bytes(0xeb - x & 255 for x in range(256))
-AMOUNT = bytes(rotl(swap(rotl(x + 0xc8 & 255, 3)) + 0x23 & 255, 6) ^ 0xff for x in range(256))
+AMOUNT = bytes(rotl(cross(rotl(x + 0xc8 & 255, 3)) + 0x23 & 255, 6) ^ 0xff for x in range(256))
 KINDS = dict(physical=19, magic=20, true=22)
 
 
@@ -554,6 +554,11 @@ def hit(source, target, kind, amount, code=(1, 1), middle=b"\xd6"):
     return head + varint(source & 0xffffff).translate(SOURCE) + varint(target & 0xffffff).translate(TARGET) + middle + tail
 
 
+# The game adds up damage in 32-bit floats.
+def single(value):
+    return unpack(">f", pack(">f", value))[0]
+
+
 class TestDamage(Feed):
     COMMAND = "damage"
 
@@ -564,9 +569,10 @@ class TestDamage(Feed):
         for _, a, b, kind, amount, *rest in hits:
             amount = {(1, 3): 1, (0, 0): 0}.get(rest[0], amount) if rest else amount
             if b < 10:
-                board[b][f"{kind.upper()}_DAMAGE_TAKEN"] += amount
+                board[b][f"{kind.upper()}_DAMAGE_TAKEN"] = single(board[b][f"{kind.upper()}_DAMAGE_TAKEN"] + amount)
                 if a < 10 and (a == b or a // 5 != b // 5):
-                    board[a][f"{kind.upper()}_DAMAGE_DEALT_TO_CHAMPIONS"] += amount
+                    key = f"{kind.upper()}_DAMAGE_DEALT_TO_CHAMPIONS"
+                    board[a][key] = single(board[a][key] + amount)
         extra = [{f"{k}_DAMAGE_{n}": str(int(row[f"{k}_DAMAGE_{n}"])) for k in ("PHYSICAL", "MAGIC", "TRUE")
                   for n in ("TAKEN", "DEALT_TO_CHAMPIONS")} | (lie or {}).get(s, {}) for s, row in enumerate(board)]
         others = [(t, 1268, unit(b), hit(unit(a), unit(b), *rest)) for t, a, b, *rest in hits]
@@ -625,14 +631,20 @@ class TestDamage(Feed):
             result = self.damage(*args, **fields)
             self.assertIsInstance(result, bytes)
             self.assertIn(b"stage=" + stage, result)
-        for value in ("50", "51"):  # The scoreboard drops the fraction, so 1 is allowed.
-            self.assertEqual(self.damage(one, lie={5: dict(MAGIC_DAMAGE_TAKEN=value)})["timeline"], "ok")
+        self.assertEqual(self.damage(one, lie={5: dict(MAGIC_DAMAGE_TAKEN="50")})["timeline"], "ok")  # The scoreboard drops the fraction.
+        refuse(b"damage-taken", one, lie={5: dict(MAGIC_DAMAGE_TAKEN="51")})
         refuse(b"damage-taken", one, lie={5: dict(MAGIC_DAMAGE_TAKEN="49")})
-        refuse(b"damage-taken", one, lie={5: dict(MAGIC_DAMAGE_TAKEN="52")})
         refuse(b"damage-taken", one, lie={5: dict(MAGIC_DAMAGE_TAKEN="0", PHYSICAL_DAMAGE_TAKEN="50")})
         refuse(b"damage-dealt", one, lie={0: dict(MAGIC_DAMAGE_DEALT_TO_CHAMPIONS="0")})
         refuse(b"damage-taken", lie={3: dict(TRUE_DAMAGE_TAKEN="40")})
         refuse(b"scoreboard", one, extra=[{}] * 10)
+
+    def test_sums_as_the_game_does(self):
+        # From 2**24 on a 32-bit float drops an added 1, so only 32-bit sums in file order give this scoreboard.
+        rows = [(10, 0, 5, "magic", 2.0 ** 24), (11, 0, 5, "magic", 1), (12, 0, 5, "magic", 1)]
+        lie = {5: dict(MAGIC_DAMAGE_TAKEN=str(2 ** 24)), 0: dict(MAGIC_DAMAGE_DEALT_TO_CHAMPIONS=str(2 ** 24))}
+        self.assertEqual(self.damage(*rows, lie=lie)["timeline"], "ok")
+        self.assertIn(b"stage=damage-", self.damage(*rows, (13, 0, 5, "magic", 2), lie=lie))
 
     def test_unverified(self):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
@@ -652,6 +664,10 @@ def spell(slot, first=0xe4, code=None, gap=4, byte=None):
     return head + b"\x66\xa3" + bytes(16) + b"\x7c\xb1" * 9 + b"\xdb\x13" + b"\x55" * gap + b"\xaa" * 4 + bytes(16) + byte + b"\x05\xc7\xfe\x14" + bytes(20)
 
 
+def lacking(*counts):
+    return dict(zip("QWERDF", counts), total=sum(counts))
+
+
 class TestCasts(Feed):
     COMMAND = "casts"
 
@@ -668,21 +684,24 @@ class TestCasts(Feed):
             for version in (VERSION, b"16.24.845.1217"):
                 rows = [(10 + i, i % 10, slot) for i, slot in enumerate(names)]
                 report = self.casts(*rows, base=base, version=version)
-                self.assertEqual((report["timeline"], report["casts"]), ("ok", [dict(timeMs=t * 1000, player=p, slot=names[s]) for t, p, s in rows]))
-                self.assertEqual(report["players"], [dict(slot=i, champion=f"Hero{i}", team=100 if i < 5 else 200, missing=[0] * 6) for i in range(10)])
+                self.assertEqual((report["timeline"], report["casts"]), ("ok", [dict(timeMs=t * 1000, slot=p, spell=names[s]) for t, p, s in rows]))
+                self.assertEqual(report["players"], [dict(slot=i, champion=f"Hero{i}", team=100 if i < 5 else 200, missing=lacking(0, 0, 0, 0, 0, 0)) for i in range(10)])
 
     def test_forms(self):
         # Four codes say that the slot is stored, and one byte more can stand before the zero height.
         rows = [(10 + i, 0, 3, dict(code=c)) for i, c in enumerate((0, 2, 8, 10))] + [(20, 1, 0, dict(gap=5)), (21, 1, 5, dict(gap=5))]
-        self.assertEqual([c["slot"] for c in self.casts(*rows)["casts"]], ["R"] * 4 + ["Q", "F"])
+        self.assertEqual([c["spell"] for c in self.casts(*rows)["casts"]], ["R"] * 4 + ["Q", "F"])
         # The release of a charged spell is not a cast. Other units cast as well.
         others = [(12, 901, 0x40000900, spell(1)), (13, 901, 0x40000900, b"")]
-        self.assertEqual(self.casts((10, 0, 0), (11, 0, 0, dict(first=0xec)), others=others)["casts"], [dict(timeMs=10000, player=0, slot="Q")])
+        self.assertEqual(self.casts((10, 0, 0), (11, 0, 0, dict(first=0xec)), others=others)["casts"], [dict(timeMs=10000, slot=0, spell="Q")])
 
     def test_missing(self):
         rows = [(10 + i, i % 10, i % 4) for i in range(100)]
         report = self.casts(*rows, more={(0, 0): 4, (9, 3): 1, (2, 4): 1})
-        self.assertEqual([p["missing"] for p in report["players"]], [[4, 0, 0, 0, 0, 0], [0] * 6, [0, 0, 0, 0, 1, 0]] + [[0] * 6] * 6 + [[0, 0, 0, 1, 0, 0]])
+        none = lacking(0, 0, 0, 0, 0, 0)
+        self.assertEqual([p["missing"] for p in report["players"]],
+                         [lacking(4, 0, 0, 0, 0, 0), none, lacking(0, 0, 0, 0, 1, 0), *[none] * 6, lacking(0, 0, 0, 1, 0, 0)])
+        self.assertEqual(report["missing"], lacking(4, 0, 0, 1, 1, 0))  # The list of casts lacks these.
 
     def test_conflicts(self):
         rows = [(10 + i, i % 10, i % 4) for i in range(100)]
@@ -705,7 +724,7 @@ class TestCasts(Feed):
     def test_unverified(self):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
             report = self.call(deaths, **fields)
-            self.assertEqual((report["timeline"], report["players"], report["casts"]), ("unverified", None, None))
+            self.assertEqual((report["timeline"], report["players"], report["missing"], report["casts"]), ("unverified", None, None, None))
 
 
 class TestLinkage(unittest.TestCase):
