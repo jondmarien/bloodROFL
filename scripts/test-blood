@@ -180,7 +180,6 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(new.read_bytes(), make())
         self.assertEqual(json.loads(self.call("summary", new, *PLAYER)), ROW)
 
-
     def test_collision_and_late_failure(self):
         args = ["rename", self.dir, *PLAYER]
         extra = self.dir / "QA-0.rofl"
@@ -210,6 +209,40 @@ class TestCLI(unittest.TestCase):
         self.call("summary", self.file, *PLAYER, error=True)
         self.call("rename", self.dir, *PLAYER, "--apply", error=True)
         self.assertTrue(link.samefile(self.file))
+
+    def test_junction(self):
+        import _winapi
+        parent = self.dir / "real"
+        child = parent / "child"
+        child.mkdir(parents=True)
+        replay = child / self.file.name
+        self.file.rename(replay)
+        junction = self.dir / "via"
+        _winapi.CreateJunction(str(parent), str(junction))
+        try:
+            self.call("batch", junction, *PLAYER, "--format", "json", error=True)
+            for flag in ("--dry-run", "--apply"):
+                self.call("rename", junction / "child", *PLAYER, flag, error=True)
+            self.assertEqual(replay.read_bytes(), make())
+        finally:
+            junction.rmdir()
+
+    def test_json_edges(self):
+        for data in [make(statsJson=r'[{"SKIN":"\ud800"}]'), make(gameLength=2**64),
+                     make(lastKeyFrameId=-1), make(lastKeyFrameId="2"),
+                     make(statsJson='[{"TEAM":"100","TEAM":"200"}]'),
+                     make(statsJson='[{"unused":' + "[" * 160 + "]" * 160 + "}]"),
+                     make(footer=b'{"gameLength":1,"gameLength":2,"lastGameChunkId":1,'
+                                 b'"lastKeyFrameId":2,"statsJson":"[]"}')]:
+            self.file.write_bytes(data)
+            self.call("inspect", self.file, error=True)
+        self.file.write_bytes(make([PERSON | dict(SKIN='H"\n,Ω\\', TEAM_POSITION="A\rB",
+                                                 ITEM6=str(2**64-1))]))
+        row = json.loads(self.call("summary", self.file, *PLAYER))
+        self.assertEqual(row["items"][-1], 2**64-1)
+        raw = self.call("batch", self.dir, *PLAYER, "--format", "csv")
+        record, = csv.DictReader(io.StringIO(raw.decode(), newline=""))
+        self.assertEqual((record["champion"], record["role"]), ('H"\n,Ω\\', "A\rB"))
 
     def test_locked(self):
         import ctypes
@@ -241,5 +274,39 @@ class TestCLI(unittest.TestCase):
                          {f"QA-{i}_Hero_Loss_4k5d6a.rofl": make() for i in range(1, 17)})
 
 
+def verify_private(directory, source):
+    # Never surface captured output, arguments, fixture names or exception details.
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "bench"))
+    from prepare import prepare, require
+    from run import cases
+
+    manifest = json.loads((directory / "before.private.json").read_text(encoding="utf-8"))
+    require(prepare(directory, source) == manifest)
+    jobs = list(cases(EXE, directory, manifest))
+    for name, args, _, expected in jobs:
+        if name == "normalize":
+            continue
+        child = subprocess.run(args, capture_output=True, timeout=5)
+        require((child.returncode, child.stderr, child.stdout) == (0, b"", expected))
+    child = subprocess.run([EXE, "batch", directory, "--player", manifest["player"],
+                            "--format", "csv"], capture_output=True, timeout=5)
+    require(child.returncode == 0 and not child.stderr)
+    actual = list(csv.DictReader(io.StringIO(child.stdout.decode())))
+    require(len(actual) == 7)
+    for record, game in zip(actual, manifest["files"]):
+        row = game["row"].copy()
+        row.update({f"item{i}": n for i, n in enumerate(row.pop("items"))})
+        row.update(row.pop("objectives"))
+        require(record == {k: "" if v is None else str(v) for k, v in row.items()})
+    require(jobs == list(cases(EXE, directory, manifest)))
+    print("Verified oracle, file hashes, seven summaries, batch JSON and seven CSV rows")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:2] == ["--private"]:
+        try:
+            verify_private(*map(Path, sys.argv[2:]))
+        except Exception as exc:
+            sys.exit(f"Private check failed ({type(exc).__name__})")
+    else:
+        unittest.main()
