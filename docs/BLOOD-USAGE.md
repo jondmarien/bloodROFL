@@ -182,6 +182,7 @@ and take one file. They share these rules:
 | [`pings`](#pings) | v0.6.0 | 10 to 35 KB |
 | [`recalls`](#recalls) | v0.6.0 | 4 to 10 KB |
 | [`all`](#all-timelines) | v0.6.1 | 1.8 to 3.9 MB |
+| [`paths`](#paths) | v0.7.0 | 8 to 11 MB |
 
 ## Death timeline
 
@@ -396,17 +397,33 @@ It is not part of `all`. [The study](research/16.24-paths.md) has the fields and
 
 ## Match viewer
 
-The viewer is a program of its own in `viewer/`. It uses the same parser and the `ui` package of
-Blood, which the build script fetches once. Blood calls its Windows UI experimental.
+`rofl-viewer.exe` plays a 16.24 replay on a drawn map. It is in the release ZIP since v0.7.0, beside
+`rofl.exe`, and needs neither that program nor the game. It is not code signed either.
+
+### Open a replay
+
+Do one of these:
+
+- Double-click `rofl-viewer.exe`, press **Open replay** and choose a `.rofl` file.
+- Drag a `.rofl` file onto `rofl-viewer.exe` in Explorer.
+- Start it from PowerShell. `--at` starts at a time in the match, in seconds:
 
 ```powershell
-pwsh -File scripts/build-viewer.ps1 -Root E:\ROFL-X-Blood-work -Zstd $folderWithZstdLib
-E:\ROFL-X-Blood-work\viewer\rofl-viewer.exe 'QA-1.rofl'
+.\rofl-viewer.exe 'C:\Replays\QA-1.rofl'
+.\rofl-viewer.exe 'C:\Replays\QA-1.rofl' --at 900
 ```
 
-Without a file it starts with an Open button. It shows the builds and the kind of game that
-`objectives` supports. If a timeline such as health, wards or economy does not add up for a replay,
-it says so and shows the rest.
+The match starts to play at once. A console window opens beside the viewer when it is not started
+from a terminal. Leave it open, because closing it ends the viewer.
+
+It shows the builds and the kind of game that `objectives` supports. For any other replay it says
+`This replay cannot be shown` and why. If a timeline such as health, wards or economy does
+not add up for a replay, it says so and shows the rest.
+
+The viewer needs Windows 10 or later with Direct3D 12, and the same Visual C++ runtime as `rofl.exe`.
+It uses the `ui` package of Blood, whose Windows UI Blood calls experimental.
+
+### Controls
 
 | Where | What it shows | What you can do |
 |---|---|---|
@@ -414,11 +431,12 @@ it says so and shows the rest.
 | Teams | Level, kills / deaths / assists, CS, and health with shields, `recalling` or the time until the respawn | Click a champion for its items and gold |
 | Events | Every kill and objective, gray if still to come | Click one to go to ten seconds before it. The wheel holds the list until you click or seek |
 | Graph | Gold earned by blue less that of red. Above the line blue leads | Click or drag to go there |
+| Bar | The time and the length of the match | Play and pause, jump ten seconds, drag the slider, open another replay. `1x` doubles the speed with each click, up to 16x, and then starts again |
 | Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay |
 
 The events need a window at least 1,150 wide, and the graph one at least 700 high.
 
-What to know when reading it:
+### What to know when reading it
 
 - Gold and CS are known about once a minute, so the text says when the number is from.
 - An unfinished recall has no end in the file. Its ring stops when the champion walks, dies or starts
@@ -432,6 +450,15 @@ What to know when reading it:
   way, stop at its range or go on. Attacks and casts on oneself have no line. [The study](research/16.24-aim.md)
   has the evidence.
 - A champion can jump after a dash or teleport.
+
+### Build the viewer
+
+The script checks, lints, tests and builds it. It fetches the UI packages of Blood once.
+
+```powershell
+pwsh -File scripts/build-viewer.ps1 -Root E:\ROFL-X-Blood-work -Zstd $folderWithZstdLib
+E:\ROFL-X-Blood-work\viewer\rofl-viewer.exe 'QA-1.rofl'
+```
 
 ## Rename copies
 

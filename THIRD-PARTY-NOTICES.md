@@ -1,11 +1,12 @@
 # Third-party notices for the Blood executables
 
-`rofl.exe`, `rofl-bench.exe` and `transport-bench.exe`, built from `blood/`,
-contain code from the two projects below. Ship this file, [LICENSE](LICENSE)
+`rofl.exe`, `rofl-bench.exe` and `transport-bench.exe`, built from `blood/`, and
+`rofl-viewer.exe`, built from `viewer/`, contain code from the two projects below. Ship this file, [LICENSE](LICENSE)
 and [CREDITS.md](CREDITS.md) with any copy of them. This file does not cover
 the Rust crate, whose dependencies are listed in the credits.
 
-Microsoft's C runtime is loaded from the system and is not included.
+Microsoft's C runtime is loaded from the system and is not included. The viewer
+draws with the Direct3D and fonts of Windows and includes neither.
 
 ## Zstandard 1.5.7
 
@@ -48,7 +49,10 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Blood 0.0.28 runtime and standard library
 
-Compiled into every Blood executable. The toolchain's own
+Compiled into every Blood executable. `rofl-viewer.exe` also contains the UI
+packages of the same Blood release: `ui`, `ui.app`, `ui.desktop`, `ui.tokens` and
+the packages they use, all listed in `viewer/package.lock`. They come from the
+same repository under the same license. The toolchain's own
 `THIRD-PARTY-NOTICES.md` lists works its standard library derives from. Ship
 that file and `UNICODE-LICENSE.txt` from the same toolchain too, since which
 parts end up in an executable was not traced.
