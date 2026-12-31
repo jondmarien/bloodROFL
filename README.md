@@ -159,18 +159,19 @@ The [format research](docs/research/legacy-builds.md) and [16.24 notes](docs/res
 
 ## ⚡ Speed
 
-Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K:
+Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.3.0, and [every release is timed again](docs/benchmarks/releases.md):
 
 | Workload | Rust median | Blood median | Rust ÷ Blood | p95, Rust / Blood |
 |---|---:|---:|---:|---:|
-| One scoreboard | 9.07 ms | 8.09 ms | **1.12×** | 9.62 / 9.73 ms |
-| Seven scoreboards | 15.76 ms | 11.21 ms | **1.41×** | 17.81 / 12.92 ms |
-| Parsing only, seven footers in memory | 6.33 ms | 2.02 ms | **3.13×** | 7.19 / 2.23 ms |
-| Transport, batch A | 464.87 ms | 343.13 ms | **1.35×** | 523.44 / 503.02 ms |
-| Transport, batch B | 464.43 ms | 357.32 ms | **1.30×** | 517.09 / 373.59 ms |
+| One scoreboard | 8.67 ms | 8.25 ms | **1.05×** | 9.29 / 9.27 ms |
+| Seven scoreboards | 15.43 ms | 11.47 ms | **1.35×** | 16.58 / 12.68 ms |
+| Parsing only, seven footers in memory | 6.23 ms | 2.12 ms | **2.94×** | 6.59 / 2.27 ms |
+| Transport, batch A | 447.89 ms | 345.12 ms | **1.30×** | 487.15 / 377.34 ms |
+| Transport, batch B | 460.96 ms | 364.49 ms | **1.26×** | 499.81 / 387.92 ms |
 
-Every output was checked for correctness and no sample was dropped, including one unexplained Blood stall of 2.03 seconds. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages. The [full comparison](docs/benchmarks/after/README.md) has the memory figures, raw runs and method.
+One scoreboard is close to a tie. A full `deaths` or `vision` run on a 16.24 replay takes about 87 ms, with no Rust counterpart to compare.
 
+Every output was checked for correctness and no sample was dropped, including a few unexplained Blood stalls of up to 2.44 seconds. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
 ## 🚧 Limits
 
 - **Two timelines, one patch.** Deaths and champion vision on 16.24. No positions, wards, assists or objectives over time.
@@ -190,7 +191,7 @@ It will also never read a running game, unpack Riot's client or work around anti
 | The replay format, byte by byte | [ROFL_FORMAT.md](docs/ROFL_FORMAT.md) |
 | Patch-by-patch support | [COMPATIBILITY.md](docs/COMPATIBILITY.md) |
 | Format research | [16.24 deaths](docs/research/16.24-deaths.md) · [16.24 vision](docs/research/16.24-vision.md) · [16.24](docs/research/16.24.md) · [older builds](docs/research/legacy-builds.md) |
-| Benchmarks | [comparison](docs/benchmarks/after/README.md) · [Rust scoreboard baseline](docs/benchmarks/README.md) · [Rust transport baseline](docs/benchmarks/transport/README.md) |
+| Benchmarks | [by release](docs/benchmarks/releases.md) · [first comparison](docs/benchmarks/after/README.md) · [Rust scoreboard baseline](docs/benchmarks/README.md) · [Rust transport baseline](docs/benchmarks/transport/README.md) |
 
 To run the tests, use the build shell with `zstd.lib` set up and a built `rofl.exe`. The Python line needs only Python 3.11 or later and uses synthetic replays:
 
