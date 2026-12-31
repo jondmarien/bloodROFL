@@ -97,6 +97,7 @@ priv struct StatsReport {
     schemaVersion: u64 = 1
     format: u64 = 2
     version: str
+    durationMs: u64
     timeline: str = "unverified"
     players: Option<Vec<Course>> = .None
 }
@@ -129,7 +130,7 @@ priv fn course(s: Study, slot: u64, unit: u32, m: Metadata) -> Course fails { Fa
 // A game without a champion death leaves the champion ids unproved.
 priv fn stats(path: str) -> StatsReport needs { Win } fails { Fault } {
     let s = study(path, Events { want_snaps: true })?
-    let .Some(base) = s.base else { return StatsReport { version: s.version.clone() } }
+    let .Some(base) = s.base else { return StatsReport { version: s.version.clone(), durationMs: s.duration } }
     let all = entries(s.stats) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
         _ => ?,
@@ -139,5 +140,5 @@ priv fn stats(path: str) -> StatsReport needs { Win } fails { Fault } {
         let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: all[slot].clone() }
         players.push(course(s, slot, base + slot.to_u32(), m)?)
     }
-    StatsReport { version: s.version.clone(), timeline: "ok", players: .Some(move players) }
+    StatsReport { version: s.version.clone(), durationMs: s.duration, timeline: "ok", players: .Some(move players) }
 }
