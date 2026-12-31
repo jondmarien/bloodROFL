@@ -3,6 +3,7 @@ import csv
 import io
 import json
 from pathlib import Path
+from struct import pack
 import subprocess
 import sys
 import tempfile
@@ -24,13 +25,147 @@ ROW = dict(schemaVersion=1, matchId="QA-1", version=VERSION.decode(), durationMs
            metadata="ok", transport="notChecked", events="unsupported")
 
 
-def make(players=None, footer=None, **fields):
+def make(players=None, footer=None, records=b"", version=VERSION, **fields):
     obj = dict(gameLength=234, lastGameChunkId=1, lastKeyFrameId=2,
                statsJson=json.dumps([PERSON] if players is None else players))
     if footer is None:
         footer = json.dumps(obj | fields).encode()
-    return (b"RIOT\x02\x00" + bytes(8) + bytes([len(VERSION)]) + VERSION
-            + bytes(256) + footer + len(footer).to_bytes(4, "little"))
+    return (b"RIOT\x02\x00" + bytes(8) + bytes([len(version)]) + version
+            + records + bytes(256) + footer + len(footer).to_bytes(4, "little"))
+
+
+# One synthetic record per stream, as in real replays: 3 and 4 first, 4 raw.
+def frame(body):
+    # Single segment, two-byte content size, one raw last block. No codec needed.
+    n = len(body)
+    return b"\x28\xb5\x2f\xfd\x60" + pack("<H", n - 256) + (n << 3 | 1).to_bytes(3, "little") + body
+
+
+def block(time, clock=None, payload=b"xy"):
+    extra = b"" if clock is None else pack("<f", clock)
+    return b"\x01" + pack("<f", time) + extra + pack("<IHI", len(payload), 7, 9) + payload
+
+
+def record(counter, stream, body, lead, data=None):
+    data = frame(body) if data is None else data
+    return pack("<IIBII", counter, 0, stream, len(body), len(data)) + lead + data
+
+
+def raw(counter, body, lead):
+    return pack("<IIBII", counter, 0, 4, len(body), 0) + lead + body
+
+
+def layout(lead, clock):
+    c = [None, None] if not clock else [0, 20]
+    big = bytes(250)
+    step = b"\xf2\x05" + (pack("<f", 21.005) if clock else b"") + b"\x01\xffz"
+    return [record(1, 3, block(0, c[0], big), lead), raw(2, block(0, c[1]), lead),
+            record(3, 1, block(1, c[1] and 21, big) + step, lead),
+            record(1, 2, block(1, c[1] and 21, big), lead)]
+
+
+BUILDS = {b"16.18.817.5716": (b"", False), b"16.21.834.2754": (b"\x04", False),
+          b"16.24.845.1217": (b"\x04", True), VERSION: (b"\x04", True)}
+IDS = dict(lastGameChunkId=3, lastKeyFrameId=1)
+
+
+class TestTransport(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="synthetic Ω ")
+        self.addCleanup(folder.cleanup)
+        self.file = Path(folder.name) / "no-token.rofl"
+
+    def call(self, data, command="transport"):
+        self.file.write_bytes(data)
+        p = subprocess.run([EXE, command, self.file], capture_output=True, timeout=5)
+        self.assertNotIn(b"no-token", p.stderr + p.stdout)
+        self.assertEqual((p.returncode, bool(p.stdout), bool(p.stderr)),
+                         (1, False, True) if p.returncode else (0, True, False))
+        return p.stderr if p.returncode else json.loads(p.stdout)
+
+    def refuse(self, stage, records, **fields):
+        fields = IDS | fields
+        self.assertIn(b"stage=" + stage, self.call(make(records=records, **fields)))
+
+    def test_layouts(self):
+        for version, spec in BUILDS.items():
+            parts = layout(*spec)
+            # Four full blocks, one five-byte step block and five clocks if present.
+            size = 4 * 15 + 3 * 250 + 2 + 5 + (5 * 4 if spec[1] else 0)
+            expected = dict(schemaVersion=1, format=2, version=version.decode(), transport="ok",
+                            events="unsupported", counts=dict(
+                                chunks=4, frames=3, blocks=5, inflatedBytes=size, payloadBytes=753,
+                                streamChunks=[1, 1, 1, 1], streamBlocks=[2, 1, 1, 1]))
+            self.assertEqual(self.call(make(records=b"".join(parts), version=version, **IDS)), expected)
+            # The build alone selects the layout. A different one never falls back.
+            for other in BUILDS.values():
+                if other != spec:
+                    wrong = make(records=b"".join(layout(*other)), version=version, **IDS)
+                    self.assertIsInstance(self.call(wrong), bytes)
+
+    def test_unlisted_build(self):
+        for version in (b"16.19.820.1", b"16.24.846.9499", b"15.1.1.1"):
+            report = self.call(make(records=b"garbage", version=version))
+            self.assertEqual(report, dict(schemaVersion=1, format=2, version=version.decode(),
+                                          transport="unverified", events="unsupported", counts=None))
+
+    def test_record_damage(self):
+        parts = layout(b"\x04", True)
+        whole = b"".join(parts)
+        self.assertEqual(self.call(make(records=whole, **IDS))["transport"], "ok")
+        self.refuse(b"record", whole + b"\0")
+        self.refuse(b"record-total", b"")
+        self.refuse(b"record-total", whole, lastKeyFrameId=2)
+        self.refuse(b"record-total", whole, lastGameChunkId=4)
+        self.refuse(b"record-counter", parts[1] + parts[0] + parts[2] + parts[3])
+        self.refuse(b"record-counter", whole + parts[3])
+        first = parts[0]
+        for cut in range(len(first)):
+            self.assertIsInstance(self.call(make(records=first[:cut], lastGameChunkId=1, lastKeyFrameId=0)), bytes)
+        for at in range(18):
+            bad = bytearray(whole)
+            bad[at] ^= 0x41
+            result = self.call(make(records=bytes(bad), **IDS))
+            # The four slot bytes stay opaque. Every other header byte is checked.
+            self.assertIsInstance(result, dict if 4 <= at < 8 else bytes, at)
+        # A broken body never affects the scoreboard.
+        self.assertEqual(self.call(make(records=first[:9], **IDS), "inspect")["metadata"], "ok")
+
+    def test_frames(self):
+        body = block(0, 0, bytes(250))
+        good = frame(body)
+        checks = {b"frame": [good + b"\0", good + good, good[:-1], b""],
+                  b"descriptor": [b"\x50\x2a\x4d\x18" + good[4:], good[:4] + b"\x40" + good[5:],
+                                  good[:4] + b"\x64" + good[5:], good[:4]]}
+        for stage, frames in checks.items():
+            for data in frames:
+                if data:
+                    self.refuse(stage, record(1, 3, body, b"\x04", data))
+        head = pack("<IIBII", 1, 0, 3, len(body) + 1, len(good)) + b"\x04"
+        self.refuse(b"frame", head + good)
+        for size, stage in ((0, b"empty"), ((64 << 20) + 1, b"inflation"), (2**32 - 1, b"inflation")):
+            self.refuse(stage, pack("<IIBII", 1, 0, 3, size, len(good)) + b"\x04" + good)
+
+    def test_block_values(self):
+        def bad(stage, body):
+            self.refuse(stage, record(1, 3, body, b"\x04"))
+        big = bytes(250)
+        bad(b"clock-offset", block(1, 21, big) + block(2, 23))
+        bad(b"clock-range", block(1, 4096, big))
+        bad(b"block-time", block(2, 21, big) + block(1, 20))
+        bad(b"block-marker", b"\x04" + block(1, 21, big)[1:])
+        bad(b"block-marker", b"\x11" + block(1, 21, big)[1:])
+        bad(b"block-payload", block(1, 21, big)[:-1])
+        bad(b"block-header", block(1, 21, big) + b"\x01")
+        # Offsets that differ between chunks are normal, as in stream 3.
+        two = [record(i + 1, 1, block(1, clock, big), b"\x04") for i, clock in enumerate((1, 60))]
+        fields = dict(lastGameChunkId=2, lastKeyFrameId=0)
+        self.assertEqual(self.call(make(records=b"".join(two), **fields))["counts"]["blocks"], 2)
+
+    def test_usage(self):
+        for args in (["transport"], ["transport", self.file, "x"], ["transport", self.file]):
+            p = subprocess.run([EXE, *args], capture_output=True, timeout=5)
+            self.assertEqual((p.returncode, p.stdout), (1, b""))
 
 
 class TestCLI(unittest.TestCase):

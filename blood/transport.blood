@@ -1,7 +1,8 @@
 namespace replay
 
-// ROFL-X / Mowokuma legacy framing. All offsets are file-relative except
+// ROFL-X / Mowokuma framing with research adapters. All offsets are file-relative except
 // the block cursor, which is local to the current decoded record.
+@derive(Copy)
 priv struct Record {
     counter: u64
     tag: u8
@@ -11,14 +12,43 @@ priv struct Record {
     end: u64
 }
 
-priv fn record(header: [u8], at: u64, end: u64) -> Record fails { Fault } {
-    if header.len() < 17 || at > end || end - at < 17 { fail at_byte(.Length, "record", at) }
+// Two independent settings, selected by exact build only. Evidence for each
+// build: docs/research/legacy-builds.md. Never widen this to a version range.
+@derive(Copy)
+priv enum Mode {
+    Legacy,
+    Clock,
+}
+
+@derive(Copy)
+priv struct Adapter {
+    prefix: bool
+    mode: Mode
+}
+
+priv fn adapter(version: str) -> Adapter fails { Fault } {
+    match version {
+        "15.15.701.6241" | "15.18.710.2811" | "15.19.714.7225" | "15.19.715.1836" |
+        "15.23.728.3286" | "16.8.764.3737" | "16.13.791.5903" | "16.14.794.5912" |
+        "16.14.794.9266" | "16.18.817.5716" => Adapter { prefix: false, mode: .Legacy },
+        "16.21.834.2754" => Adapter { prefix: true, mode: .Legacy },
+        "16.24.845.1217" | "16.24.846.9498" => Adapter { prefix: true, mode: .Clock },
+        _ => fail problem(.Unsupported, "build"),
+    }
+}
+
+// The prefix is a byte after the header that neither length counts. Its
+// meaning is unknown and only the value 4 was ever seen.
+priv fn record(header: [u8], at: u64, end: u64, prefix: bool) -> Record fails { Fault } {
+    let size: u64 = if prefix { 18 } else { 17 }
+    if header.len() < size || at > end || end - at < size { fail at_byte(.Length, "record", at) }
     let tag = header[8]
     if tag < 1 || tag > 4 { fail at_byte(.Unsupported, "stream", at + 8) }
+    if prefix && header[17] != 4 { fail at_byte(.Unsupported, "prefix", at + 17) }
     let decoded = std.bytes.load_u32_le(header, 9).to_u64()
     let compressed = std.bytes.load_u32_le(header, 13).to_u64()
     let n = if compressed == 0 { decoded } else { compressed }
-    let start = at + 17
+    let start = at + size
     if n > end - start { fail at_byte(.Length, "body", start) }
     Record { counter: std.bytes.load_u32_le(header, 0).to_u64(), tag, decoded, compressed, start, end: start + n }
 }
@@ -44,12 +74,13 @@ priv fn inflate(body: [u8], n: u64, at: u64) -> Vec<u8> needs { Win } fails { Fa
     move out
 }
 
+@derive(Copy)
 priv struct BlockState {
     count: u64 = 0
     payload: u64 = 0
     packet: u16 = 0
     param: u32 = 0
-    time: f32 = 0.0
+    time: f64 = 0.0
 }
 
 @overflow(wrap)
@@ -57,24 +88,47 @@ priv fn param_step(previous: u32, delta: u8) -> u32 {
     if delta < 128 { previous + delta.to_u32() } else { previous - (256 - delta.to_u32()) }
 }
 
-priv fn blocks(body: [u8], at: u64) -> BlockState fails { Fault } {
+// All state starts again in every chunk, so the clock offset is never compared
+// between chunks or streams. Time is the last absolute value plus whole
+// milliseconds. An f32 running sum drifts by up to 45 ms.
+priv fn blocks(body: [u8], at: u64, mode: Mode) -> BlockState fails { Fault } {
     if body.is_empty() { fail at_byte(.Length, "blocks", at) }
+    let c: u64 = if mode is .Clock { 4 } else { 0 }
     let state = BlockState {}
+    let base: f64 = 0.0
+    let millis: u64 = 0
+    let offset: f64 = 0.0
     let pos: u64 = 0
     while pos < body.len() {
         let marker = body[pos]
+        let low = marker & 15
+        if low < 1 || low > 3 || (pos == 0 && marker != low) { fail at_byte(.Unsupported, "block-marker", at) }
         pos += 1
         let t: u64 = if (marker & 128) != 0 { 1 } else { 4 }
         let l: u64 = if (marker & 16) != 0 { 1 } else { 4 }
         let p: u64 = if (marker & 64) != 0 { 0 } else { 2 }
         let d: u64 = if (marker & 32) != 0 { 1 } else { 4 }
-        if t + l + p + d > body.len() - pos { fail at_byte(.Length, "block-header", at) }
+        if t + c + l + p + d > body.len() - pos { fail at_byte(.Length, "block-header", at) }
         if t == 1 {
-            state.time += body[pos].to_f32() * 0.001
+            millis += body[pos].to_u64()
         } else {
-            state.time = std.f32.from_bits(std.bytes.load_u32_le(body, pos))
+            base = std.f32.from_bits(std.bytes.load_u32_le(body, pos)).to_f64()
+            millis = 0
         }
         pos += t
+        let time = base + millis.to_f64() / 1000.0
+        // Written so that NaN fails too.
+        if !(time >= state.time && std.f64.is_finite(time)) { fail at_byte(.Unsupported, "block-time", at) }
+        state.time = time
+        if c != 0 {
+            let clock = std.f32.from_bits(std.bytes.load_u32_le(body, pos)).to_f64()
+            pos += c
+            // The 2 ms rule is only proven below 4,096 seconds. Refuse later
+            // clocks instead of guessing a wider tolerance.
+            if !(clock >= 0.0 && clock < 4096.0 && time < 4096.0) { fail at_byte(.Unsupported, "clock-range", at) }
+            if state.count == 0 { offset = clock - time }
+            if std.f64.abs(clock - time - offset) > 0.002 { fail at_byte(.Unsupported, "clock-offset", at) }
+        }
         let n = if l == 1 { body[pos].to_u64() } else { std.bytes.load_u32_le(body, pos).to_u64() }
         pos += l
         if p != 0 { state.packet = std.bytes.load_u16_le(body, pos) }
@@ -87,4 +141,74 @@ priv fn blocks(body: [u8], at: u64) -> BlockState fails { Fault } {
         state.payload += n
     }
     state
+}
+
+// Stream arrays hold streams 1 to 4 in order.
+@derive(std.Json)
+priv struct Counts {
+    chunks: u64 = 0
+    frames: u64 = 0
+    blocks: u64 = 0
+    inflatedBytes: u64 = 0
+    payloadBytes: u64 = 0
+    streamChunks: Vec<u64>
+    streamBlocks: Vec<u64>
+}
+
+@derive(std.Json)
+priv struct TransportReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    transport: str
+    events: str = "unsupported"
+    counts: Option<Counts>
+}
+
+priv fn walk(h: u64, f: Footer, m: Metadata, a: Adapter) -> Counts needs { Win } fails { Fault } {
+    let at = 15 + f.version.len()
+    let end = f.at - 256
+    let counts = Counts { streamChunks: Vec.filled(4, 0), streamBlocks: Vec.filled(4, 0) }
+    while at < end {
+        if counts.chunks >= 65536 { fail at_byte(.Limit, "records", at) }
+        let r = record(read_at(h, end, at, std.num.min(18, end - at))?, at, end, a.prefix)?
+        let stream = r.tag.to_u64() - 1
+        counts.chunks += 1
+        counts.streamChunks[stream] += 1
+        // Stream 2 has its own counter. The others share one. Both start at 1.
+        let keyframes = counts.streamChunks[1]
+        if r.counter != (if r.tag == 2 { keyframes } else { counts.chunks - keyframes }) {
+            fail at_byte(.Conflict, "record-counter", at)
+        }
+        counts.inflatedBytes = reserve_chunk(counts.inflatedBytes, r.decoded, at)?
+        let raw = read_at(h, end, r.start, r.end - r.start)?
+        let state = if r.compressed == 0 {
+            blocks(raw, r.start, a.mode)?
+        } else {
+            counts.frames += 1
+            blocks(inflate(raw, r.decoded, r.start)?, r.start, a.mode)?
+        }
+        counts.blocks += state.count
+        counts.streamBlocks[stream] += state.count
+        counts.payloadBytes += state.payload
+        at = r.end
+    }
+    let keyframes = counts.streamChunks[1]
+    if keyframes != m.keyframes || counts.chunks - keyframes != m.chunks { fail problem(.Conflict, "record-total") }
+    counts
+}
+
+// A build outside the allowlist is reported, never walked. A listed build
+// that breaks any rule fails the whole command without partial counts.
+priv fn transport(path: str) -> TransportReport needs { Win } fails { Fault } {
+    let h = open_file(path, false, false)?
+    defer close_file(h)
+    let f = load(h, "")?
+    let m = parse(f, Selector { name: "", tag: "" })?
+    let .Ok(a) = try adapter(f.version) else {
+        return TransportReport { version: f.version.clone(), transport: "unverified", counts: .None }
+    }
+    if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
+    let counts = walk(h, f, m, a)?
+    TransportReport { version: f.version.clone(), transport: "ok", counts: .Some(move counts) }
 }

@@ -1,7 +1,8 @@
 namespace replay
 
-// Frozen benchmark only. Production reads record by record, validates
-// metadata counters, and walks all streams using an exact build allowlist.
+// Frozen benchmark only, see docs/benchmarks/transport/contract.md. Production
+// reads record by record, validates metadata counters, and walks all streams
+// using an exact build allowlist. Do not share its block rules with this file.
 @derive(std.Json)
 priv struct LegacyCounts {
     fileBytes: u64
@@ -16,6 +17,7 @@ priv struct LegacyCounts {
     payloadBytes: u64 = 0
 }
 
+@derive(Copy)
 priv struct Intervals {
     inflation: u64 = 0
     framing: u64 = 0
@@ -33,6 +35,47 @@ priv fn read_whole(path: str) -> Vec<u8> needs { Win } fails { Fault } {
     move bytes
 }
 
+@derive(Copy)
+priv struct FrozenState {
+    count: u64 = 0
+    payload: u64 = 0
+    packet: u16 = 0
+    param: u32 = 0
+    time: f32 = 0.0
+}
+
+priv fn frozen_blocks(body: [u8], at: u64) -> FrozenState fails { Fault } {
+    if body.is_empty() { fail at_byte(.Length, "blocks", at) }
+    let state = FrozenState {}
+    let pos: u64 = 0
+    while pos < body.len() {
+        let marker = body[pos]
+        pos += 1
+        let t: u64 = if (marker & 128) != 0 { 1 } else { 4 }
+        let l: u64 = if (marker & 16) != 0 { 1 } else { 4 }
+        let p: u64 = if (marker & 64) != 0 { 0 } else { 2 }
+        let d: u64 = if (marker & 32) != 0 { 1 } else { 4 }
+        if t + l + p + d > body.len() - pos { fail at_byte(.Length, "block-header", at) }
+        if t == 1 {
+            state.time += body[pos].to_f32() * 0.001
+        } else {
+            state.time = std.f32.from_bits(std.bytes.load_u32_le(body, pos))
+        }
+        pos += t
+        let n = if l == 1 { body[pos].to_u64() } else { std.bytes.load_u32_le(body, pos).to_u64() }
+        pos += l
+        if p != 0 { state.packet = std.bytes.load_u16_le(body, pos) }
+        pos += p
+        state.param = if d == 1 { param_step(state.param, body[pos]) } else { std.bytes.load_u32_le(body, pos) }
+        pos += d
+        if n > body.len() - pos { fail at_byte(.Length, "block-payload", at) }
+        pos += n
+        state.count += 1
+        state.payload += n
+    }
+    state
+}
+
 priv fn legacy_counts(file: [u8], mut timers: Intervals) -> LegacyCounts needs { Win, std.sys.Clock } fails { Fault } {
     if file.len() < 276 || file.len() > 268435456 { fail problem(.Limit, "file") }
     if std.bytes.load_u32_le(file, 0) != 0x544f4952 { fail problem(.Magic, "header") }
@@ -45,7 +88,7 @@ priv fn legacy_counts(file: [u8], mut timers: Intervals) -> LegacyCounts needs {
     let counts = LegacyCounts { fileBytes: file.len() }
     while pos < end {
         if counts.chunks >= 65536 { fail problem(.Limit, "records") }
-        let r = record(file[pos..end], pos, end)?
+        let r = record(file[pos..end], pos, end, false)?
         counts.chunks += 1
         if r.tag == 1 {
             counts.gameChunks += 1
@@ -56,7 +99,7 @@ priv fn legacy_counts(file: [u8], mut timers: Intervals) -> LegacyCounts needs {
             let body = inflate(file[r.start..r.end], r.decoded, r.start)?
             timers.inflation += std.sys.Clock.now() - start
             let framing = std.sys.Clock.now()
-            let state = blocks(body, r.start)?
+            let state = frozen_blocks(body, r.start)?
             counts.blocks += state.count
             counts.payloadBytes += state.payload
             timers.framing += std.sys.Clock.now() - framing

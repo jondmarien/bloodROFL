@@ -14,14 +14,18 @@ priv struct Selector {
 
 priv struct Metadata {
     duration: u64
+    chunks: u64
+    keyframes: u64
     count: u64
     fields: Map<str, str>
 }
 
-priv fn outer(bytes: [u8], base: u64) -> (u64, str) fails { Fault, std.json.Bad } {
+priv fn outer(bytes: [u8], base: u64) -> (u64, u64, u64, str) fails { Fault, std.json.Bad } {
     let input = std.json.Pull.with_surrogates(bytes, .Reject)
     input.enter_object()?
     let duration: u64 = 0
+    let chunks: u64 = 0
+    let keyframes: u64 = 0
     let stats = ""
     let seen: std.Set<str> = std.Set.new()
     loop {
@@ -33,7 +37,7 @@ priv fn outer(bytes: [u8], base: u64) -> (u64, str) fails { Fault, std.json.Bad 
                 stats = input.read_str()?
             } else {
                 let n = input.read_u64()?
-                if key == "gameLength" { duration = n }
+                if key == "gameLength" { duration = n } else if key == "lastGameChunkId" { chunks = n } else { keyframes = n }
             }
         } else {
             input.skip_value()?
@@ -41,7 +45,7 @@ priv fn outer(bytes: [u8], base: u64) -> (u64, str) fails { Fault, std.json.Bad 
     }
     if !input.at_end() { fail at_byte(.OuterJson, "trailing", base + input.offset()) }
     if seen.len() != 4 { fail problem(.Field, "footer") }
-    (duration, stats)
+    (duration, chunks, keyframes, stats)
 }
 
 // Only retain known keys. Bound the map independently of the input object size.
@@ -59,7 +63,7 @@ priv fn used(key: str) -> bool {
     }
 }
 
-priv fn players(stats: str, selector: Selector, duration: u64) -> Metadata fails { Fault, std.json.Bad } {
+priv fn players(stats: str, selector: Selector, duration: u64, chunks: u64, keyframes: u64) -> Metadata fails { Fault, std.json.Bad } {
     let input = std.json.Pull.with_surrogates(stats, .Reject)
     input.enter_array()?
     let count: u64 = 0
@@ -94,18 +98,18 @@ priv fn players(stats: str, selector: Selector, duration: u64) -> Metadata fails
     }
     if !input.at_end() { fail at_byte(.InnerJson, "stats", input.offset()) }
     if !selector.name.is_empty() && hit.len() == 0 { fail problem(.MissingPlayer, "selector") }
-    Metadata { duration, count, fields: move hit }
+    Metadata { duration, chunks, keyframes, count, fields: move hit }
 }
 
 priv fn parse(f: Footer, selector: Selector) -> Metadata fails { Fault } {
     std.bytes.validate_utf8(f.bytes) catch {
         std.Malformed { at } => fail at_byte(.Utf8, "footer", f.at + at),
     }
-    let (duration, stats) = outer(f.bytes, f.at) catch {
+    let (duration, chunks, keyframes, stats) = outer(f.bytes, f.at) catch {
         std.json.Bad { at, .. } => fail at_byte(.OuterJson, "footer", f.at + at),
         _ => ?,
     }
-    players(stats, selector, duration) catch {
+    players(stats, selector, duration, chunks, keyframes) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
         _ => ?,
     }
