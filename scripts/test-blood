@@ -664,6 +664,16 @@ class TestEconomy(Feed):
                     report = self.economy((5, 0, BUY, buy(1036, a, 350)), (6, 0, SWAP, swap(a, b)), finals={0: {b: 1036}})
                     self.assertEqual(report["players"][0]["items"][1], self.step(6000, "swapped", a, to=b))
 
+    def test_one_instant(self):
+        # A slot filled and emptied at once ends empty. With a purchase, packet 417 is no undo.
+        ward = [(5, 0, BUY, buy(1036, 0, 350)), (9, 0, BUY, buy(2055, 3, 75)), (9, 0, REMOVE, remove(3)), (9, 0, UNDO, b"?")]
+        items = self.economy(*ward, finals={0: {0: 1036}})["players"][0]["items"]
+        self.assertEqual([(e["event"], e["slot"], e["item"]) for e in items], [("bought", 0, 1036), ("bought", 3, 2055), ("removed", 3, 2055)])
+        # The part of a recipe leaves the slot that the new item takes, once.
+        both = [(5, 0, BUY, buy(1036, 0, 350)), (9, 0, BUY, buy(6672, 0, 3000)), (9, 0, REMOVE, remove(0)), (9, 0, REMOVE, remove(0))]
+        items = self.economy(*both)["players"][0]["items"]
+        self.assertEqual([(e["event"], e["item"]) for e in items[1:]], [("removed", 1036), ("bought", 6672), ("removed", 6672)])
+
     def test_other_roster(self):
         # The mode with these ids has items that need a third byte.
         shop = [(1, 4, BUY, buy(220013, 6)), (2, 4, BUY, buy(1036, 0, 350, extra=b"\x8c")), (3, 4, REMOVE, remove(0))]
