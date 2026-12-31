@@ -1,0 +1,204 @@
+namespace replay
+
+// Running score, assists and respawns on 16.24, from packets 958 and 111. How the
+// packing, the tables and the order were proved: docs/research/16.24-score.md
+// Never extend this to another build without the same evidence.
+
+// Hidden bytes of the totals from 3 up, as far as they were ever seen.
+priv const KILL_BYTES: [u8; 32] = [
+    0x9e, 0xc6, 0xd6, 0xce, 0xde, 0x36, 0xa6, 0x3e, 0xae, 0x76, 0xe6, 0x7e, 0xee, 0x8b, 0x9b, 0x87,
+    0x97, 0xcb, 0xdb, 0xc7, 0xd7, 0x3b, 0xab, 0x37, 0xa7, 0x7b, 0xeb, 0x77, 0xe7, 0x46, 0x56, 0x4e,
+]
+priv const DEATH_BYTES: [u8; 16] = [
+    0x96, 0xe3, 0x3c, 0x69, 0x4c, 0xb2, 0x60, 0xb9, 0x4e, 0x18, 0x04, 0x8d, 0x42, 0xa0, 0x81, 0xfe,
+]
+priv const ASSIST_BYTES: [u8; 49] = [
+    0x46, 0x39, 0x84, 0x73, 0x31, 0x0e, 0xcf, 0x61, 0x3f, 0x77, 0x1f, 0x4c, 0xfb, 0x5d, 0x57, 0xd8,
+    0xc1, 0xda, 0x69, 0xea, 0xe8, 0xf7, 0x1c, 0x92, 0x72, 0xd3, 0x3a, 0xe6, 0x01, 0x08, 0x36, 0xf5,
+    0x5e, 0x7c, 0xdf, 0xeb, 0x60, 0x58, 0x98, 0x6c, 0xf1, 0xc6, 0x4f, 0xdd, 0x23, 0x22, 0xd5, 0x14,
+    0x8b,
+]
+
+// Most updates and respawns seen in one replay: 672.
+priv const MAX_UPDATES: u64 = 16384
+
+// The lowest and highest total a payload allows. They differ only for a byte that
+// was never seen, which must stand for more than any total that was.
+@derive(Copy)
+priv struct Total {
+    low: u64
+    high: u64
+}
+
+@derive(Copy)
+priv struct Update {
+    time: f64
+    param: u32
+    respawn: bool
+    kills: Total
+    deaths: Total
+    assists: Total
+}
+
+priv fn exactly(n: u64) -> Total {
+    Total { low: n, high: n }
+}
+
+// Three bits hold 0, 1 or 2, each by one code. Any other code means that the total
+// follows as a byte, in the order kills, deaths, assists.
+priv fn total(code: u8, zero: u8, one: u8, two: u8, table: [u8], payload: [u8], mut next: u64, at: u64) -> Total fails { Fault } {
+    if code == zero { return exactly(0) }
+    if code == one { return exactly(1) }
+    if code == two { return exactly(2) }
+    if next >= payload.len() { fail at_byte(.Unsupported, "score", at) }
+    let byte = payload[next]
+    next += 1
+    for i in 0..table.len() {
+        if table[i] == byte { return exactly(i + 3) }
+    }
+    Total { low: table.len() + 3, high: std.u64.MAX }
+}
+
+priv fn keep_update(mut updates: Vec<Update>, time: f64, packet: u16, param: u32, payload: [u8], at: u64) fails { Fault } {
+    if (packet != 958 && packet != 111) || roster_base(param) is .None { return }
+    if updates.len() >= MAX_UPDATES { fail problem(.Limit, "score") }
+    let none = exactly(0)
+    if packet == 111 {
+        updates.push(Update { time, param, respawn: true, kills: none, deaths: none, assists: none })
+        return
+    }
+    // The top seven bits were the same in every payload studied.
+    if payload.len() < 2 || payload[1] >> 1 != 60 { fail at_byte(.Unsupported, "score", at) }
+    let next: u64 = 2
+    let first = payload[0]
+    let kills = total((first >> 6) | ((payload[1] & 1) << 2), 2, 6, 1, KILL_BYTES, payload, mut next, at)?
+    let deaths = total((first >> 3) & 7, 5, 3, 6, DEATH_BYTES, payload, mut next, at)?
+    let assists = total(first & 7, 0, 5, 6, ASSIST_BYTES, payload, mut next, at)?
+    if next != payload.len() { fail at_byte(.Unsupported, "score", at) }
+    updates.push(Update { time, param, respawn: false, kills, deaths, assists })
+}
+
+@derive(std.Json)
+priv struct Scorer {
+    slot: u64
+    champion: str
+    team: u64
+    kills: u64 = 0
+    deaths: u64 = 0
+    assists: u64 = 0
+    score: Vec<Vec<u64>> = []
+}
+
+@derive(std.Json)
+priv struct Kill {
+    timeMs: u64
+    victim: u64
+    killer: Option<u64> = .None
+    assists: Vec<u64> = []
+    respawnMs: Option<u64> = .None
+}
+
+@derive(std.Json)
+priv struct ScoreReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Scorer>> = .None
+    kills: Option<Vec<Kill>> = .None
+}
+
+priv fn allows(t: Total, n: u64) -> bool {
+    n >= t.low && n <= t.high
+}
+
+priv fn matches(u: Update, kills: u64, deaths: u64, assists: u64) -> bool {
+    allows(u.kills, kills) && allows(u.deaths, deaths) && allows(u.assists, assists)
+}
+
+// Each update raises one of the three totals by one. At every death the victim is
+// updated first, then the assists, then the killer. A champion respawns once after
+// each death, or not at all if the game ends first. `gone` gets the seconds each
+// player spent dead, without an unfinished death.
+priv fn kill_feed(s: Study, base: u32, mut people: Vec<Scorer>, mut gone: Vec<f64>) -> Vec<Kill> fails { Fault } {
+    let feed: Vec<Kill> = []
+    let fell: Vec<Option<u64>> = Vec.filled(10, .None)
+    let start: Vec<f64> = Vec.filled(10, 0.0)
+    for u in s.events.updates {
+        if u.param < base || u.param - base > 9 { fail problem(.Conflict, "score-champion") }
+        let slot = (u.param - base).to_u64()
+        let now = to_ms(u.time)
+        if u.respawn {
+            let .Some(i) = fell[slot] else { fail problem(.Conflict, "respawn-order") }
+            feed[i].respawnMs = .Some(now)
+            gone[slot] += u.time - start[slot]
+            fell[slot] = .None
+            continue
+        }
+        let (k, d, a) = (people[slot].kills, people[slot].deaths, people[slot].assists)
+        let kill = matches(u, k + 1, d, a)
+        let death = matches(u, k, d + 1, a)
+        let assist = matches(u, k, d, a + 1)
+        // Two can only fit if both bytes are new. The order then tells too little.
+        if (kill && (death || assist)) || (death && assist) || !(kill || death || assist) {
+            fail problem(.Conflict, "score-step")
+        }
+        if death {
+            let n = feed.len()
+            if n >= s.falls.len() || s.falls[n].victim != slot || s.falls[n].timeMs != now { fail problem(.Conflict, "score-kill") }
+            if fell[slot] is .Some(_) { fail problem(.Conflict, "respawn-order") }
+            fell[slot] = .Some(n)
+            start[slot] = u.time
+            feed.push(Kill { timeMs: now, victim: slot })
+            people[slot].deaths += 1
+        } else {
+            if feed.is_empty() { fail problem(.Conflict, "score-kill") }
+            let last = feed.len() - 1
+            if feed[last].timeMs != now || feed[last].killer is .Some(_) { fail problem(.Conflict, "score-kill") }
+            if people[slot].team == people[feed[last].victim].team { fail problem(.Conflict, "score-team") }
+            if kill {
+                feed[last].killer = .Some(slot)
+                people[slot].kills += 1
+            } else {
+                feed[last].assists.push(slot)
+                people[slot].assists += 1
+            }
+        }
+        people[slot].score.push([now, people[slot].kills, people[slot].deaths, people[slot].assists])
+    }
+    if feed.len() != s.falls.len() { fail problem(.Conflict, "score-kill") }
+    // The death packet names the killer on its own, apart from a rare one it leaves out.
+    for i in 0..feed.len() {
+        if s.falls[i].killer is .Some(k) && feed[i].killer != .Some(k) { fail problem(.Conflict, "score-killer") }
+    }
+    move feed
+}
+
+// The scoreboard has the final totals and the whole seconds each player spent dead.
+priv fn check_score(stats: str, people: Vec<Scorer>, gone: Vec<f64>) fails { Fault, std.json.Bad } {
+    let slot: u64 = 0
+    for fields in entries(stats)? {
+        let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() }
+        let p = people[slot]
+        if p.kills != number(m, "CHAMPIONS_KILLED")? || p.deaths != number(m, "NUM_DEATHS")? || p.assists != number(m, "ASSISTS")? {
+            fail problem(.Conflict, "score-count")
+        }
+        let over = gone[slot] - number(m, "TOTAL_TIME_SPENT_DEAD")?.to_f64()
+        if !(over > -0.01 && over < 1.01) { fail problem(.Conflict, "respawn-time") }
+        slot += 1
+    }
+}
+
+priv fn running_score(path: str) -> ScoreReport needs { Win } fails { Fault } {
+    let s = study(path, Events { want_marks: true, want_score: true })?
+    let .Some(base) = s.base else { return ScoreReport { version: s.version.clone() } }
+    let people: Vec<Scorer> = []
+    for p in s.people { people.push(Scorer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
+    let gone: Vec<f64> = Vec.filled(10, 0.0)
+    let feed = kill_feed(s, base, mut people, mut gone)?
+    check_score(s.stats, people, gone) catch {
+        std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
+        _ => ?,
+    }
+    ScoreReport { version: s.version.clone(), timeline: "ok", players: .Some(move people), kills: .Some(move feed) }
+}

@@ -217,7 +217,7 @@ class Feed(unittest.TestCase):
 
     # Each death is (seconds, victim, killer) with None for no champion.
     def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10,
-             sights=(), moves=(), spawns=(), extra=None):
+             sights=(), moves=(), spawns=(), blocks=(), extra=None):
         events = [(time, 666, 0, payload) for time, payload in moves]
         events += [(time, 1248, 0x40000500, payload) for time, payload in spawns]
         for time, victim, killer in deaths:
@@ -228,6 +228,8 @@ class Feed(unittest.TestCase):
         # Each sight is (seconds, slot, opens) and an optional payload.
         for time, slot, opens, *code in sights:
             events.append((time, 494 if opens else 1160, base + slot, code[0] if code else SEEN_BY[slot < 5]))
+        # Any other packet of a champion is (seconds, packet, slot, payload).
+        events += [(time, packet, base + slot, payload) for time, packet, slot, payload in blocks]
         body = b"\x01" + pack("<ffIHI", 0, 20, 250, 7, 9) + bytes(250)
         for time, packet, param, payload in sorted(events, key=lambda e: e[0]):
             body += b"\x01" + pack("<ffIHI", time, time + 20, len(payload), packet, param) + payload
@@ -303,7 +305,8 @@ class TestDeaths(Feed):
         for args in (["deaths"], ["deaths", self.file, "x"], ["deaths", self.file],
                      ["vision"], ["vision", self.file, "x"], ["vision", self.file],
                      ["positions"], ["positions", self.file, "x"], ["positions", self.file],
-                     ["wards"], ["wards", self.file, "x"], ["wards", self.file]):
+                     ["wards"], ["wards", self.file, "x"], ["wards", self.file],
+                     ["score"], ["score", self.file, "x"], ["score", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
@@ -520,6 +523,115 @@ class TestWards(Feed):
             report = self.call(deaths, **fields)
             self.assertEqual((report["timeline"], report["players"], report["wards"]), ("unverified", None, None))
 
+
+# Hidden bytes of the running totals from 3 up: kills, deaths, assists. Evidence: docs/research/16.24-score.md
+TOTALS = [bytes.fromhex(h) for h in (
+    "9ec6d6cede36a63eae76e67eee8b9b8797cbdbc7d73bab37a77beb77e746564e",
+    "96e33c694cb260b94e18048d42a081fe",
+    "46398473310ecf613f771f4cfb5d57d8c1da69eae8f71c9272d33ae6010836f55e7cdfeb6058986cf1c64fdd2322d5148b")]
+CODES = [(2, 6, 1), (5, 3, 6), (0, 5, 6)]
+
+
+def tally(*totals, unseen=b"\x00", pick=0, high=60):
+    """Kills, deaths and assists as packet 958 writes them. `pick` is one of the codes for a byte."""
+    head, extra = high, b""
+    for n, small, table in zip(totals, CODES, TOTALS):
+        head = head << 3 | (small[n] if n < 3 else [c for c in range(8) if c not in small][pick])
+        if n > 2:
+            extra += table[n - 3:n - 2] or unseen
+    return pack("<H", head) + extra
+
+
+class TestScore(Feed):
+    COMMAND = "score"
+
+    # Each kill is (seconds, victim, killer, assists, respawn), the last two updates in that order.
+    KILLS = [(61.5, 0, 5, [6, 7], 71.5), (61.5, 5, 0, [], 72), (80.25, 4, None, [], 90), (90, 1, 9, [5], None)]
+
+    def score(self, kills, change=lambda blocks: blocks, /, dead=None, pick=0, killers=None, **fields):
+        run, blocks, gone = [[0, 0, 0] for _ in range(10)], [], [0.0] * 10
+        for time, victim, killer, assists, back in kills:
+            for field, slots in ((1, [victim]), (2, assists), (0, [] if killer is None else [killer])):
+                for slot in slots:
+                    run[slot][field] += 1
+                    blocks.append((time, 958, slot, tally(*run[slot], pick=pick)))
+            if back is not None:
+                blocks.append((back, 111, victim, bytes(9)))
+                gone[victim] += back - time
+        self.run_ = run
+        extra = [dict(ASSISTS=str(run[i][2]), TOTAL_TIME_SPENT_DEAD=str((dead or {}).get(i, int(gone[i])))) for i in range(10)]
+        extra = fields.pop("extra", extra)
+        return self.call([(t, v, k) for t, v, k, *_ in kills] if killers is None else killers, blocks=change(blocks), extra=extra, **fields)
+
+    def test_feed(self):
+        for base in KILLERS:
+            for version in (VERSION, b"16.24.845.1217"):
+                for pick in range(5):
+                    report = self.score(self.KILLS, base=base, version=version, pick=pick)
+                    steps = {0: [[61500, 0, 1, 0], [61500, 1, 1, 0]], 1: [[90000, 0, 1, 0]], 4: [[80250, 0, 1, 0]],
+                             5: [[61500, 1, 0, 0], [61500, 1, 1, 0], [90000, 1, 1, 1]], 6: [[61500, 0, 0, 1]],
+                             7: [[61500, 0, 0, 1]], 9: [[90000, 1, 0, 0]]}
+                    self.assertEqual(report, dict(
+                        schemaVersion=1, format=2, version=version.decode(), timeline="ok",
+                        players=[dict(slot=i, champion=f"Hero{i}", team=100 if i < 5 else 200, kills=k, deaths=d, assists=a,
+                                      score=steps.get(i, [])) for i, (k, d, a) in enumerate(self.run_)],
+                        kills=[dict(timeMs=round(t * 1000), victim=v, killer=k, assists=a, respawnMs=r and round(r * 1000))
+                               for t, v, k, a, r in self.KILLS]))
+
+    def test_large_totals(self):
+        # One victim, one killer and one assist, far past the last byte ever seen.
+        kills = [(60 + 10 * i, 0, 5, [6], 65 + 10 * i) for i in range(60)]
+        report = self.score(kills)
+        self.assertEqual([p["score"][-1] for p in report["players"] if p["score"]], [[650000, 0, 60, 0], [650000, 60, 0, 0], [650000, 0, 0, 60]])
+        self.assertEqual({(k["killer"], *k["assists"]) for k in report["kills"]}, {(5, 6)})
+
+    def test_named_by_the_score_alone(self):
+        # Packet 197 names no champion for some kills that the score credits.
+        killers = [(61, 0, None)]
+        report = self.score([(61, 0, 5, [], None)], killers=killers, kills={5: 1})
+        self.assertEqual(report["kills"][0]["killer"], 5)
+
+    def test_unverified(self):
+        for kills, fields in ((self.KILLS, dict(version=b"16.24.846.9499")), ([], {})):
+            report = self.score(kills, **fields)
+            self.assertEqual((report["timeline"], report["players"], report["kills"]), ("unverified", None, None))
+
+    def test_refusals(self):
+        def refuse(stage, change=lambda blocks: blocks, kills=self.KILLS, **fields):
+            result = self.score(kills, change, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"stage=" + stage, result)
+        def swap(i, payload):
+            return lambda b: [*b[:i], (*b[i][:3], payload), *b[i + 1:]]
+        whole = tally(0, 1, 0)
+        for payload in (b"", whole[:1], whole + b"\0", tally(3, 1, 0)[:2], tally(0, 1, 0, high=61)):
+            refuse(b"score", swap(0, payload))
+        refuse(b"score-step", swap(0, tally(0, 2, 0)))
+        refuse(b"score-step", swap(0, tally(0, 0, 0)))
+        refuse(b"score-step", swap(0, tally(1, 1, 0)))
+        refuse(b"score-step", swap(0, tally(0, 3, 0)))
+        refuse(b"score-kill", swap(0, tally(0, 0, 1)))
+        refuse(b"score-kill", lambda b: b[1:])
+        refuse(b"score-kill", lambda b: [b[0], b[3], b[1], b[2], *b[4:]])  # Nothing follows the killer.
+        refuse(b"score-kill", lambda b: [(60, *b[0][1:]), *b[1:]])
+        refuse(b"score-kill", lambda b: [])
+        refuse(b"score-killer", lambda b: [x for x in b if x[1:3] != (958, 9)])
+        refuse(b"score-killer", kills=[(61, 0, 5, [], None)], killers=[(61, 0, 6)])
+        refuse(b"score-team", kills=[(61, 0, 5, [1], None)])
+        refuse(b"score-count", extra=[dict(ASSISTS="0", TOTAL_TIME_SPENT_DEAD=n) for n in ("10", "0", "0", "0", "9", "10", "0", "0", "0", "0")])
+        refuse(b"respawn-order", lambda b: b + [(95, 111, 4, bytes(9))])
+        refuse(b"respawn-order", lambda b: b + [(1, 111, 4, bytes(9))])
+        refuse(b"respawn-order", kills=[(61, 0, 5, [], None), (90, 0, 5, [], None)])
+        refuse(b"respawn-time", dead={0: 12})
+        refuse(b"respawn-time", dead={0: 8})
+        refuse(b"scoreboard", extra=[dict(ASSISTS="")] * 10)
+
+    def test_other_objects(self):
+        # Only champions count. Other commands never look at these packets.
+        junk = [(5, 958, 40, b"junk"), (5, 111, 40, b"junk")]
+        self.assertEqual(self.score(self.KILLS, lambda b: b + junk)["timeline"], "ok")
+        self.COMMAND = "deaths"
+        self.assertEqual(self.score(self.KILLS, lambda b: [(5, 958, 0, b"")])["timeline"], "ok")
 
 class TestLinkage(unittest.TestCase):
     def test_imports(self):
