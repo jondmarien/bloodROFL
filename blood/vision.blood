@@ -56,7 +56,7 @@ priv fn watch(s: Study, slot: u64, base: u32) -> Watched fails { Fault } {
 
 // A game without a champion death leaves the champion ids unproved.
 priv fn vision(path: str) -> VisionReport needs { Win } fails { Fault } {
-    let s = study(path)?
+    let s = study(path, false)?
     let .Some(base) = s.base else { return VisionReport { version: s.version.clone() } }
     let players: Vec<Watched> = []
     for slot in 0..10 { players.push(watch(s, slot, base)?) }

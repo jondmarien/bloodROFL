@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-COMMANDS = ("inspect", "transport", "deaths", "vision")
+COMMANDS = ("inspect", "transport", "deaths", "vision", "positions")
 ROUNDS = 5
 
 

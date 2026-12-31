@@ -217,8 +217,8 @@ class Feed(unittest.TestCase):
 
     # Each death is (seconds, victim, killer) with None for no champion.
     def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10,
-             sights=()):
-        events = []
+             sights=(), moves=()):
+        events = [(time, 666, 0, payload) for time, payload in moves]
         for time, victim, killer in deaths:
             end = tail or (b"\x5e\x1a" if killer is None else KILLERS[base][killer:killer+1]
                            + (b"\x10" if base == 0x40000151 else b""))
@@ -300,7 +300,8 @@ class TestDeaths(Feed):
 
     def test_usage(self):
         for args in (["deaths"], ["deaths", self.file, "x"], ["deaths", self.file],
-                     ["vision"], ["vision", self.file, "x"], ["vision", self.file]):
+                     ["vision"], ["vision", self.file, "x"], ["vision", self.file],
+                     ["positions"], ["positions", self.file, "x"], ["positions", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
@@ -341,6 +342,98 @@ class TestVision(Feed):
         # Wards and minions use the same packets and never count.
         report = self.call(self.FEED, sights=[(1, 40, True, b"zz"), (2, 40, True)])
         self.assertEqual((report["timeline"], sum(p["visibleMs"] for p in report["players"])), ("ok", 0))
+
+
+# Plain byte to hidden byte in movement packets. Evidence: docs/research/16.24-positions.md
+PLAIN = bytes.fromhex(
+    "b5b7b6b8bdbfbec0b9bbbabcc1c3c2c4d5d7d6d8dddfdee0d9dbdadce1e3e2e4252726282d2f2e30292b2a2c31333234"
+    "454746484d4f4e50494b4a4c51535254353736383d3f3e40393b3a3c41434244555756585d5f5e60595b5a5c61636264"
+    "e5e7e6e8edefeef0e9ebeaecf1f3f2f4050706080d0f0e10090b0a0c11131214f5f7f6f8fdfffe00f9fbfafc01030204"
+    "151716181d1f1e20191b1a1c21232224656766686d6f6e70696b6a6c71737274858786888d8f8e90898b8a8c91939294"
+    "757776787d7f7e80797b7a7c81838284959796989d9f9ea0999b9a9ca1a3a2a4a5a7a6a8adafaeb0a9abaaacb1b3b2b4"
+    "c5c7c6c8cdcfced0c9cbcaccd1d3d2d4")
+HIDE = bytes(PLAIN.index(i) for i in range(256))
+
+
+def entry(unit, speed, *points, extra=False):
+    # Points are map units. A later coordinate within 127 steps is stored as one signed byte.
+    steps = [((x - 7358) // 2, (z - 7412) // 2) for x, z in points]
+    bits, body = 0, pack("<hh", *steps[0])
+    for i, (a, b) in enumerate(zip(steps, steps[1:])):
+        for axis in (0, 1):
+            step = b[axis] - a[axis]
+            if -128 <= step < 128:
+                bits |= 1 << 2 * i + axis
+                body += pack("<b", step)
+            else:
+                body += pack("<h", b[axis])
+    size = (len(points) - 2) // 4 + 1 if len(points) > 1 else 0
+    return pack("<HIf", len(points) << 1 | extra, unit, speed) + b"\0" * extra + bits.to_bytes(size, "little") + body
+
+
+def moves(*items, counter=b"\x11\x22\x33"):
+    data = b"".join(items)
+    size = bytes([len(data)]) if len(data) < 128 else bytes([len(data) & 127 | 128, len(data) >> 7])
+    first = {1: 0x80, 2: 0xd0}.get(len(items), 0x90)
+    return bytes([first]) + counter + (b"\x44" if len(items) > 2 else b"") + (size + data).translate(HIDE)
+
+
+class TestPositions(Feed):
+    COMMAND = "positions"
+
+    def test_tracks(self):
+        for base in KILLERS:
+            a, b = base, base + 7
+            path = [(5000, 5000), (5100, 5000), (5100, 9000)]
+            feed = [(4, moves(entry(b, 300, (9000, 9000)))),
+                    (10.5, moves(entry(a, 100, *path, extra=True), entry(base + 40, 5, (1, 1)))),
+                    (62, moves(entry(b, 0, (100, 200)), entry(a, 50, (4000, 4000), (4000, 4400)), entry(base + 41, 1, (0, 0))))]
+            for version in (VERSION, b"16.24.845.1217"):
+                report = self.call(self.FEED, base=base, version=version, moves=feed)
+                self.assertEqual((report["timeline"], report["stepMs"], len(report["players"])), ("ok", 1000, 10))
+                tracks = [p["positions"] for p in report["players"]]
+                self.assertEqual([len(t) for t in tracks], [96] * 10)
+                self.assertEqual(tracks[1], [None] * 96)
+                self.assertEqual((tracks[7][3], tracks[7][4], tracks[7][61], tracks[7][62]),
+                                 (None, [9000, 9000], [9000, 9000], [100, 200]))
+                # 100 units a second along x, then up to the end. Slot 0 dies at 61.5 and moves again at 62.
+                self.assertEqual([tracks[0][s] for s in (10, 11, 12, 61, 62, 64, 95)],
+                                 [None, [5050, 5000], [5100, 5050], [5100, 9000], [4000, 4000], [4000, 4100], [4000, 4400]])
+
+    def test_death_hides_the_old_position(self):
+        track = self.call(self.FEED, moves=[(10, moves(entry(0x40000151, 0, (700, 800))))])["players"][0]["positions"]
+        self.assertEqual((track[61], track[62], track[95]), ([700, 800], None, None))
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
+            report = self.call(deaths, moves=[(1, b"junk")] if fields else [], **fields)
+            self.assertEqual((report["timeline"], report["players"]), ("unverified", None))
+
+    def test_refusals(self):
+        def refuse(stage, *feed):
+            result = self.call(self.FEED, moves=feed)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"stage=" + stage, result)
+        one = entry(0x40000151, 300, (5000, 5000), (5200, 5000), (9000, 200))
+        good = moves(one)
+        self.assertEqual(self.call(self.FEED, moves=[(1, good)])["timeline"], "ok")
+        for cut in range(len(good)):
+            refuse(b"movement", (1, good[:cut]))
+        refuse(b"movement", (1, good + b"\0"))
+        refuse(b"movement", (1, b"\xd0" + good[1:]))  # Says two entries.
+        refuse(b"movement", (1, b"\x90" + good[1:]))  # Says a stored count.
+        refuse(b"movement", (1, moves(one[:1] + b"\x01" + one[2:])))
+        refuse(b"movement", (1, moves(entry(0x40000151, float("nan"), (1, 1)))))
+        refuse(b"movement", (1, moves(entry(0x40000200, 300, (30000, 1)))))
+        # Real champions are found where their last path leads. A wrong table jumps around.
+        jumps = [(1 + i / 10, moves(entry(0x40000151, 300, ((i % 2) * 9000, 500)))) for i in range(200)]
+        refuse(b"position-jump", *jumps)
+
+    def test_other_commands_ignore_movement(self):
+        for command in ("deaths", "vision", "transport"):
+            self.COMMAND = command
+            report = self.call(self.FEED, moves=[(1, b"junk")])
+            self.assertEqual(report.get("timeline", report.get("transport")), "ok")
 
 
 class TestLinkage(unittest.TestCase):

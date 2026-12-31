@@ -29,6 +29,7 @@ League saves a replay of every match you download, but Riot does not document th
 - 🏷️ **Readable filenames.** `QA-1.rofl` becomes `QA-1_Ahri_Win_9k3d11a.rofl`, with a dry run first and no overwriting.
 - ⚔️ **Death timeline.** Who died, when, and who got the kill, on patch 16.24.
 - 👁️ **Vision timeline.** When the enemy team could see each champion, on patch 16.24.
+- 🗺️ **Positions.** Where each champion was, second by second, on patch 16.24.
 - 🔍 **Integrity check.** Walks every record, compressed frame and block of 13 exact game builds.
 - 🔒 **Private by default.** Output leaves out player names, account IDs and full filenames. Only the match ID is kept.
 
@@ -51,6 +52,7 @@ This is a fork of [Toastaspiring/ROFL-X](https://github.com/Toastaspiring/ROFL-X
 | `rename DIR --player NAME#TAG --dry-run\|--apply` | Plans or applies descriptive filenames |
 | `deaths FILE` | Every champion death with time and killer, 16.24 only |
 | `vision FILE` | When the enemy team sees each champion, 16.24 only |
+| `positions FILE` | Where each champion is, once per second, 16.24 only |
 | `transport FILE` | Checks the structure of every record and block |
 
 ```powershell
@@ -75,7 +77,7 @@ The result is a single line of JSON. This one comes from a made-up replay, wrapp
 
 `null` means the replay did not contain that counter. Zero stays zero.
 
-`deaths` and `vision` number the players 0 to 9 in scoreboard order, with champion and team. A death looks like this:
+`deaths`, `vision` and `positions` number the players 0 to 9 in scoreboard order, with champion and team. A death looks like this:
 
 ```json
 { "timeMs": 61500, "victim": 0, "killer": 5 }
@@ -88,6 +90,14 @@ A `null` killer means no champion was named, usually an execute by a turret, min
 ```json
 { "slot": 0, "champion": "Ahri", "team": 100, "visibleMs": 74500, "windows": [[10500, 20000], [30000, 95000]] }
 ```
+
+`positions` gives each champion one `[x, z]` place per second in map units, or `null` when it is not known:
+
+```json
+{ "slot": 0, "champion": "Ahri", "team": 100, "positions": [null, [604, 612], [604, 612], [912, 874]] }
+```
+
+A place can be out of date after a recall, teleport or dash, until the champion moves again.
 
 ## 🚀 Quick start
 
@@ -130,7 +140,7 @@ Player names are case-sensitive. Only `summary`, `batch` and `rename` need the f
 | Any other ROFL2 build | Work if the metadata is valid, `inspect` reports `unverified` | Reports `unverified` and walks nothing |
 | Older containers, such as 13.10 and 13.11 | ❌ Refused | ❌ Refused |
 
-`deaths` and `vision` work on 16.24.845.1217 and 16.24.846.9498 and report `unverified` for everything else. A nearby patch is never assumed to work. See the [exact build list](docs/BLOOD-USAGE.md#check-transport).
+`deaths`, `vision` and `positions` work on 16.24.845.1217 and 16.24.846.9498 and report `unverified` for everything else. A nearby patch is never assumed to work. See the [exact build list](docs/BLOOD-USAGE.md#check-transport).
 
 ## 🔭 How it works
 
@@ -147,13 +157,13 @@ flowchart LR
     REC --> ZSTD["Inflate<br/>Zstandard"]
     ZSTD --> BLK["Walk blocks<br/>lengths and clocks"]
     BLK --> CHECK["🔍 transport"]
-    BLK --> DIE["⚔️ deaths · 👁️ vision<br/>16.24 only"]
+    BLK --> DIE["⚔️ deaths · 👁️ vision · 🗺️ positions<br/>16.24 only"]
     BLK -. "not decoded" .-> EVT["All other packets"]
 ```
 
 The parser treats every file as hostile. Sizes are checked before memory is allocated, and a damaged file gives an error instead of a partial answer.
 
-The transport check was compared with a separate Python reader on 25 real replays: 2,473 records and 43,935,677 blocks, with every total equal. Both also agreed on 3,000 synthetic replays, most of them deliberately damaged. The death timeline checks itself before it prints anything. Each player's deaths must equal the scoreboard in the same file, and kills may not exceed it. Across ten replays and 695 deaths, multikills rebuilt from the timeline matched the scoreboard for all 100 player-games. The vision timeline agreed with all 2,990 champion snapshots that the same replays store about once a minute. The studies of [deaths](docs/research/16.24-deaths.md) and [vision](docs/research/16.24-vision.md) have the evidence and the open points.
+The transport check was compared with a separate Python reader on 25 real replays: 2,473 records and 43,935,677 blocks, with every total equal. Both also agreed on 3,000 synthetic replays, most of them deliberately damaged. The death timeline checks itself before it prints anything. Each player's deaths must equal the scoreboard in the same file, and kills may not exceed it. Across ten replays and 695 deaths, multikills rebuilt from the timeline matched the scoreboard for all 100 player-games. The vision timeline agreed with all 2,990 champion snapshots that the same replays store about once a minute. For positions, all 424,299 movement packets read to their last byte, and walking each path at its stated speed lands a median of 6.9 units from the next update, on a map about 15,000 wide. The studies of [deaths](docs/research/16.24-deaths.md), [vision](docs/research/16.24-vision.md) and [positions](docs/research/16.24-positions.md) have the evidence and the open points.
 
 The [format research](docs/research/legacy-builds.md) and [16.24 notes](docs/research/16.24.md) explain how the layouts were worked out.
 
@@ -174,9 +184,9 @@ One scoreboard is close to a tie. A full `deaths` or `vision` run on a 16.24 rep
 Every output was checked for correctness and no sample was dropped, including a few unexplained Blood stalls of up to 2.44 seconds. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
 ## 🚧 Limits
 
-- **Two timelines, one patch.** Deaths and champion vision on 16.24. No positions, wards, assists or objectives over time.
+- **Three timelines, one patch.** Deaths, champion vision and champion positions on 16.24. No wards, minions, assists or objectives over time.
 - **Structure, not content.** These replays carry no checksum, so changed payload bytes can go unnoticed.
-- **Long 16.24 games.** `transport`, `deaths` and `vision` refuse them from about 67 minutes of play. The clock rule was only studied in shorter games.
+- **Long 16.24 games.** `transport`, `deaths`, `vision` and `positions` refuse them from about 67 minutes of play. The clock rule was only studied in shorter games.
 - **Windows x64 only,** and the released program is unsigned.
 
 It will also never read a running game, unpack Riot's client or work around anti-cheat. It only reads replay files you already have.
@@ -190,7 +200,7 @@ It will also never read a running game, unpack Riot's client or work around anti
 | The Rust crate, its status and roadmap | [RUST.md](docs/RUST.md) |
 | The replay format, byte by byte | [ROFL_FORMAT.md](docs/ROFL_FORMAT.md) |
 | Patch-by-patch support | [COMPATIBILITY.md](docs/COMPATIBILITY.md) |
-| Format research | [16.24 deaths](docs/research/16.24-deaths.md) · [16.24 vision](docs/research/16.24-vision.md) · [16.24](docs/research/16.24.md) · [older builds](docs/research/legacy-builds.md) |
+| Format research | [16.24 deaths](docs/research/16.24-deaths.md) · [16.24 vision](docs/research/16.24-vision.md) · [16.24 positions](docs/research/16.24-positions.md) · [16.24](docs/research/16.24.md) · [older builds](docs/research/legacy-builds.md) |
 | Benchmarks | [by release](docs/benchmarks/releases.md) · [first comparison](docs/benchmarks/after/README.md) · [Rust scoreboard baseline](docs/benchmarks/README.md) · [Rust transport baseline](docs/benchmarks/transport/README.md) |
 
 To run the tests, use the build shell with `zstd.lib` set up and a built `rofl.exe`. The Python line needs only Python 3.11 or later and uses synthetic replays:

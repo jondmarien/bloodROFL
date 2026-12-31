@@ -93,12 +93,12 @@ priv fn param_step(previous: u32, delta: u8) -> u32 {
 // between chunks or streams. Time is the last absolute value plus whole
 // milliseconds. An f32 running sum drifts by up to 45 ms.
 priv fn blocks(body: [u8], at: u64, mode: Mode) -> BlockState fails { Fault } {
-    let ignored: Vec<Mark> = []
+    let ignored = Events {}
     scan(body, at, mode, mut ignored)?
 }
 
-// Hands every 16.24 block to the timelines on the way.
-priv fn scan(body: [u8], at: u64, mode: Mode, mut marks: Vec<Mark>) -> BlockState fails { Fault } {
+// Hands 16.24 blocks to the timelines that asked for them on the way.
+priv fn scan(body: [u8], at: u64, mode: Mode, mut events: Events) -> BlockState fails { Fault } {
     if body.is_empty() { fail at_byte(.Length, "blocks", at) }
     let c: u64 = if mode is .Clock { 4 } else { 0 }
     let state = BlockState {}
@@ -144,7 +144,10 @@ priv fn scan(body: [u8], at: u64, mode: Mode, mut marks: Vec<Mark>) -> BlockStat
         pos += d
         if n > body.len() - pos { fail at_byte(.Length, "block-payload", at) }
         pos += n
-        if c != 0 { keep_mark(mut marks, time, state.packet, state.param, body[pos - n..pos]) }
+        if events.want_marks && c != 0 {
+            keep_mark(mut events.marks, time, state.packet, state.param, body[pos - n..pos])
+            if events.want_legs && state.packet == 666 { keep_legs(mut events, body[pos - n..pos], time, at)? }
+        }
         state.count += 1
         state.payload += n
     }
@@ -173,8 +176,8 @@ priv struct TransportReport {
     counts: Option<Counts>
 }
 
-// Marks come from stream 1 only. Keyframes in stream 2 repeat state.
-priv fn walk(h: u64, f: Footer, m: Metadata, a: Adapter, mut marks: Vec<Mark>) -> Counts needs { Win } fails { Fault } {
+// Events come from stream 1 only. Keyframes in stream 2 repeat state.
+priv fn walk(h: u64, f: Footer, m: Metadata, a: Adapter, mut events: Events) -> Counts needs { Win } fails { Fault } {
     let at = 15 + f.version.len()
     let end = f.at - 256
     let counts = Counts { streamChunks: Vec.filled(4, 0), streamBlocks: Vec.filled(4, 0) }
@@ -196,7 +199,7 @@ priv fn walk(h: u64, f: Footer, m: Metadata, a: Adapter, mut marks: Vec<Mark>) -
         } else {
             counts.frames += 1
             let body = inflate(raw, r.decoded, r.start, true)?
-            if r.tag == 1 { scan(body, r.start, a.mode, mut marks)? } else { blocks(body, r.start, a.mode)? }
+            if r.tag == 1 { scan(body, r.start, a.mode, mut events)? } else { blocks(body, r.start, a.mode)? }
         }
         counts.blocks += state.count
         counts.streamBlocks[stream] += state.count
@@ -219,7 +222,7 @@ priv fn transport(path: str) -> TransportReport needs { Win } fails { Fault } {
         return TransportReport { version: f.version.clone(), transport: "unverified", counts: .None }
     }
     if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
-    let ignored: Vec<Mark> = []
+    let ignored = Events {}
     let counts = walk(h, f, m, a, mut ignored)?
     TransportReport { version: f.version.clone(), transport: "ok", counts: .Some(move counts) }
 }

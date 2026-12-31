@@ -1,6 +1,6 @@
 Package {
     name: "replay"
-    version: "0.3.0"
+    version: "0.4.0"
     entry: "replay.main"
     ffi: Ffi {
         symbols: ["CreateFileW", "CloseHandle", "GetFileInformationByHandle", "ReadFile",

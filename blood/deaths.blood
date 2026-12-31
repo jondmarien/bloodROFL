@@ -18,6 +18,14 @@ priv struct Mark {
 // Hostile files could hold any number of marks. Real ones stay below 5,000.
 priv const MAX_MARKS: u64 = 65536
 
+// What a walk collects. Commands ask only for what they need.
+priv struct Events {
+    want_marks: bool = false
+    want_legs: bool = false
+    marks: Vec<Mark> = []
+    legs: Vec<Leg> = []
+}
+
 priv fn keep_mark(mut marks: Vec<Mark>, time: f64, packet: u16, param: u32, payload: [u8]) {
     let n = payload.len()
     let sight = packet == 494 || packet == 1160
@@ -130,11 +138,12 @@ priv struct Study {
     base: Option<u32> = .None
     people: Vec<Fighter> = []
     marks: Vec<Mark> = []
+    legs: Vec<Leg> = []
     falls: Vec<Fall> = []
     unnamed: u64 = 0
 }
 
-priv fn study(path: str) -> Study needs { Win } fails { Fault } {
+priv fn study(path: str, want_legs: bool) -> Study needs { Win } fails { Fault } {
     let h = open_file(path, false, false)?
     defer close_file(h)
     let f = load(h, "")?
@@ -147,8 +156,9 @@ priv fn study(path: str) -> Study needs { Win } fails { Fault } {
         _ => ?,
     }
     if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
-    let marks: Vec<Mark> = []
-    let _ = walk(h, f, m, adapter(f.version)?, mut marks)?
+    let events = Events { want_marks: true, want_legs }
+    let _ = walk(h, f, m, adapter(f.version)?, mut events)?
+    let Events { marks, legs, .. } = move events
     if marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }
     let first: Option<u32> = .None
     let falls: Vec<Fall> = []
@@ -163,12 +173,12 @@ priv fn study(path: str) -> Study needs { Win } fails { Fault } {
     let unnamed = verify(people, falls)?
     Study {
         version: f.version.clone(), known: true, duration: m.duration, base: first,
-        people: move people, marks: move marks, falls: move falls, unnamed,
+        people: move people, marks: move marks, legs: move legs, falls: move falls, unnamed,
     }
 }
 
 priv fn deaths(path: str) -> DeathReport needs { Win } fails { Fault } {
-    let s = study(path)?
+    let s = study(path, false)?
     if !s.known { return DeathReport { version: s.version.clone() } }
     DeathReport {
         version: s.version.clone(), timeline: "ok", unnamedKills: s.unnamed,
