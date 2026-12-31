@@ -27,3 +27,16 @@ test "require unique token" {
         assert (try match_id(s)).is_err()
     }
 }
+
+test "dates and partial words are not match tokens" {
+    for s in ["2026-12-30.rofl", "2026-12.rofl", "12-30-2026.rofl", "2026-DEC-30.rofl", "30-DEC-2026.rofl",
+              "DEC-30-2026.rofl", "2026_12_30T10-15.rofl", "2026-12-30T10-15-20.rofl", "QA-1-2.rofl",
+              "2026-12-30-QA-1.rofl", "7-1.rofl", "1QA-1.rofl", "ÉQA-1.rofl", "QÉA-1.rofl", "QA-1é.rofl",
+              "qa-1.rofl", "-1.rofl", "QA-.rofl", "QA--1.rofl", "", "-"] {
+        assert (try match_id(s)).is_err()
+    }
+    for s in ["QA-1 2026-12-30.rofl", "2026-12-30 QA-1.rofl", "2026-12-30_QA-1_2.rofl", "note-QA-1-copy.rofl",
+              "É QA-1 é.rofl", "QA-1-.rofl", "QA-1"] {
+        assert match_id(s)? == "QA-1"
+    }
+}

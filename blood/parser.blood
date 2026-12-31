@@ -60,21 +60,36 @@ priv fn add(a: u64, b: u64) -> u64 fails { Fault } {
     a + b
 }
 
-// Extract a single complete ASCII token from the basename only.
+// Non-ASCII bytes count as letters, so half a word is never a whole token.
+priv fn is_word(b: u8) -> bool {
+    std.text.is_ascii_alnum(b) || b >= 128
+}
+
+priv fn is_platform(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(b >= 'A' && b <= 'Z') && (i == 0 || !std.text.is_ascii_digit(b)) { return false }
+    }
+    !s.is_empty()
+}
+
+// Extract a single complete ASCII token from the basename only. A token that
+// continues a hyphenated number, as in 2026-12-30 or 30-DEC-2026, is a date.
 priv fn match_id(name: str) -> str fails { Fault } {
     let found = ""
     let i: u64 = 0
     while i < name.len() {
         let first = i
-        while i < name.len() && std.text.is_ascii_alnum(name.byte(i)) { i += 1 }
+        while i < name.len() && is_word(name.byte(i)) { i += 1 }
         if i > first && i < name.len() && name.byte(i) == '-' {
             let dash = i
             i += 1
             let start = i
             while i < name.len() && std.text.is_ascii_digit(name.byte(i)) { i += 1 }
-            if i > start && (i == name.len() || !std.text.is_ascii_alnum(name.byte(i))) {
-                let platform = name[first..dash].clone()
-                if platform == std.text.ascii_upper_str(platform) {
+            if i > start && (i == name.len() || !is_word(name.byte(i))) {
+                let joined = (first > 1 && name.byte(first - 1) == '-' && std.text.is_ascii_digit(name.byte(first - 2))) ||
+                             (i + 1 < name.len() && name.byte(i) == '-' && std.text.is_ascii_digit(name.byte(i + 1)))
+                if !joined && is_platform(name[first..dash].clone()) {
                     if !found.is_empty() { fail problem(.MatchId, "ambiguous") }
                     found = name[first..i].clone()
                 }
