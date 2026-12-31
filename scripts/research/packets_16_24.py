@@ -28,17 +28,27 @@ import rofl_16_24 as rofl
 import wards_16_24 as units
 
 MANY = 60000     # times are not kept for a type with more blocks than this in one replay
+CLOSE, LEAD = 1.0, 0.4  # a shape is named if it is nearer than CLOSE and the next class is LEAD further away
 NEAR = 0.05      # seconds between a block and the moment it belongs to
 CATALOG = Path(__file__).parents[2] / "docs" / "FIELDS.md"
 FOUNTAIN = ((400, 420), (14340, 14390))
 
-# What other studies of 16.24 settled: id, meaning, file.
+# What the other studies of 16.24 settled: meaning and study, all checked against a known answer.
 KNOWN = {
-    197: ("champion death with killer", "deaths"), 958: ("score of kills, deaths and assists", "deaths"),
-    494: ("seen by the other team", "vision"), 1160: ("no longer seen", "vision"), 666: ("movement", "positions"),
-    1248: ("unit created, with name, owner and place", "wards"), 1004: ("ping", "pings"),
+    197: ("Champion death, with the killer", "deaths"), 958: ("Kills, deaths and assists of a champion so far", "score"),
+    111: ("Respawn", "score"), 1228: ("Death timer", "score"),
+    494: ("Becomes visible to the other team", "vision"), 1160: ("Is no longer visible", "vision"),
+    666: ("Movement", "positions"), 1248: ("Creates pets, wards, plants, traps and helpers", "wards"),
+    1225: ("Creates lane minions", "units"), 627: ("Creates neutral monsters", "units"), 612: ("Unit removed", "units"),
+    1137: ("Unit dies, with the killer", "objectives"), 759: ("Dragon taken", "objectives"),
+    1015: ("Turret falls", "objectives"), 969: ("Inhibitor or nexus falls", "objectives"),
+    204: ("Level-up", "economy"), 1288: ("Item bought or granted", "economy"), 225: ("Item removed", "economy"),
+    252: ("Item slots swapped", "economy"), 937: ("Item used. Last byte `d0`: recall started", "economy"), 417: ("Inventory set", "economy"),
+    1268: ("Damage", "combat"), 901: ("Spell cast", "combat"),
+    1004: ("Ping or other announcement", "pings"), 398: ("Several things. Last byte `6b`: recall finished", "recalls"),
 }
-# The same classes on 16.9, to grade the comparison of shapes.
+EVENTS, KINDS = 1104, {0x72: "ASSISTS", 0x1a: "NUM_DEATHS", 0xa6: "CHAMPIONS_KILLED", 0x89: "DOUBLE_KILLS", 0x63: "TRIPLE_KILLS", 0x2c: "RIFT_HERALD_KILLS"}
+MEASURED = {EVENTS: "Event feed. Byte 1 is the type: `72` assist, `1a` death, `a6` kill, `89` double kill, `63` triple kill, `2c` Rift Herald taken"}# The same classes on 16.9, to grade the comparison of shapes.
 SAME = {472: 197, 1068: 494, 920: 1160, 916: 666, 214: 1248, 64: 204, 306: 1288, 1045: 225, 378: 252, 1196: 937, 652: 1268, 985: 901, 296: 111}
 
 
@@ -50,7 +60,7 @@ def load(path):
     data = path.read_bytes()
     start, end, _, meta = rofl.envelope(data)
     base, kinds, keys = game["base"], {}, Counter()
-    spawns = []
+    spawns, feed = [], Counter()
     for rec in rofl.records(data, start, end):
         if rec.tag not in (1, 2):
             continue
@@ -74,9 +84,11 @@ def load(path):
             if k["n"] <= MANY:
                 k["times"].append(b.time)
                 k["params"].append(b.param)
+            if b.packet == EVENTS and b.length > 1:
+                feed[body[b.start + 1], b.param - base] += 1
             if b.packet == units.SPAWN:
                 spawns.append((b.time, b.param, body[b.start:b.start + b.length]))
-    game |= dict(kinds=kinds, keys=keys, spawns=spawns, players=json.loads(meta["statsJson"]))
+    game |= dict(kinds=kinds, keys=keys, spawns=spawns, feed=feed, players=json.loads(meta["statsJson"]))
     return game
 
 
@@ -197,12 +209,51 @@ def like(shape, old, total, old_total):
     return abs(log((n / total) / (m / old_total))) + 2 * abs(log((low + 1) / (a + 1))) + abs(log((high + 1) / (b + 1))) + 2 * (still != zero)
 
 
+def rhythm(games, packet):
+    """The usual time between two moments of a type, if there is one."""
+    gaps = Counter()
+    for g in games:
+        if k := g["kinds"].get(packet):
+            when = sorted({round(t, 2) for t in k["times"]})
+            gaps.update(round(b - a, 1) for a, b in zip(when, when[1:]))
+    if sum(gaps.values()) >= 100:
+        gap, n = gaps.most_common(1)[0]
+        if gap >= .1 and n > .6 * sum(gaps.values()):
+            return f"every {gap:g} s"
+
+
+def fires(games, found, packet):
+    """When a type comes, in words. Only what is far above chance is said."""
+    rows = []
+    for name in {n for f in found for p, n in f if p == packet}:
+        hits, chance, blocks, met, all_of = map(sum, zip(*(f[packet, name] for f in found if (packet, name) in f)))
+        if blocks >= 8 and hits >= .6 * blocks and hits > 3 * chance / 2 and chance / 2 < .3 * blocks:
+            rows.append((hits / blocks, met / all_of if all_of else 0, name))
+    rows.sort(reverse=True)
+    out = [f"{name} {hit:.0%}" + (f", at {met:.0%} of them" if met >= .2 else "") for hit, met, name in rows[:2]]
+    ks = [g["kinds"][packet] for g in games if packet in g["kinds"]]
+    if len(ks) < len(games):
+        out.append(f"in {len(ks)} of {len(games)} replays")
+    if all(max(k["times"]) < 20 for k in ks):
+        out.append("only in the first 20 s")
+    elif beat := rhythm(games, packet):
+        out.append(beat)
+    return "; ".join(out)
+
+
+def whom(k):
+    """What the param is."""
+    champions, unit, zero = sum(k["slots"]), k["unit"], k["zero"]
+    n = champions + unit + zero
+    names = [(champions, "champion"), (unit, "other unit"), (zero, "none")]
+    return " or ".join(f"{name} {min(c / n, .99):.0%}" if c < n else name for c, name in sorted(names, reverse=True) if c >= .01 * n)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("dirs", type=Path, nargs="+")
     parser.add_argument("--expect", type=int, required=True)
     parser.add_argument("--table", type=Path, help="write the table as Markdown")
-    parser.add_argument("--save", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     with ProcessPoolExecutor(3) as pool:
         games = [g for g in pool.map(load, [p for d in args.dirs for p in sorted(d.glob("*.rofl"))]) if g]
@@ -210,11 +261,63 @@ def main():
             sys.exit(f"16.24 replays: {len(games)} of {args.expect}")
         low, _ = moving.solve([moving.lives(g) for g in games])
         found = list(pool.map(partial(together, steps=bytes(low[b] for b in range(256))), games))
-    if args.save:
-        import pickle
-        for g in games:
-            g.pop("moves"), g.pop("spawns")
-        args.save.write_bytes(pickle.dumps((games, found)))
+
+    whole = {}
+    for g in games:
+        for packet, k in g["kinds"].items():
+            w = whole.setdefault(packet, dict(n=0, bytes=0, sizes=Counter(), slots=[0] * 10, zero=0, unit=0, key=0))
+            for part in ("n", "bytes", "zero", "unit"):
+                w[part] += k[part]
+            w["sizes"] += k["sizes"]
+            w["slots"] = [a + b for a, b in zip(w["slots"], k["slots"])]
+        for packet, n in g["keys"].items():
+            if packet in whole:
+                whole[packet]["key"] += n
+    blocks, size = sum(w["n"] for w in whole.values()), sum(w["bytes"] for w in whole.values())
+    print(f"packet types: {len(whole)}, blocks: {blocks:,}, payload bytes: {size:,}")
+
+    bad = 0
+    for kind, field in KINDS.items():
+        right = sum(g["feed"][kind, s] == int(p[field]) for g in games for s, p in enumerate(g["players"]))
+        print(f"packet {EVENTS} type {kind:02x} equals {field}: {right} of {10 * len(games)} players, {sum(n for g in games for (k, _), n in g['feed'].items() if k == kind)} blocks")
+        bad += right != 10 * len(games)
+    counts, fields = same_counts(games)
+    print(f"types whose count per champion equals one of {fields} fields or a sum of two:", {p: f[0] for p, f in sorted(counts.items())})
+
+    old = catalog()
+    old_blocks = sum(c[2] for c in old)
+    shape = {p: (w["n"], min(w["sizes"]), max(w["sizes"]), w["zero"] == w["n"]) for p, w in whole.items()}
+    near = {p: sorted((like(s, c, blocks, old_blocks), c[0], c[1]) for c in old) for p, s in shape.items()}
+    ranks = [[c[1] for c in near[new]].index(was) + 1 for was, new in SAME.items()]
+    print(f"16.9 comparison: the true class comes first for {ranks.count(1)} of {len(ranks)} known types, among three for {sum(r <= 3 for r in ranks)}")
+    back = {c[0]: min((like(s, c, blocks, old_blocks), p) for p, s in shape.items())[1] for c in old}
+    close = [p for p, r in near.items() if r[0][0] < CLOSE and r[1][0] - r[0][0] >= LEAD and back[r[0][1]] == p]
+    right = [near[new][0][1] == was for was, new in SAME.items() if new in close]
+    print(f"clear matches: {len(close)} types, right for {sum(right)} of {len(right)} known ones")
+
+    lines, grades = [], Counter()
+    for packet, w in sorted(whole.items(), key=lambda x: -x[1]["n"]):
+        if packet in KNOWN:
+            meaning, grade = f"{KNOWN[packet][0]} ([study](16.24-{KNOWN[packet][1]}.md))", "checked"
+        elif packet in MEASURED:
+            meaning, grade = MEASURED[packet], "measured"
+        elif packet in counts:
+            meaning, grade = f"Comes as often as `{counts[packet][0]}` counts", "measured"
+        elif packet in close and not near[packet][0][2].startswith("no class"):
+            meaning, grade = f"Shaped like `{near[packet][0][2]}`", "hypothesis"
+        else:
+            meaning, grade = "", ""
+        grades[grade or "nothing said"] += 1
+        a, b = min(w["sizes"]), max(w["sizes"])
+        share = lambda part, of: f"{part / of:.2%}" if part / of >= .0001 else "<0.01%"
+        lines.append(f"| {packet} | {share(w['n'], blocks)} | {share(w['bytes'], size)} | {whom(w)} | {a if a == b else f'{a}-{b}'} | {'yes' if w['key'] else ''} | {fires(games, found, packet)} | {meaning} | {grade} |")
+    print("graded:", dict(grades))
+    head = "| Id | Blocks | Bytes | Param | Length | In keyframes | When | Meaning | Grade |\n|---:|---:|---:|---|---|---|---|---|---|"
+    if args.table:
+        args.table.write_text("\n".join([head, *lines]) + "\n", encoding="utf-8", newline="\n")
+    else:
+        print("\n" + "\n".join([head, *lines]))
+    sys.exit(bool(bad))
 
 
 if __name__ == "__main__":
