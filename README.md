@@ -38,7 +38,7 @@ This is a fork of [Toastaspiring/ROFL-X](https://github.com/Toastaspiring/ROFL-X
 
 > Not affiliated with or endorsed by Riot Games.
 
-## 🕹️ Commands
+## 🧰 Commands
 
 | Command | What it does |
 |---|---|
