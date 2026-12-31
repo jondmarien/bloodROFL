@@ -34,7 +34,7 @@ def load(path):
     game = moving.load(path)
     if not game:
         return None
-    data = path.read_bytes()
+    data = rofl.read(path)
     start, end, _, meta = rofl.envelope(data)
     game["players"], game["blocks"] = json.loads(meta["statsJson"]), defaultdict(list)
     for rec in rofl.records(data, start, end):

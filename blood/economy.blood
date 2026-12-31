@@ -108,6 +108,7 @@ priv fn check_deaths(s: Study, snap: Snap) fails { Fault } {
     }
     if died != board_u32(snap.bytes, 1179) { fail problem(.Conflict, "keyframe-deaths") }
 }
+
 @derive(std.Json, Copy)
 priv struct Rise {
     timeMs: u64

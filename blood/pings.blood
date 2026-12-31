@@ -57,9 +57,9 @@ priv fn keep_ping(mut calls: Vec<Call>, payload: [u8], time: f64, at: u64) fails
 
 @derive(std.Json)
 priv struct Ping {
-    atMs: u64
+    timeMs: u64
     slot: u64
-    kind: str
+    kind: Option<str>
     on: str
     target: Option<u64>
     x: Option<i64>
@@ -79,6 +79,9 @@ priv struct PingReport {
 priv fn ping_kinds() -> Vec<str> {
     ["COMMAND", "ON_MY_WAY", "ENEMY_VISION", "ENEMY_MISSING", "RETREAT", "ASSIST_ME", "GET_BACK", "ALL_IN", "NEED_VISION", "PUSH"]
 }
+
+// Kinds of the scoreboard that no replay studied has, so their bytes are not known.
+priv fn rare_kinds() -> Vec<str> { ["BASIC", "DANGER", "HOLD", "VISION_CLEARED"] }
 
 // A ping without a kind byte is a COMMAND.
 priv fn ping_kind(code: u8) -> Option<str> {
@@ -124,8 +127,7 @@ priv fn read_ping(c: Call) -> Ping fails { Fault } {
     if !(ids == 2 && !aimed || (ids == 4 || ids == 5) && aimed) { fail problem(.Unsupported, "ping") }
     let sender: Option<u64> = if c.raw[11] == 0xa4 { slot_in(SENDER, c.raw[10]) } else { .None }
     let .Some(slot) = sender else { fail problem(.Unsupported, "ping-sender") }
-    let known: Option<str> = if named { ping_kind(c.raw[end]) } else { .Some("COMMAND") }
-    let .Some(kind) = known else { fail problem(.Unsupported, "ping-kind") }
+    let kind: Option<str> = if named { ping_kind(c.raw[end]) } else { .Some("COMMAND") }
     let target: Option<u64> = if ids == 4 && c.raw[13] == 0x25 { slot_in(TARGET, c.raw[12]) } else { .None }
     let on = if !aimed { "ground" } else if target is .Some(_) { "champion" } else { "unit" }
     let x: Option<i64> = .None
@@ -137,7 +139,7 @@ priv fn read_ping(c: Call) -> Ping fails { Fault } {
             z = .Some(whole(b))
         }
     }
-    Ping { atMs: to_ms(c.time), slot, kind, on, target, x, z }
+    Ping { timeMs: to_ms(c.time), slot, kind, on, target, x, z }
 }
 
 // The scoreboard counts the pings of each player by kind.
@@ -148,10 +150,17 @@ priv fn check_pings(stats: str, pings: Vec<Ping>) fails { Fault, std.json.Bad } 
         for kind in ping_kinds() {
             let count: u64 = 0
             for p in pings {
-                if p.slot == slot && p.kind == kind { count += 1 }
+                if p.slot == slot && (p.kind ?? "") == kind { count += 1 }
             }
             if count != number(m, "${kind}_PINGS")? { fail problem(.Conflict, "ping-count") }
         }
+        let rare: u64 = 0
+        for kind in rare_kinds() { rare = add(rare, objective(m, "${kind}_PINGS")? ?? 0)? }
+        let unknown: u64 = 0
+        for p in pings {
+            if p.slot == slot && p.kind is .None { unknown += 1 }
+        }
+        if unknown != rare { fail problem(.Conflict, "ping-count") }
         slot += 1
     }
 }

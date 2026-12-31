@@ -92,7 +92,8 @@ priv fn keep_unit(mut c: Census, packet: u16, unit: u32, payload: [u8], time: f6
                 c.died.insert(unit, time)
                 let n = payload.len()
                 let mark = Mark { time, packet, param: unit, low: payload[n - 2], high: payload[n - 1] }
-                if killer_slot(mark, 0x40000151) is .Some(_) { c.slain.insert(unit, true) }
+                let slot = killer_slot(mark, 0x40000151)
+                if slot is .Some(_) && !mimics(unit, slot) { c.slain.insert(unit, true) }
             }
         } else if c.gone.lookup(unit) is .None {
             c.gone.insert(unit, time)

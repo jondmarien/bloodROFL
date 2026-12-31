@@ -245,7 +245,6 @@ priv struct Caster {
 }
 
 // `missing` of the report sums those of the players: `casts` lacks that many.
-
 @derive(std.Json)
 priv struct CastReport {
     schemaVersion: u64 = 1

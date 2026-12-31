@@ -48,7 +48,7 @@ def load(path):
     game = moving.load(path)
     if not game:
         return None
-    data = path.read_bytes()
+    data = rofl.read(path)
     start, end, _, meta = rofl.envelope(data)
     game |= dict(players=json.loads(meta["statsJson"]), spawns=[], pings=[], stats=[])
     for rec in rofl.records(data, start, end):
@@ -374,7 +374,7 @@ def report(game, names, sender, known):
             place = [None, None]
             if p.raw[4] in known["proved"] and p.raw[8] in known["proved"]:
                 place = [floor(value(known["table"], p.raw[at:at + 4]) + 1000.5) - 1000 for at in (2, 6)]
-            out.append(dict(atMs=floor(p.time * 1000 + 0.5), slot=sender[p.ids[0]] - 0xd1, kind=names[p.kind],
+            out.append(dict(timeMs=floor(p.time * 1000 + 0.5), slot=sender[p.ids[0]] - 0xd1, kind=names[p.kind],
                             on="ground" if not p.aimed else "unit" if slot is None else "champion", target=slot, x=place[0], z=place[1]))
     return out
 

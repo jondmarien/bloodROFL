@@ -53,7 +53,7 @@ COLUMNS = ("SPELL1_CAST", "SPELL2_CAST", "SPELL3_CAST", "SPELL4_CAST", "SUMMON_S
 
 
 def load(path):
-    data = path.read_bytes()
+    data = rofl.read(path)
     try:
         start, end, version, meta = rofl.envelope(data)
     except rofl.FormatError:

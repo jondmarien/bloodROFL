@@ -18,6 +18,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
+import objectives_16_24 as taken
 import packets_16_24 as survey
 import positions_16_24 as moving
 import rofl_16_24 as rofl
@@ -32,14 +33,23 @@ def load(path):
     game = moving.load(path)
     if not game:
         return None
-    data = path.read_bytes()
+    data = rofl.read(path)
     start, end, _, meta = rofl.envelope(data)
-    game |= dict(players=json.loads(meta["statsJson"]), blocks=[])
+    game |= dict(blocks=[], monsters=[])
+    died = {}
     for rec in rofl.records(data, start, end):
         if rec.tag == 1:
             body = rofl.inflate(rec)
             game["blocks"] += [(b.time, b.packet, b.param - game["base"], body[b.start:b.start + b.length])
                                for b in rofl.blocks(body) if b.packet in (USE, EFFECT) and 0 <= b.param - game["base"] < 10]
+            for b in rofl.blocks(body):
+                if b.packet == taken.DIES:
+                    died.setdefault(taken.ms(b.time), set()).add(taken.killer(body[b.start:b.start + b.length]))
+                elif b.packet == taken.EPIC and b.length > 60:
+                    game["monsters"].append((b.time, taken.MONSTERS.get(body[b.start + 20:b.start + 25].hex())))
+    # The time, the monster and the team that took it, if only champions of one team killed something then.
+    game["monsters"] = [(t, name, teams.pop()) for t, name in game["monsters"]
+                        if len(teams := {s > 4 for s in died.get(taken.ms(t), ()) if s is not None}) == 1]
     return game
 
 
@@ -151,9 +161,14 @@ def main():
     check("finished recalls whose next update is at the own fountain", sum(d < HOME for d in landed), len(landed))
     still = sum(all(moving.apart(moving.walk(u, b), u[2][0]) < 30 for u in g["paths"][s] if a + .2 < u[0] < b - .1) for g, s, a, b in done)
     check("stood still from start to finish", still, len(done))
-    baron = {(id(g), side): any(int(p["BARON_KILLS"]) for p in g["players"][5 * side:5 * side + 5]) for g in games for side in (0, 1)}
-    short = [baron[id(g), s > 4] for g, s, a, b in done if b - a < 6]
-    print(f"short recalls by teams that killed Baron: {sum(short)} of {len(short)}. Such teams: {sum(baron.values())} of {len(baron)}")
+    def after(g, s, start, name, within, alive):
+        """Whether the own team took this monster at most so long before, and the champion has not died since."""
+        return any(n == name and side == (s > 4) and 0 <= start - t <= within and not (alive and any(t < d < start for d in g["dead"][s])) for t, n, side in g["monsters"])
+    for seconds, pick in ((4, lambda d: d < 6), (8, lambda d: d >= 6)):
+        some = [(g, s, a) for g, s, a, b in done if pick(b - a)]
+        print(f"recalls of {seconds} s: {len(some)}, at most 185 s after an own Baron and alive since: {sum(after(*r, 'SRU_Baron', 185, True) for r in some)}")
+        rest = [r for r in some if not after(*r, "SRU_Baron", 1e9, False)]
+        print(f"  with no own Baron before: {len(rest)}, of these at most 434 s after an own Rift Herald: {sum(after(*r, 'SRU_RiftHerald', 434, False) for r in rest)}")
     why = Counter()
     for g, s, a, b in rows:
         if b is None:

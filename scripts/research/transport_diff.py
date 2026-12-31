@@ -26,7 +26,7 @@ from compression import zstd
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from legacy_study import ALLOWLIST, CLOCKED, decode, plausible  # noqa: E402
-from rofl_16_24 import MAX_CHUNK, MAX_TOTAL, FormatError, envelope, inflate, records  # noqa: E402
+from rofl_16_24 import MAX_CHUNK, MAX_TOTAL, FormatError, envelope, inflate, read, records  # noqa: E402
 
 TIMEOUT = 60
 CLOCK_LIMIT = 4096
@@ -144,7 +144,7 @@ def corpus(exe, folders, expect):
     paths = sorted(p for d in folders for p in d.iterdir() if p.suffix.lower() == ".rofl" and p.is_file())
     totals, builds, failures = Counter(), Counter(), []
     with ThreadPoolExecutor(4) as pool:
-        jobs = pool.map(lambda p: compare(exe, p, p.read_bytes()), paths)
+        jobs = pool.map(lambda p: compare(exe, p, read(p)), paths)
         for ordinal, (agrees, report) in enumerate(jobs, 1):
             if not agrees:
                 failures.append({"replay": ordinal})

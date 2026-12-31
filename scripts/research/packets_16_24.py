@@ -45,10 +45,12 @@ KNOWN = {
     204: ("Level-up", "economy"), 1288: ("Item bought or granted", "economy"), 225: ("Item removed", "economy"),
     252: ("Item slots swapped", "economy"), 937: ("Item used. Last byte `d0`: recall started", "economy"), 417: ("Inventory set", "economy"),
     1268: ("Damage", "combat"), 901: ("Spell cast", "combat"),
+    693: ("Health and other changing values of units", "health"),
     1004: ("Ping or other announcement", "pings"), 398: ("Several things. Last byte `6b`: recall finished", "recalls"),
 }
 EVENTS, KINDS = 1104, {0x72: "ASSISTS", 0x1a: "NUM_DEATHS", 0xa6: "CHAMPIONS_KILLED", 0x89: "DOUBLE_KILLS", 0x63: "TRIPLE_KILLS", 0x2c: "RIFT_HERALD_KILLS"}
-MEASURED = {EVENTS: "Event feed. Byte 1 is the type: `72` assist, `1a` death, `a6` kill, `89` double kill, `63` triple kill, `2c` Rift Herald taken"}# The same classes on 16.9, to grade the comparison of shapes.
+MEASURED = {EVENTS: "Event feed. Byte 1 is the type: `72` assist, `1a` death, `a6` kill, `89` double kill, `63` triple kill, `2c` Rift Herald taken"}
+# The same classes on 16.9, to grade the comparison of shapes.
 SAME = {472: 197, 1068: 494, 920: 1160, 916: 666, 214: 1248, 64: 204, 306: 1288, 1045: 225, 378: 252, 1196: 937, 652: 1268, 985: 901, 296: 111}
 
 
@@ -57,7 +59,7 @@ def load(path):
     game = moving.load(path)
     if not game:
         return None
-    data = path.read_bytes()
+    data = rofl.read(path)
     start, end, _, meta = rofl.envelope(data)
     base, kinds, keys = game["base"], {}, Counter()
     spawns, feed = [], Counter()

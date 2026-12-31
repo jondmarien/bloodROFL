@@ -31,7 +31,7 @@ Columns:
 
 The table describes the Rust crate. The separate [Blood reader](BLOOD-USAGE.md)
 selects transport by exact build, thirteen in all from 15.15.701.6241 to
-16.24.846.9498. On 16.24 it also reads [champion deaths](research/16.24-deaths.md), [when the enemy sees each champion](research/16.24-vision.md), [champion positions](research/16.24-positions.md) and [wards](research/16.24-wards.md). It includes three builds of 16.21
+16.24.846.9498. On 16.24 it also reads [fourteen timelines](BLOOD-USAGE.md#timelines-of-1624), from deaths and objectives to damage and items. It includes three builds of 16.21
 and 16.24 whose changed framing the Rust crate rejects. Its scoreboard commands
 are verified on 16.24.846.9498 only. The README has a
 [summary of what it supports](../README.md#-what-it-supports).

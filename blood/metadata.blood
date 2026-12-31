@@ -67,7 +67,8 @@ priv fn used(key: str) -> bool {
         "SPELL4_CAST" | "SUMMON_SPELL1_CAST" | "SUMMON_SPELL2_CAST" |
         "COMMAND_PINGS" | "ON_MY_WAY_PINGS" | "ENEMY_VISION_PINGS" | "ENEMY_MISSING_PINGS" |
         "RETREAT_PINGS" | "ASSIST_ME_PINGS" | "GET_BACK_PINGS" | "ALL_IN_PINGS" |
-        "NEED_VISION_PINGS" | "PUSH_PINGS" => true,
+        "NEED_VISION_PINGS" | "PUSH_PINGS" | "BASIC_PINGS" | "DANGER_PINGS" | "HOLD_PINGS" |
+        "VISION_CLEARED_PINGS" => true,
         _ => is_stat(key),
     }
 }

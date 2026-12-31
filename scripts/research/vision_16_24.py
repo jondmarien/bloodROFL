@@ -25,7 +25,7 @@ DEATH = 197  # Proved by deaths_16_24.py.
 
 def load(path):
     """Everything the study needs from one replay, or None for another build."""
-    data = path.read_bytes()
+    data = rofl.read(path)
     try:
         start, end, version, meta = rofl.envelope(data)
     except rofl.FormatError:

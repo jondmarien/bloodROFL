@@ -32,7 +32,7 @@ AMOUNT = inverse(bytes(rotl(swap(rotl(x + 0xc8 & 255, 3)) + 0x23 & 255, 6) ^ 0xf
 
 
 def load(path):
-    data = path.read_bytes()
+    data = rofl.read(path)
     try:
         start, end, version, _ = rofl.envelope(data)
     except rofl.FormatError:

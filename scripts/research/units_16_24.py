@@ -68,7 +68,7 @@ CHAMPION_KILLERS = bytes((0xb3, 0xb0, 0xb2, 0xb9, 0xbb, 0xb8, 0xba, 0xb5, 0xb7, 
 
 
 def load(path):
-    data = path.read_bytes()
+    data = rofl.read(path)
     try:
         start, end, version, meta = rofl.envelope(data)
     except rofl.FormatError:

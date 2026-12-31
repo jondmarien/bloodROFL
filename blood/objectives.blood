@@ -231,7 +231,9 @@ priv fn epic(notes: Vec<Note>, made: Set<u32>, at: u64, base: u32, people: Vec<F
     while i < notes.len() && to_ms(notes[i].time) == now {
         let other = notes[i]
         if other.packet == 1137 && made.contains(other.param) && same_unit(n.unit, other.param) {
-            let slot = slot_of(other, base)
+            let read = slot_of(other, base)
+            // A monster that leaves names itself, in 1190 too.
+            let slot: Option<u64> = if n.killer == n.unit && mimics(other.param, read) { .None } else { read }
             if dead > 0 && slot != killer { mixed = true }
             dead += 1
             killer = slot
@@ -261,25 +263,26 @@ priv fn epic(notes: Vec<Note>, made: Set<u32>, at: u64, base: u32, people: Vec<F
 }
 
 // Who hit a building last, if that was at the time it fell: a champion with its slot,
-// a lane minion, or neither.
-priv fn last_hit(notes: Vec<Note>, at: u64, minions: Set<u32>, base: u32) -> (Option<str>, Option<u64>) {
+// a lane minion, or neither. Also gives the id, or 0.
+priv fn last_hit(notes: Vec<Note>, at: u64, minions: Set<u32>, base: u32) -> (Option<str>, Option<u64>, u32) {
     let i = at
     while i > 0 && to_ms(notes[i - 1].time) == to_ms(notes[at].time) {
         i -= 1
         let hit = notes[i]
         if hit.packet != 1268 || hit.param != notes[at].param { continue }
-        if hit.killer >= base && hit.killer - base < 10 { return (.Some("champion"), .Some((hit.killer - base).to_u64())) }
-        return (if minions.contains(hit.killer) { .Some("minion") } else { .None }, .None)
+        if champion_slot(hit.killer, base) is .Some(s) { return (.Some("champion"), .Some(s), hit.killer) }
+        return (if minions.contains(hit.killer) { .Some("minion") } else { .None }, .None, hit.killer)
     }
-    (.None, .None)
+    (.None, .None, 0)
 }
 
 // The scoreboard can credit a champion with a building that a minion hit last, so
-// `killer` and `lastHit` are two facts. The packet names the killer; if it does not, a
-// champion that hit last is the killer.
-priv fn fallen(n: Note, owner: u64, kind: str, killer: Option<u64>, move last: (Option<str>, Option<u64>), people: Vec<Fighter>) -> Objective fails { Fault } {
-    let (lastHit, champion) = move last
-    let by = if killer is .Some(_) { killer } else { champion }
+// `killer` and `lastHit` are two facts. The packet names the killer. If 969 has the byte
+// of a champion that the table lacks, the one that hit last is the killer.
+priv fn fallen(n: Note, owner: u64, kind: str, killer: Option<u64>, move last: (Option<str>, Option<u64>, u32), people: Vec<Fighter>) -> Objective fails { Fault } {
+    let (lastHit, champion, hitter) = move last
+    let unread = n.packet == 969 && n.high == 0x25 && killer is .None
+    let by: Option<u64> = if mimics(hitter, killer) { .None } else if unread { champion } else { killer }
     if by is .Some(k) { if people[k].team == owner { fail problem(.Conflict, "objective-team") } }
     Objective { timeMs: to_ms(n.time), kind: kind.clone(), team: .Some(300 - owner), killer: by, lastHit }
 }

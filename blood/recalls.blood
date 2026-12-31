@@ -40,7 +40,7 @@ priv struct RecallReport {
     recalls: Option<Vec<Recall>> = .None
 }
 
-// Channels last eight seconds, or four with the gift of Baron. Real ones are at most 32 ms off.
+// Channels last eight seconds, or four, mostly after an own Baron. Real ones are at most 32 ms off.
 priv fn whole_channel(seconds: f64) -> bool {
     std.f64.abs(seconds - 8.0) <= 0.1 || std.f64.abs(seconds - 4.0) <= 0.1
 }

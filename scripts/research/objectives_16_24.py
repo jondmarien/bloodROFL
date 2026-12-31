@@ -100,7 +100,7 @@ def load(path):
     game = moving.load(path)
     if not game:
         return None
-    data = path.read_bytes()
+    data = rofl.read(path)
     start, end, _, meta = rofl.envelope(data)
     game["players"], game["live"], game["key"] = json.loads(meta["statsJson"]), defaultdict(list), defaultdict(list)
     for rec in rofl.records(data, start, end):
@@ -201,15 +201,15 @@ def timeline(game, table):
     known = lambda by: by if by in ("champion", "minion") else None
     for time, unit, raw in game["live"][TURRET]:
         if (at := PLACES.get(unit - 0x40000000)):
-            by, champion = last_hit(game, time, unit)
-            slot = killer(raw)
+            by, _ = last_hit(game, time, unit)
             out.append(dict(timeMs=ms(time), kind="turret", element=None, lane=at[1], tier=at[2], team=300 - at[0],
-                            killer=champion if slot is None else slot, lastHit=known(by), taken=True))
+                            killer=killer(raw), lastHit=known(by), taken=True))
     for time, unit, raw in game["live"][BUILDING]:
         low = unit - 0x40000000
         slot = table.get(raw[-2]) if len(raw) > 1 and raw[-1] == 0x25 else None
         by, champion = last_hit(game, time, unit)
-        slot = champion if slot is None else slot
+        if slot is None and len(raw) > 1 and raw[-1] == 0x25:
+            slot = champion  # A byte the table lacks.
         owner, lane = INHIBITORS[low][:2] if low in INHIBITORS else (NEXUS[low], None)
         out.append(dict(timeMs=ms(time), kind="inhibitor" if lane else "nexus", element=None, lane=lane, tier=None,
                         team=300 - owner, killer=slot, lastHit=known(by), taken=bool(lane) or not surrendered))
@@ -401,7 +401,7 @@ def main():
 
     check("turrets whose killers stood nearest to their place", *best_place([(p, t, u, k) for p, f in zip(paths, turrets) for t, u, k in f if k is not None], PLACES))
     again = [t - d[u] for d, f in zip(down, turrets) for t, u, _ in f if t != d[u]]
-    print("fell twice:", len(again))
+    print(f"fell twice: {len(again)}, the soonest after {min(again):.0f} s")
     check("of these, nexus turrets after 3 minutes or more", sum(x >= 180 for x in again), len(again))
 
     def states(packet, falls, where, value, back):
@@ -461,6 +461,7 @@ def main():
     check("replays where blue top fell and super minions came top", top["top"] > 0, True)
     twice = [b - a for f in barracks for u in INHIBITORS for a, b in zip([t for t, x, _ in f if x == u], [t for t, x, _ in f if x == u][1:])]
     check("inhibitors that fell again, after 5 minutes or more", sum(x >= 300 for x in twice), len(twice))
+    print(f"  the soonest after {min(twice):.0f} s")
     check("nexus without a killer only after a surrender", sum((len(f[0][2]) == 1) == (stat(g, "GAME_ENDED_IN_SURRENDER")[0] == 1) for g, f in zip(games, halls)), n)
     table = learn_building_killers(games)
     print("killer byte by slot:", {s: f"{b:02x}" for b, s in sorted(table.items(), key=lambda x: x[1])})

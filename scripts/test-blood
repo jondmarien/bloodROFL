@@ -305,7 +305,7 @@ class TestDeaths(Feed):
         refuse(b"kill-count", self.FEED, kills={5: 0})
         refuse(b"death-team", [(61, 0, 1)])
         refuse(b"death-team", [(61, 0, 0)])
-        # Another unit can share a champion's low byte. The high one decides.
+        # Another unit can share a champion's low byte. The high one decides, but for ids from 0x4000a880 to 0x4000ad7f.
         self.assertIsNone(self.call([(61, 0, None)], tail=b"\xb8\x12")["deaths"][0]["killer"])
         # A few credited kills can lack a named killer. More means the table is wrong.
         self.assertEqual(self.call([(61, 0, None)], kills={5: 1})["unnamedKills"], 1)
@@ -319,6 +319,7 @@ class TestDeaths(Feed):
                      ["wards"], ["wards", self.file, "x"], ["wards", self.file],
                      ["score"], ["score", self.file, "x"], ["score", self.file],
                      ["objectives"], ["objectives", self.file, "x"], ["objectives", self.file],
+                     ["units"], ["units", self.file, "x"], ["units", self.file],
                      ["economy"], ["economy", self.file, "x"], ["economy", self.file],
                      ["stats"], ["stats", self.file, "x"], ["stats", self.file],
                      ["damage"], ["damage", self.file, "x"], ["damage", self.file],
@@ -783,7 +784,6 @@ TURRETS = {
     0x135: (200, "mid", "nexus"), 0x14a: (200, "mid", "nexus"),
 }
 INHIBITORS = {0x12d: (100, "top"), 0x134: (100, "mid"), 0x140: (100, "bot"), 0x141: (200, "top"), 0x132: (200, "mid"), 0x142: (200, "bot")}
-NEXUS = {0x14f: 100, 0x14b: 200}
 BREAKERS = {0: 0xb2, 3: 0x91, 5: 0x08, 6: 0xd8, 7: 0xfe, 8: 0x8c, 9: 0xc1}
 UNITS = 0x40000000
 
@@ -1004,8 +1004,25 @@ class TestObjectives(Feed):
                   struck(1200, 0x141, hero + 2), [(1200, 969, UNITS + 0x141, b"xyz\x77\x25")]]
         report = self.objectives(blocks, want)
         self.assertEqual((report["objectives"], report["unnamedKills"]), (want, 0))
-        self.refuse(b"objective-team", [struck(1000, 0x134, hero), building(1000, 0x134, None)], [event(1000000, "inhibitor", 200, None)])
+        self.refuse(b"objective-team", [struck(1000, 0x134, hero), [(1000, 969, UNITS + 0x134, b"xyz\x77\x25")]], [event(1000000, "inhibitor", 200, None)])
         self.refuse(b"damage", [[(1000, 1268, UNITS + 0x134, b"head")], building(1000, 0x134, None)], [event(1000000, "inhibitor", 200, None)])
+
+        # If the packet names a unit that is no champion, the last hit does not make one the killer.
+        want = [event(900000, "turret", 100, None, lane="bot", tier="outer", lastHit="champion"), event(1000000, "inhibitor", 200, None, lane="mid", lastHit="champion")]
+        blocks = [struck(900, 0x147, hero), turret(900, 0x147, None), struck(1000, 0x134, hero + 5), building(1000, 0x134, None)]
+        self.assertEqual(self.objectives(blocks, want)["objectives"], want)
+
+    def test_ids_that_end_like_a_champion(self):
+        # A champion that kills a monster with such an id stays the killer.
+        want = [event(400000, "dragon", 200, 6, element="Fire")]
+        self.assertEqual(self.objectives([monster(400, 0xa880 + 6 * 128 + 5, "dragon", "Fire", 6)], want)["objectives"], want)
+        minion = 0xa880 + 3 * 128 + 5
+        herald = monster(400, minion, "riftHerald", None, None, alone=True)[:2] + [(400, 1137, UNITS + minion, b"payload" + by(3))]
+        want = [event(400000, "riftHerald", None, None, taken=False), event(900000, "turret", 100, None, lane="bot", tier="outer", lastHit="minion"),
+                event(1000000, "inhibitor", 100, None, lane="top", lastHit="minion")]
+        blocks = [herald, [(1, 1225, UNITS + minion, b"minion")], struck(900, 0x147, UNITS + minion), turret(900, 0x147, 3),
+                  struck(1000, 0x141, UNITS + minion), building(1000, 0x141, 3)]
+        self.assertEqual(self.objectives(blocks, want)["objectives"], want)
 
     def test_limit(self):
         self.refuse(b"objectives", [turret(900, 0x147, None) * 300], [])
@@ -1639,10 +1656,15 @@ class TestHealth(Feed):
         refuse((5, 2, 601, None))  # More than the maximum.
         refuse((5, 2, None, 599))
         refuse(falls=False)  # Champions that die without losing their health.
-        # Not every death shows it in time. One of five may miss.
+        # Not every death shows it in time. One of five may miss, and two in any game.
         late = [(t + 0.03, v, 0.0, None) for t, v, _ in self.FEED]
         self.assertEqual(self.vitals(*late[:4], falls=False)["timeline"], "ok")
-        refuse(*late[:3], falls=False)
+        self.assertEqual(self.vitals(*late[:3], falls=False)["timeline"], "ok")
+        refuse(*late[:2], falls=False)
+        self.FEED = self.FEED[:1]
+        self.assertEqual(self.vitals((61.5, 0, 3.0, None), falls=False)["timeline"], "ok")
+        self.FEED = [(60 + i / 100, 0, None) for i in range(1025)]
+        self.assertIn(b"Limit stage=health", self.vitals(falls=False))
         self.assertIn(b"stage=health", self.call(self.FEED))  # No values at all.
 
     def test_unverified(self):
@@ -1680,9 +1702,9 @@ class TestPings(Feed):
         self.assertEqual([(p["slot"], p["champion"], p["team"]) for p in report["players"]],
                          [(i, f"Hero{i}", 100 if i < 5 else 200) for i in range(10)])
         self.assertEqual((report["timeline"], report["pings"]), ("ok", [
-            dict(atMs=10000, slot=0, kind="COMMAND", on="ground", target=None, x=8192, z=8192),
-            dict(atMs=11250, slot=9, kind="RETREAT", on="champion", target=3, x=8192, z=8192),
-            dict(atMs=12000, slot=5, kind="PUSH", on="unit", target=None, x=8192, z=8192)]))
+            dict(timeMs=10000, slot=0, kind="COMMAND", on="ground", target=None, x=8192, z=8192),
+            dict(timeMs=11250, slot=9, kind="RETREAT", on="champion", target=3, x=8192, z=8192),
+            dict(timeMs=12000, slot=5, kind="PUSH", on="unit", target=None, x=8192, z=8192)]))
 
     def test_every_kind_sender_and_target(self):
         rows = [(10 + i, i, kind, dict(target=bytes([TARGETS[9 - i], 0x25]))) for i, kind in enumerate(PING_CODES)]
@@ -1709,7 +1731,14 @@ class TestPings(Feed):
         refuse(b"ping-count", one, extra=none)
         refuse(b"ping-count", extra=[none[0] | dict(PUSH_PINGS="1")] + none[1:])
         refuse(b"ping-count", one, (11, 4, "PUSH", {}), extra=none[:3] + [none[0] | dict(PUSH_PINGS="2")] + none[4:])
-        refuse(b"ping-kind", (10, 3, 0x77, {}), extra=none)
+        # A kind without a known byte is null, if the scoreboard counts as many of the kinds never seen.
+        rare = none[:3] + [none[0] | dict(HOLD_PINGS="1", BASIC_PINGS="1")] + none[4:]
+        two = (10, 3, 0x77, {}), (11, 3, 0x78, {})
+        self.assertEqual([p["kind"] for p in self.pings(*two, extra=rare)["pings"]], [None, None])
+        refuse(b"ping-count", two[0], extra=rare)
+        refuse(b"ping-count", two[0], extra=none)
+        huge = [none[0] | dict(HOLD_PINGS=str(1 << 63), BASIC_PINGS=str(1 << 63))] * 10
+        self.assertNotIn(b"trap", self.pings(one, extra=huge))
         refuse(b"scoreboard", one, extra=[{}] * 10)
         good = ping(3, "PUSH")
         for size in range(len(good)):

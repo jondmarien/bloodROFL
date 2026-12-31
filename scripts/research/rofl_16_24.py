@@ -277,6 +277,14 @@ def spread(old, value):
     return (value, value) if old is None else (min(old[0], value), max(old[1], value))
 
 
+def read(path):
+    """The bytes of a replay. As with `ask`, an error does not show the path."""
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        sys.exit(f"cannot read a replay: {type(error).__name__}")
+
+
 def ask(exe, command, path, timeout=60):
     """What a rofl.exe command prints as JSON. An error does not show the path, because its name holds the match id."""
     try:

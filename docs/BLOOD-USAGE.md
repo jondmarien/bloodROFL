@@ -1,7 +1,7 @@
 # Native Blood replay reader for Windows x64
 
-The executable reads local ROFL2 scoreboard metadata offline and can check
-the transport layer of thirteen exact builds. It uses Blood, Windows file
+The executable reads local ROFL2 scoreboard metadata offline, can check
+the transport layer of thirteen exact builds and reads fourteen timelines of patch 16.24. It uses Blood, Windows file
 APIs and a statically linked Zstandard 1.5.7. It never launches Rust, Python, a client or
 a game. See the [MIT license](../LICENSE) and [credits](../CREDITS.md),
 including Mowokuma's original parser work. Anyone who passes on an executable
@@ -147,15 +147,48 @@ with a sanitized error kind and stage on stderr and no partial rows. A
 `byte` offset is absolute. A `decodedByte` index is relative to the
 decoded stats string.
 
+## Timelines of 16.24
+
+All timelines work on builds 16.24.845.1217 and 16.24.846.9498 only, need no match token
+and take one file. They share these rules:
+
+* `timeline` is `ok`, or `unverified` with null lists when the build, the player count or the
+  champion ids are not the ones studied, or no champion died. Only `deaths` gives `ok` and an
+  empty list for a game without a death.
+* `players` has `slot` 0 to 9 in scoreboard order, `champion` and `team`. All other lists use
+  the slot. Times are milliseconds of game time.
+* Each command first proves the champions with the death feed, and compares its result with
+  other parts of the same file. A difference gives exit 1, `Conflict` and no output.
+* `null` means that the field does not apply, that the replay does not say, or that the reader is
+  not sure.
+* Like `transport`, they refuse games from about 67 minutes of play.
+* `objectives`, `units`, `pings` and `recalls` know the ids of one kind of game only. A replay
+  with other champion ids is `unverified` there.
+
+| Command | Since | JSON size per replay |
+|---|---|---|
+| [`deaths`](#death-timeline) | v0.2.0 | up to 6 KB |
+| [`vision`](#vision-timeline) | v0.3.0 | 10 to 30 KB |
+| [`positions`](#positions) | v0.4.0 | 140 to 340 KB |
+| [`wards`](#wards) | v0.5.0 | up to 20 KB |
+| [`score`](#score) | v0.6.0 | 5 to 20 KB |
+| [`objectives`](#objectives) | v0.6.0 | up to 6 KB |
+| [`units`](#units) | v0.6.0 | 90 to 300 KB |
+| [`economy`](#economy) | v0.6.0 | 50 to 105 KB |
+| [`stats`](#stats) | v0.6.0 | 50 to 105 KB |
+| [`damage`](#damage) | v0.6.0 | 290 to 790 KB |
+| [`health`](#health) | v0.6.0 | 0.8 to 2.1 MB |
+| [`casts`](#casts) | v0.6.0 | 70 to 210 KB |
+| [`pings`](#pings) | v0.6.0 | 10 to 35 KB |
+| [`recalls`](#recalls) | v0.6.0 | 4 to 10 KB |
+
 ## Death timeline
 
 ```powershell
 & $exe deaths $file
 ```
 
-Lists every champion death in time order, with the killer. It works on builds
-16.24.845.1217 and 16.24.846.9498 only, and needs no match token. Like `transport`,
-it refuses games from about 67 minutes of play. It was added in v0.2.0.
+Lists every champion death in time order, with the killer.
 
 | Field | Meaning |
 |---|---|
@@ -235,6 +268,108 @@ scoreboard. A difference gives exit 1, `Conflict` and no output. The output does
 not say who destroyed a ward. [The study](research/16.24-wards.md) has the evidence
 and limits.
 
+## Score
+
+`score` adds assists, respawns and running totals to the deaths.
+
+| Field | Meaning |
+|---|---|
+| `kills` | `timeMs`, `victim`, `killer`, the slots of the `assists`, and `respawnMs`, or `null` if the game ended first |
+| `players[].score` | `[timeMs, kills, deaths, assists]` after each change |
+| `players[].kills`, `deaths`, `assists` | Final totals |
+
+[The study](research/16.24-score.md) has the evidence and limits.
+
+## Objectives
+
+`objectives` lists epic monsters, turrets, inhibitors and the nexus in time order.
+
+| Field | Meaning |
+|---|---|
+| `kind` | `dragon`, `elderDragon`, `baron`, `riftHerald`, `voidGrub`, `turret`, `inhibitor` or `nexus` |
+| `element` | Of a dragon, such as `Fire` |
+| `lane`, `tier` | `top`, `mid` or `bot`, and `outer`, `inner`, `inhibitor` or `nexus` for a turret |
+| `team` | The team that took it, not the one that lost it |
+| `killer` | The champion that the game names |
+| `lastHit` | `champion` or `minion` for a building, otherwise `null` |
+| `taken` | `false` if nobody took it: a herald that left, or a nexus after a surrender |
+| `unnamedKills` | Kills on the scoreboard that no entry names |
+
+The game often credits a turret to a champion although a minion hit it last, so `killer`
+and `lastHit` can differ. [The study](research/16.24-objectives.md) has the evidence.
+
+## Units
+
+`units` lists lane minions as `waves`, and jungle and epic monsters, pets, traps, objects and
+plants in `units`. Wards have their own command, and invisible helpers are left out.
+
+| Field | Meaning |
+|---|---|
+| `waves[]` | `spawnedMs`, `team`, `lane`, and the times at which each `melee`, `caster`, `siege` and `super` minion went away |
+| `units[].kind`, `category` | The game's own name, and `monster`, `pet`, `trap`, `object` or `plant` |
+| `units[].team`, `owner` | Team, and the slot of the champion it belongs to |
+| `units[].spawnedMs`, `endedMs`, `end` | Start and end. `end` is `killed`, `removed` or `null` if in doubt |
+| `units[].x`, `z` | Where it appeared, if known |
+| `unnamed` | Units whose name could not be read. They are left out |
+
+It does not say who killed a minion or a camp. [The study](research/16.24-units.md) has the
+evidence.
+
+## Economy
+
+| Field | Meaning |
+|---|---|
+| `players[].levels` | `timeMs` and `level` |
+| `players[].minutes` | About once a minute: `exp`, `goldEarned`, `goldSpent`, `minions`, `monsters` and `itemsBought` |
+| `players[].items` | `timeMs`, `event`, inventory `slot` and the public `item` number, or `null` if it is not known. `to` is the other slot of a swap. A purchase has its list `price` and the `goldLeft` after it |
+
+`event` is `bought`, `granted` by the game, `removed`, `swapped`, `usedUp` or `undone`. A sale
+and a part that goes into another item are both `removed`. If a player's events do not add
+up to the final items, `items` is `null` and `itemsStatus` is `unresolved`. The levels and
+minutes stay. [The study](research/16.24-economy.md) has the evidence.
+
+## Stats
+
+`stats` gives 60 counters of the scoreboard about once a minute, such as damage by type,
+healing, wards, pings and multikills. `timesMs` holds the times, and each list in `values` has
+one number for each of them. Values are those of the game, so `lastTakedownTime` is in seconds.
+The field names follow those of the scoreboard, some shortened, such as `heal` and `turrets`.
+[The study](research/16.24-stats.md) has the evidence.
+
+## Damage
+
+`damage` lists each hit on a champion: `timeMs`, `source`, `target`, `kind` (`physical`, `magic`
+or `true`) and `amount`. `source` is a slot, or `null` for minions, turrets, monsters and pets.
+Damage over time appears as many small hits. Before printing, the sums per player and type must
+equal the scoreboard. [The study](research/16.24-combat.md) has the evidence.
+
+## Health
+
+`health` lists the `current` and `maximum` health of each champion at every change, at most ten
+times a second. Several hits within a tenth of a second show as one step. Shields are not
+part of the value. About 3.5% of deaths come without a health of 0 in time, so use `deaths`
+for deaths. [The study](research/16.24-health.md) has the evidence.
+
+## Casts
+
+`casts` lists `timeMs`, `slot` (the player) and `spell`: `Q`, `W`, `E`, `R`, the summoner spells
+`D` and `F`, or `item`, `trinket`, `recall`, or `null` for attacks and parts of spells. The scoreboard counts
+about 3% more casts than the packets hold. `missing` gives the difference for each player and
+spell. [The study](research/16.24-combat.md) has the evidence.
+
+## Pings
+
+`pings` lists `timeMs`, `slot` of the sender, `kind` as on the scoreboard or `null` for a kind
+that no replay studied has, and what it was `on`: `ground`, `champion` with its slot as `target`, or `unit`. `x` and `z` are `null` for 600 of the
+2,183 pings studied, because not every byte of the coordinates is known.
+[The study](research/16.24-pings.md) has the evidence.
+
+## Recalls
+
+`recalls` lists `slot`, `startedMs` and `finishedMs`, which is `null` for a recall that was broken
+off. It does not say why. `startedMs` is about half a second after the key press. Other ways home, such as a teleport, are not listed.
+[The study](research/16.24-recalls.md) has the evidence.
+
 ## Rename copies
 
 ```powershell
@@ -281,6 +416,9 @@ python -I scripts/research/deaths_16_24.py $corpus $legacy --expect 10 --exe "$o
 python -I scripts/research/vision_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 python -I scripts/research/positions_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 python -I scripts/research/wards_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
+foreach ($study in 'score', 'objectives', 'units', 'economy', 'stats', 'combat', 'health', 'pings', 'recalls') {
+    python -I "scripts/research/${study}_16_24.py" $corpus $legacy --expect 10 --exe "$out\rofl.exe"
+}
 Push-Location blood
 blood build replay.bench.main --release -o "$out\rofl-bench.exe"
 Pop-Location
@@ -318,9 +456,9 @@ a loaded host took up to 2.9 seconds. The timing drivers keep their own limits.
 
 Windows x64 verification used Blood 0.0.28 (#905363dd, store #b6a0044a).
 Check and all three release builds passed. Lint reported zero findings and
-all 17 Blood tests passed, one of them also over 500 generated seeds. All 46
-release process tests passed, seven of them for transport, six for deaths, four
-for vision, five for positions and five for wards. The metadata tests
+all 17 Blood tests passed, one of them also over 500 generated seeds. All 119
+release process tests passed, 7 of them for transport and the rest but 19 for the
+timelines of 16.24. The metadata tests
 include 960 truncations, invalid Unicode and JSON, dates in filenames, path and
 directory limits, locked files, hard links, junctions, four competing
 apply processes and a late collision after 15 moves.

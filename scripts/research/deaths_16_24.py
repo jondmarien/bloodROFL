@@ -23,7 +23,7 @@ BUILDS = ("16.24.845.1217", "16.24.846.9498")
 
 def load(path):
     """Champion ids, players and every block of a champion, or None for another build."""
-    data = path.read_bytes()
+    data = rofl.read(path)
     try:
         start, end, version, meta = rofl.envelope(data)
     except rofl.FormatError:

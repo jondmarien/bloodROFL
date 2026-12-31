@@ -144,6 +144,8 @@ priv fn cents(v: f64) -> f64 {
 priv fn health(path: str) -> HealthReport needs { Win } fails { Fault } {
     let s = study(path, Events { want_health: true })?
     let .Some(base) = s.base else { return HealthReport { version: s.version.clone() } }
+    // Most deaths seen in one replay: 130. Each is compared with every health of 0.
+    if s.falls.len() > 1024 { fail problem(.Limit, "health") }
     let players: Vec<Patient> = []
     let lost: Vec<bool> = Vec.filled(s.falls.len(), false)
     for p in s.people {
@@ -171,9 +173,9 @@ priv fn health(path: str) -> HealthReport needs { Win } fails { Fault } {
         players.push(Patient { slot: p.slot, champion: p.champion.clone(), team: p.team, health: move levels })
     }
     // Policy. A few deaths do not show health 0 in time, and why is not known. In the
-    // replays studied at least 92% of them do.
+    // replays studied at least 92% of them do. Two may miss in any game, however short.
     let zero: u64 = 0
     for hit in lost { if hit { zero += 1 } }
-    if zero * 5 < lost.len() * 4 { fail problem(.Conflict, "health") }
+    if lost.len() - zero > 2 && zero * 5 < lost.len() * 4 { fail problem(.Conflict, "health") }
     HealthReport { version: s.version.clone(), timeline: "ok", players: .Some(move players) }
 }
