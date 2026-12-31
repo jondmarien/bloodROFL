@@ -326,7 +326,8 @@ class TestDeaths(Feed):
                      ["casts"], ["casts", self.file, "x"], ["casts", self.file],
                      ["health"], ["health", self.file, "x"], ["health", self.file],
                      ["pings"], ["pings", self.file, "x"], ["pings", self.file],
-                     ["recalls"], ["recalls", self.file, "x"], ["recalls", self.file]):
+                     ["recalls"], ["recalls", self.file, "x"], ["recalls", self.file],
+                     ["all"], ["all", self.file, "x"], ["all", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
@@ -1813,6 +1814,34 @@ class TestRecalls(Feed):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d))):
             report = self.call(deaths, channels=[begin(10, 0)], **fields)
             self.assertEqual((report["timeline"], report["players"], report["recalls"]), ("unverified", None, None))
+
+
+class TestAll(Feed):
+    COMMAND = "all"
+    NAMES = ["deaths", "score", "objectives", "units", "economy", "stats", "damage", "health", "casts", "positions", "vision", "wards", "pings", "recalls"]
+
+    def test_same_as_each_command(self):
+        """Each timeline is what its own command prints, or null with the error of that command."""
+        none = {f"{k}_PINGS": "0" for k in PING_CODES}
+        buildings = dict.fromkeys([*TestObjectives.CREDIT.values(), *TestObjectives.LOST.values(), "GAME_ENDED_IN_SURRENDER"], "0")
+        seen = set()
+        for extra, fields in (([none | buildings] * 10, {}), (None, {}), (None, dict(version=b"16.24.846.9499"))):
+            report = self.call(self.FEED, extra=extra, **fields)
+            self.assertEqual(list(report), ["schemaVersion", "format", "version", "errors", *self.NAMES])
+            self.assertEqual((report["schemaVersion"], report["format"], report["version"]), (1, 2, fields.get("version", VERSION).decode()))
+            errors = {e["timeline"]: e["error"] for e in report["errors"]}
+            for name in self.NAMES:
+                p = subprocess.run([EXE, name, self.file], capture_output=True, timeout=TIMEOUT)
+                if p.returncode:
+                    self.assertEqual((report[name], errors.pop(name)), (None, p.stderr.decode().strip()))
+                else:
+                    self.assertEqual(report[name], json.loads(p.stdout))
+                    seen.add((name, report[name]["timeline"]))
+            self.assertEqual(errors, {})
+        self.assertLessEqual({("deaths", "ok"), ("objectives", "ok"), ("pings", "ok"), ("recalls", "ok"), ("health", "unverified")}, seen)
+
+    def test_refused_without_the_deaths(self):
+        self.assertIn(b"Conflict stage=death-count", self.call(self.FEED, dead={0: 0}))
 
 
 class TestLinkage(unittest.TestCase):

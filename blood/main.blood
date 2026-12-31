@@ -33,6 +33,57 @@ priv fn collect(dir: str) -> Vec<Footer> needs { Win } fails { Fault } {
     move files
 }
 
+priv const TIMELINES: [str; 14] = [
+    "deaths", "score", "objectives", "units", "economy", "stats", "damage",
+    "health", "casts", "positions", "vision", "wards", "pings", "recalls",
+]
+
+priv fn timeline(name: str, path: str) -> Option<str> needs { Win } fails { Fault } {
+    .Some(match name {
+        "deaths" => std.json.encode(deaths(path)?),
+        "score" => std.json.encode(running_score(path)?),
+        "objectives" => std.json.encode(objectives(path)?),
+        "units" => std.json.encode(units(path)?),
+        "economy" => std.json.encode(economy(path)?),
+        "stats" => std.json.encode(stats(path)?),
+        "damage" => std.json.encode(damage(path)?),
+        "health" => std.json.encode(health(path)?),
+        "casts" => std.json.encode(casts(path)?),
+        "positions" => std.json.encode(positions(path)?),
+        "vision" => std.json.encode(vision(path)?),
+        "wards" => std.json.encode(wards(path)?),
+        "pings" => std.json.encode(pings(path)?),
+        "recalls" => std.json.encode(recalls(path)?),
+        _ => return .None,
+    })
+}
+
+@derive(std.Json)
+priv struct Refusal {
+    timeline: str
+    error: str
+}
+
+// Every timeline in one object, each as its own command prints it. One that refuses the
+// replay is null and leaves the others alone. Without the deaths there is none at all.
+// shortcut: reads the file once per timeline, share one `study` if a second is too slow
+priv fn all_timelines(path: str) -> str needs { Win } fails { Fault } {
+    let version = deaths(path)?.version
+    let errors: Vec<Refusal> = []
+    let body = ""
+    for name in TIMELINES {
+        let text = timeline(name, path) catch {
+            e => {
+                errors.push(Refusal { timeline: name.clone(), error: message(e) })
+                .None
+            },
+        }
+        body.push(",\"$name\":")
+        body.push(text ?? "null")
+    }
+    "{\"schemaVersion\":1,\"format\":2,\"version\":${std.json.encode(version)},\"errors\":${std.json.encode(errors)}${body}}"
+}
+
 priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
     if args.len() < 2 { fail problem(.Usage, "command") }
     let path = local_path(args[1])?
@@ -44,21 +95,9 @@ priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
             compatibility: if f.version == "16.24.846.9498" { "scoreboardVerified" } else { "unverified" },
         })
     }
+    if args.len() == 2 && timeline(args[0], path)? is .Some(text) { return text }
+    if args[0] == "all" && args.len() == 2 { return all_timelines(path)? }
     if args[0] == "transport" && args.len() == 2 { return std.json.encode(transport(path)?) }
-    if args[0] == "deaths" && args.len() == 2 { return std.json.encode(deaths(path)?) }
-    if args[0] == "vision" && args.len() == 2 { return std.json.encode(vision(path)?) }
-    if args[0] == "positions" && args.len() == 2 { return std.json.encode(positions(path)?) }
-    if args[0] == "wards" && args.len() == 2 { return std.json.encode(wards(path)?) }
-    if args[0] == "score" && args.len() == 2 { return std.json.encode(running_score(path)?) }
-    if args[0] == "units" && args.len() == 2 { return std.json.encode(units(path)?) }
-    if args[0] == "objectives" && args.len() == 2 { return std.json.encode(objectives(path)?) }
-    if args[0] == "stats" && args.len() == 2 { return std.json.encode(stats(path)?) }
-    if args[0] == "economy" && args.len() == 2 { return std.json.encode(economy(path)?) }
-    if args[0] == "damage" && args.len() == 2 { return std.json.encode(damage(path)?) }
-    if args[0] == "casts" && args.len() == 2 { return std.json.encode(casts(path)?) }
-    if args[0] == "health" && args.len() == 2 { return std.json.encode(health(path)?) }
-    if args[0] == "pings" && args.len() == 2 { return std.json.encode(pings(path)?) }
-    if args[0] == "recalls" && args.len() == 2 { return std.json.encode(recalls(path)?) }
     let player = selector(args)?
     if args[0] == "summary" && args.len() == 4 {
         let name = std.path.file_name_in(.Windows, path) catch { _ => fail problem(.Usage, "filename") }
@@ -76,12 +115,16 @@ priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
     fail problem(.Usage, "command")
 }
 
-priv fn report(e: Fault) -> u8 needs { std.sys.Stdio } {
+priv fn message(e: Fault) -> str {
     let msg = "${e.kind} stage=${e.stage}"
     if e.offset is .Some(n) {
         if e.stage == "stats" { msg.push(" decodedByte=$n") } else { msg.push(" byte=$n") }
     }
-    std.sys.Stdio.eprintln(msg)
+    msg
+}
+
+priv fn report(e: Fault) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message(e))
     1
 }
 

@@ -6,7 +6,7 @@
 
 One small Windows program that turns `.rofl` files into scoreboards, timelines and tidy filenames. No game client, no network, no Python or Rust at run time.
 
-[![Release v0.6.0](https://img.shields.io/badge/release-v0.6.0-8b5cf6)](https://github.com/jondmarien/bloodROFL/releases/tag/v0.6.0)
+[![Release v0.6.1](https://img.shields.io/badge/release-v0.6.1-8b5cf6)](https://github.com/jondmarien/bloodROFL/releases/tag/v0.6.1)
 [![Blood 0.0.28](https://img.shields.io/badge/lang-Blood_0.0.28-b91c1c)](https://github.com/anomalyco/blood)
 [![Windows x64](https://img.shields.io/badge/runs_on-Windows_x64-0078d4)](#-quick-start)
 [![Zstandard 1.5.7](https://img.shields.io/badge/zstd-1.5.7-4a5568)](THIRD-PARTY-NOTICES.md)
@@ -72,6 +72,7 @@ These timelines work on patch 16.24 only, and each prints one JSON object:
 | `wards FILE` | Every ward with owner, kind, place, start and end |
 | `pings FILE` | Every ping with sender, kind and, where known, place |
 | `recalls FILE` | Every recall started, and when it finished |
+| `all FILE` | All fourteen in one object |
 
 ```powershell
 .\rofl.exe summary 'QA-1.rofl' --player 'Example#TEST'
@@ -95,6 +96,12 @@ The result is a single line of JSON. This one comes from a made-up replay, wrapp
 
 `null` means the replay did not contain that counter. Zero stays zero.
 
+To save everything a replay gives as one file:
+
+```powershell
+.\rofl.exe all 'QA-1.rofl' | Set-Content 'QA-1.json' -Encoding utf8
+```
+
 The timelines number the players 0 to 9 in scoreboard order, with champion and team. Times are milliseconds of game time. A kill in `score` and an inhibitor in `objectives` look like this, with made-up values:
 
 ```json
@@ -108,7 +115,7 @@ A `null` means that the field does not apply, that no champion is named, or that
 
 ### Download
 
-1. Get `rofl-blood-windows-x64.zip` from the [v0.6.0 release](https://github.com/jondmarien/bloodROFL/releases/tag/v0.6.0) and extract it.
+1. Get `rofl-blood-windows-x64.zip` from the [v0.6.1 release](https://github.com/jondmarien/bloodROFL/releases/tag/v0.6.1) and extract it.
 2. Compare `rofl.exe` with the included `SHA256SUMS.txt`:
 
 ```powershell

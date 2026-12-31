@@ -181,6 +181,7 @@ and take one file. They share these rules:
 | [`casts`](#casts) | v0.6.0 | 70 to 210 KB |
 | [`pings`](#pings) | v0.6.0 | 10 to 35 KB |
 | [`recalls`](#recalls) | v0.6.0 | 4 to 10 KB |
+| [`all`](#all-timelines) | v0.6.1 | 1.8 to 3.9 MB |
 
 ## Death timeline
 
@@ -370,6 +371,22 @@ that no replay studied has, and what it was `on`: `ground`, `champion` with its 
 off. It does not say why. `startedMs` is about half a second after the key press. Other ways home, such as a teleport, are not listed.
 [The study](research/16.24-recalls.md) has the evidence.
 
+## All timelines
+
+```powershell
+& $exe all $file | Set-Content timelines.json -Encoding utf8
+```
+
+`all` prints one object with a key for each of the fourteen timelines, such as `deaths` and
+`score`. Each holds exactly what its own command prints, with its own `timeline` and `players`.
+
+If one timeline refuses the replay, its key is `null`, `errors` has its name with the error that
+its command gives, and the others are still there. The exit code is then 0, so check that
+`errors` is empty. If the deaths are refused, all others would be too, and the command fails
+with exit 1 and no output. For a build that is not supported every timeline is `unverified`.
+
+It reads the replay once for each timeline and takes one to two seconds.
+
 ## Rename copies
 
 ```powershell
@@ -456,7 +473,7 @@ a loaded host took up to 2.9 seconds. The timing drivers keep their own limits.
 
 Windows x64 verification used Blood 0.0.28 (#905363dd, store #b6a0044a).
 Check and all three release builds passed. Lint reported zero findings and
-all 17 Blood tests passed, one of them also over 500 generated seeds. All 119
+all 17 Blood tests passed, one of them also over 500 generated seeds. All 121
 release process tests passed, 7 of them for transport and the rest but 19 for the
 timelines of 16.24. The metadata tests
 include 960 truncations, invalid Unicode and JSON, dates in filenames, path and
