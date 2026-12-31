@@ -34,7 +34,7 @@ selects transport by exact build, thirteen in all from 15.15.701.6241 to
 16.24.846.9498, and never decodes packets. It includes three builds of 16.21
 and 16.24 whose changed framing the Rust crate rejects. Its scoreboard commands
 are verified on 16.24.846.9498 only. The README has a
-[summary of what it supports](../README.md#what-it-supports).
+[summary of what it supports](../README.md#-what-it-supports).
 
 ## The 16.19 binary is packed
 
@@ -50,7 +50,7 @@ code and data encrypted on disk. Measured on 16.19.823.722:
 The code is decrypted at runtime, inside a process Vanguard protects.
 Reading it would mean unpacking Riot's protection or reading the running
 game's memory; both are anti-cheat circumvention, which ROFL-X will not
-do (README § Non-goals). `scripts/build_patch.py` detects a packed
+do ([RUST.md](RUST.md#non-goals) § Non-goals). `scripts/build_patch.py` detects a packed
 binary and refuses it.
 
 What still works on such patches: everything that does not need the

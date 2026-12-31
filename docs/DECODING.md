@@ -224,7 +224,7 @@ Three independent levels:
   shipped `League of Legends.exe` keeps `.text`/`.rdata`/`.data`
   encrypted on disk (new `.riot0`/`.riot1`/`.riot2` sections; entropy
   7.997 throughout `.text`). Getting at the code would mean defeating that
-  protection, which ROFL-X will not do (README § Non-goals). See
+  protection, which ROFL-X will not do ([RUST.md](RUST.md#non-goals) § Non-goals). See
   [COMPATIBILITY.md](COMPATIBILITY.md). What a replay still yields on
   such a patch, with no binary at all, is a separate piece of work:
   [EXPLORE.md](EXPLORE.md).

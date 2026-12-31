@@ -1,555 +1,186 @@
-# ROFL-X
+<div align="center">
 
-This fork adds a native Windows reader for League of Legends replays, written
-in Blood. The upstream Rust parser is kept unchanged and is
-[documented below](#the-upstream-rust-parser).
+# 🩸 ROFL-X Blood
 
-## Blood reader for Windows
+### Read League of Legends replays offline, _in native Blood._
 
-`rofl.exe` runs offline on Windows x64. It reads replay files from your disk
-and never touches the game or its client. It can print a player's scoreboard
-row, total a folder of replays as JSON or CSV, rename replay copies, and check
-that a replay's records and blocks are intact.
+One small Windows program that turns `.rofl` files into scoreboards, match totals and tidy filenames. No game client, no network, no Python or Rust at run time.
+
+[![Blood 0.0.28](https://img.shields.io/badge/lang-Blood_0.0.28-b91c1c)](https://github.com/anomalyco/blood)
+[![Windows x64](https://img.shields.io/badge/runs_on-Windows_x64-0078d4)](#-quick-start)
+[![Zstandard 1.5.7](https://img.shields.io/badge/zstd-1.5.7-4a5568)](THIRD-PARTY-NOTICES.md)
+[![Replay builds](https://img.shields.io/badge/replay_builds-13_checked-2b6cb0)](#-what-it-supports)
+[![Rust reference](https://img.shields.io/badge/reference-Rust_crate-dea584?logo=rust&logoColor=black)](docs/RUST.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+[Commands](#-commands) · [Quick start](#-quick-start) · [What it supports](#-what-it-supports) · [How it works](#-how-it-works) · [Speed](#-speed) · [Limits](#-limits) · [Docs](#-docs) · [Credits](#-credits)
+
+</div>
+
+---
+
+## 💡 What is this?
+
+League saves a replay of every match you download, but Riot does not document the format. **ROFL-X Blood** reads those files straight from your disk with a parser written in [Blood](https://github.com/anomalyco/blood).
+
+- 📊 **Scoreboards.** KDA, gold, CS, damage, vision, items and objectives for one player.
+- 📁 **Whole folders.** Up to 64 replays as JSON or CSV, with wins, losses and KDA totals in the JSON.
+- 🏷️ **Readable filenames.** `QA-1.rofl` becomes `QA-1_Ahri_Win_9k3d11a.rofl`, with a dry run first and no overwriting.
+- 🔍 **Integrity check.** Walks every record, compressed frame and block of 13 exact game builds.
+- 🔒 **Private by default.** Output leaves out player names, account IDs and full filenames. Only the match ID is kept.
+
+This is a fork of [Toastaspiring/ROFL-X](https://github.com/Toastaspiring/ROFL-X), a Rust parser that goes further into packets on some patches. Its source is kept here unchanged and is the reference the Blood reader is tested against.
+
+| In this repo | Good for | Start at |
+|---|---|---|
+| **Blood reader** (`blood/`) | Scoreboards, batches, renaming and structure checks on Windows | This page |
+| **Rust crate** (`src/`) | Packet decoding on 16.9, positions and wards on 15.1 to 15.5, file-only analysis of later patches | [docs/RUST.md](docs/RUST.md) |
+
+> Not affiliated with or endorsed by Riot Games.
+
+## 🕹️ Commands
+
+| Command | What it does |
+|---|---|
+| `inspect FILE` | Version, duration, player count and support level |
+| `summary FILE --player NAME#TAG` | One player's scoreboard row as JSON |
+| `batch DIR --player NAME#TAG --format json\|csv` | A row for every replay in a folder |
+| `rename DIR --player NAME#TAG --dry-run\|--apply` | Plans or applies descriptive filenames |
+| `transport FILE` | Checks the structure of every record and block |
 
 ```powershell
-.\rofl.exe inspect 'QA-1.rofl'
 .\rofl.exe summary 'QA-1.rofl' --player 'Example#TEST'
-.\rofl.exe batch '.\Replay copies' --player 'Example#TEST' --format csv
-.\rofl.exe rename '.\Replay copies' --player 'Example#TEST' --dry-run
-.\rofl.exe transport 'QA-1.rofl'
 ```
 
-There is no published download. [Build it from source](docs/BLOOD-USAGE.md#build).
+The result is a single line of JSON. This one comes from a made-up replay, wrapped here to fit:
 
-| Looking for | Go to |
-|---|---|
-| Building, commands, output and errors | [docs/BLOOD-USAGE.md](docs/BLOOD-USAGE.md) |
-| Source code | [blood/](blood) |
-| How the format was worked out | [16.24](docs/research/16.24.md), [older builds](docs/research/legacy-builds.md) |
-| Rust and Blood timings | [comparison](docs/benchmarks/after/README.md), [original Rust metadata run](docs/benchmarks/README.md), [original Rust transport run](docs/benchmarks/transport/README.md) |
-| Licenses and credits | [LICENSE](LICENSE), [CREDITS.md](CREDITS.md), [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) |
+```json
+{
+  "schemaVersion": 1, "matchId": "QA-1", "version": "16.24.846.9498", "durationMs": 1874000,
+  "champion": "Ahri", "role": "MIDDLE", "team": 100, "result": "Win",
+  "kills": 9, "deaths": 3, "assists": 11, "gold": 11240, "cs": 180,
+  "damageToChampions": 18430, "vision": 21, "items": [0, 1, 2, 3, 4, 5, 6],
+  "objectives": {
+    "barons": 0, "dragons": 0, "elders": null, "heralds": null, "grubs": null,
+    "turrets": null, "inhibitors": null, "nexus": null, "stolen": null
+  },
+  "metadata": "ok", "transport": "notChecked", "events": "unsupported"
+}
+```
 
-### What it supports
+`null` means the replay did not contain that counter. Zero stays zero.
+
+## 🚀 Quick start
+
+There is no published download yet, so you build it once from source.
+
+1. Clone this repository and install the [prerequisites](docs/BLOOD-PLAN.md#native-prerequisites): PowerShell 7, the Visual Studio C++ build tools with a Windows SDK, Rust, LLVM 22.1.8 and Blood 0.0.28.
+2. Follow the [build steps](docs/BLOOD-USAGE.md#build). Rust is only used there, to produce the static Zstandard library. The setup script keeps build files in one folder on an `E:` or `F:` drive and refuses other drives.
+3. Copy some replays into a separate folder and try it:
+
+```powershell
+.\rofl.exe inspect '.\Replay copies\QA-1.rofl'
+.\rofl.exe batch '.\Replay copies' --player 'Example#TEST' --format csv
+.\rofl.exe rename '.\Replay copies' --player 'Example#TEST' --dry-run
+```
+
+Player names are case-sensitive. Except for `inspect` and `transport`, each filename needs a match ID such as `QA-1`. Running the program needs the Microsoft Visual C++ 2015–2022 x64 runtime.
+
+> **Rename copies, not originals.** `--apply` never overwrites a file, but it can stop partway through a folder, and the files already renamed stay renamed.
+
+## 🎯 What it supports
 
 | Replay | Scoreboard commands | `transport` |
 |---|---|---|
-| 16.24.846.9498 | verified against an independent record of seven games | checked |
-| 12 other exact builds, 15.15 to 16.24 | work if the metadata is valid, `inspect` reports `unverified` | checked |
-| Any other ROFL2 build | work if the metadata is valid, `inspect` reports `unverified` | reported as `unverified`, nothing is walked |
-| Other containers, including format 0 | refused | refused |
+| 16.24.846.9498 | ✅ Verified against an independent record of seven games | ✅ Checked |
+| 12 other exact builds, 15.15 to 16.24 | Work if the metadata is valid, `inspect` reports `unverified` | ✅ Checked |
+| Any other ROFL2 build | Work if the metadata is valid, `inspect` reports `unverified` | Reports `unverified` and walks nothing |
+| Older containers, such as 13.10 and 13.11 | ❌ Refused | ❌ Refused |
 
-The [exact build list](docs/BLOOD-USAGE.md#check-transport) is fixed. A nearby
-patch is not assumed to work.
+A nearby patch is never assumed to work. See the [exact build list](docs/BLOOD-USAGE.md#check-transport).
 
-### Limits
+## 🔭 How it works
 
-* It does not decode packets or events. There are no kill feeds, positions,
-  wards or timelines.
-* `transport` checks structure. These replays carry no checksum, so changed
-  payload bytes can go unnoticed.
-* A 16.24 replay is refused by `transport` from about 67 minutes of play. This
-  is a cautious limit on a clock rule studied only in shorter games.
-* `rename --apply` can stop partway through a folder. Work on copies and run
-  `--dry-run` first.
-* Windows x64 only, with the Microsoft Visual C++ 2015–2022 runtime.
+A replay has two useful parts. The scoreboard sits in a JSON footer at the end, and the game itself is stored as compressed records in the middle. Most commands never open the middle.
 
-### Speed
-
-On one Windows PC, against Rust comparators doing the same work, Blood's median
-was 1.12 to 1.15 times as fast for one scoreboard and 1.41 times for a batch of
-seven. Checking legacy transport was 1.17 to 1.48 times as fast. Part of the
-transport difference comes from how each side calls the same Zstandard library.
-The [comparison](docs/benchmarks/after/README.md) has the stage timings, memory,
-slow samples and limits.
-
----
-
-## The upstream Rust parser
-
-Everything from here on describes the Rust crate from
-[Toastaspiring/ROFL-X](https://github.com/Toastaspiring/ROFL-X), which builds on
-[Mowokuma's ROFL](https://github.com/Mowokuma/ROFL).
-
-A documented parser for League of Legends replay files (`.rofl`), written in
-Rust. Extends [Mowokuma's ROFL](https://github.com/Mowokuma/ROFL) (an
-already-excellent parser) and pairs it with a **written packet catalog** so
-that patch-to-patch regressions become detectable instead of silent.
-
-ROFL-X exists because Riot publishes no official documentation of the ROFL
-format, and every existing parser extracts a narrow slice of the data that
-is actually in the file. Our goal is a parser that covers as much as the
-community's reverse-engineering knowledge allows, and a catalog that honestly
-records the rest as unnamed so it's obvious what we haven't figured out yet.
-
-It works two ways, and the second matters more as time goes on. Where an
-unpacked client binary of the patch exists, the game's own deserializers
-decode the payloads. Where it does not — every patch since 16.9 ships its
-code encrypted — the replay is still a file on your disk, and a surprising
-amount of it reads without the game's help at all
-([docs/EXPLORE.md](docs/EXPLORE.md)).
-
----
-
-## Credit where it's very much due
-
-This project is only possible because two people did extraordinary work
-first. Both deserve loud, specific thanks.
-
-### Mowokuma ([@Mowokuma](https://github.com/Mowokuma)): [Mowokuma/ROFL](https://github.com/Mowokuma/ROFL)
-
-Mowokuma shipped the Rust parser that ROFL-X builds on. It's small (~500
-lines of Rust), archived, and quietly brilliant:
-
-- She **sidestepped reverse-engineering the decode logic entirely** by
-  spinning up a [Unicorn](https://www.unicorn-engine.org/) x86-64 VM,
-  mapping the League client's `.text` / `.data` / `.rdata` sections into it,
-  and **calling the game's own decode functions** on each packet payload.
-  The obfuscation tables change every patch; her answer is "don't port the
-  decoder, port a call-site."
-- She reverse-engineered specific per-patch RVAs and struct-field offsets,
-  stubbed the client's allocators with **her own hand-rolled x86-64
-  shellcode** (a bump allocator, 91 bytes), and patched the one safety
-  check that would otherwise abort emulation.
-- She worked out the block-framing delta-encoding (marker byte +
-  timestamp/packet_id/param bitfields) and the chunk + zstd pipeline
-  cleanly enough that our hex walkthrough of a real 2026 patch-16.8 replay
-  validates against her code with zero block-parse errors across 1.9 million
-  blocks.
-- She pinned the project when it was working, archived it transparently,
-  and made it available to build on. Our catalog, tests, and new packet
-  handlers all stand on top of what she figured out.
-
-Her approach, her code, and her willingness to publish it are the reason
-ROFL-X has a starting line. Thank you, @Mowokuma.
-
-### Henry Zhu ([@maknee](https://github.com/maknee)): ["League of Legends data scraping the hard and tedious way for fun"](https://maknee.github.io/blog/2025/League-Data-Scraping/)
-
-Henry Zhu's 2025 write-up is the most detailed public explanation of how
-ROFL-level reverse engineering actually works. He took Mowokuma's core idea
-(let the game decode itself) and pushed it further:
-
-- He named and explained the **decrypt-access-release pattern**: the game
-  decrypts a field, uses it, re-encrypts it, and zeroes the plaintext.
-  Anti-RE on purpose. Knowing this is named and intentional reframes the
-  whole decoding problem.
-- He mapped the client's **three-stage packet lifecycle** (`Packet::Packet`
-  → `DeserializePacket` → `UsePacket`) and tied each stage to what a parser
-  like ours can and can't observe.
-- He implemented a **second, surgical emulator strategy**: INT3 breakpoints
-  plus exception handlers that read values directly out of CPU registers at
-  the moment the game computes them, and showed the trade-offs against
-  whole-function emulation.
-- He traced and documented **nine distinct packet classes** (damage, spell
-  cast, basic attack, summoner creation, entity creation, state update,
-  death, fog-of-war on/off) end-to-end. ROFL-X's initial catalog starts
-  from this list.
-- He then did the extraordinary thing of **running his parser over 1.4
-  million+ replays and releasing the decoded output as two public
-  [Hugging Face datasets](https://huggingface.co/datasets/maknee/league-of-legends-decoded-replay-packets).**
-  That is a generational-level community contribution. Nobody else has
-  made semantic packet data at that scale publicly available.
-
-If you want to understand *why* this is hard, read his post. Thank you,
-@maknee. ROFL-X would not have a packet catalog worth writing without your
-work.
-
-### Further prior art also worth your time
-
-- [@fraxiinus](https://github.com/fraxiinus), [fraxiinus/roflxd](https://github.com/fraxiinus/roflxd):
-  an umbrella of ROFL parsers across languages; a useful cross-check that
-  Riot's obfuscation really does change per patch.
-- [@robertabcd](https://github.com/robertabcd), `lol-ob`: older Ruby work
-  on Blowfish decryption of chunk/keyframe data from an earlier era of the
-  format.
-
----
-
-## Status
-
-### With the game's own code (patch 16.9)
-
-Where an unpacked `League of Legends.exe` of the patch exists, ROFL-X
-decodes every packet through the game itself: its netid factory builds
-each packet object and its own deserializer reads the payload, inside a
-Unicorn VM ([docs/DECODING.md](docs/DECODING.md)). On the five 16.9
-replays we hold:
-
-- **7,927,123 / 7,927,123 blocks decode clean** — the deserializer
-  returned true and consumed exactly the payload.
-- **Riot's own class name for 151 of the 273 netids a replay uses**,
-  75.9 % of all blocks, recovered from the binary's handler
-  registrations. The binary registers 315 in total.
-- **Every class's field layout measured**, all 273 of them, in
-  [docs/FIELDS.md](docs/FIELDS.md): per 4-byte word, whether it is a
-  net id, a coordinate, game time, an enum, a counter, or a pointer to
-  an array, and what the array's entries look like.
-- **16 classes typed** — fields named *and* independently checked:
-  champion deaths with killer and assists, respawns, K/D/A, levels,
-  damage, spell casts, item buys / removals / swaps / uses, NPC and
-  building deaths, team visibility, movement paths, unit spawns. 47.0 %
-  of all blocks.
-- **Every per-player total rebuilt from those packets matches Riot's
-  own end-of-game record in the same file**: K/D/A, kill events, level,
-  all seven final item slots, damage to champions, wards placed, and
-  visibility. **350 / 350**.
-
-On **15.1 – 15.5**, Mowokuma's format-1 archives give positions and
-wards, at parity with her binary on 15.5.
-
-### Without it (patch 16.19, and every patch since)
-
-From some patch after 16.9 the shipped binary keeps its code encrypted
-on disk, so there is no deserializer to run, and ROFL-X reads replays
-rather than touching the game (§ Non-goals). The replay is a different
-matter: it is a file, and most of it was never obscured. On the twenty
-16.19 replays we hold, with **no binary at all**
-([docs/EXPLORE.md](docs/EXPLORE.md)):
-
-- **The full end-of-game scoreboard**, a few hundred fields per player,
-  and a transport activity profile — `rofl-x summary`.
-- **Which entity is which champion**, from the shape of the traffic.
-  The same code on 16.9, where the decoder knows the answer
-  independently, gets it right in 5 replays out of 5.
-- **Three payload fields read outright**, because the obfuscation is a
-  per-class byte substitution and those classes' plaintext is pinned
-  from outside: the two visibility classes' team byte (37.9 % of all
-  blocks, 31,154 labelled champion blocks, 0 exceptions) and the death
-  class's killer field (199 of 200 player-games predicted right). Out
-  of them come a **per-champion vision timeline** and a **kill feed**.
-- **Netids identified by proof rather than guess**: 1080 is the
-  champion-death class and 590 the running score, each holding in 19 of
-  19 replays against Riot's own counters; 601 is the death timer,
-  settled three separate ways.
-- **63 of 273 netids matched to a 16.9 class by behaviour**, 62.3 % of
-  blocks — hypotheses, with a measured error rate.
-- **Positions, coarsely.** 27 of the movement class's 256 table
-  entries, covering the whole playable map at the resolution of a
-  coordinate's high byte — so a unit's position reads to within about
-  512 units. Enough for a lane-level heatmap, not for a trajectory;
-  the low byte is the open problem.
-
-Per-patch detail: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Plan:
-[docs/ROADMAP.md](docs/ROADMAP.md).
-
----
-
-## Usage
-
-```bash
-cargo build --release          # needs cmake + a C toolchain for unicorn
+```mermaid
+flowchart LR
+    FILE(["🎮 .rofl replay"]) --> HEAD["Header<br/>magic and exact build"]
+    HEAD --> FOOT["Footer<br/>scoreboard JSON"]
+    HEAD --> REC["Records<br/>four streams"]
+    FOOT --> ROW["Player row"]
+    ROW --> OUT["📊 summary · batch"]
+    ROW --> REN["🏷️ rename"]
+    REC --> ZSTD["Inflate<br/>Zstandard"]
+    ZSTD --> BLK["Walk blocks<br/>lengths and clocks"]
+    BLK --> CHECK["🔍 transport"]
+    BLK -. "not decoded" .-> EVT["Packets and events"]
 ```
 
-Scoreboard and transport summary of any replay, from the file alone,
-no archive needed (works on every patch, packed-client ones included):
+The parser treats every file as hostile. Sizes are checked before memory is allocated, and a damaged file gives an error instead of a partial answer.
 
-```bash
-rofl-x inspect -r EUW1-1234567890.rofl --histogram   # printed overview
-rofl-x summary -r EUW1-1234567890.rofl -o summary.json
+The transport check was compared with a separate Python reader on 25 real replays: 2,473 records and 43,935,677 blocks, with every total equal. Both also agreed on 3,000 synthetic replays, most of them deliberately damaged. The [format research](docs/research/legacy-builds.md) and [16.24 notes](docs/research/16.24.md) explain how the layouts were worked out.
+
+## ⚡ Speed
+
+Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K:
+
+| Workload | Rust median | Blood median | Rust ÷ Blood | p95, Rust / Blood |
+|---|---:|---:|---:|---:|
+| One scoreboard | 9.07 ms | 8.09 ms | **1.12×** | 9.62 / 9.73 ms |
+| Seven scoreboards | 15.76 ms | 11.21 ms | **1.41×** | 17.81 / 12.92 ms |
+| Parsing only, seven footers in memory | 6.33 ms | 2.02 ms | **3.13×** | 7.19 / 2.23 ms |
+| Transport, batch A | 464.87 ms | 343.13 ms | **1.35×** | 523.44 / 503.02 ms |
+| Transport, batch B | 464.43 ms | 357.32 ms | **1.30×** | 517.09 / 373.59 ms |
+
+Every output was checked for correctness and no sample was dropped, including one unexplained Blood stall of 2.03 seconds. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages. The [full comparison](docs/benchmarks/after/README.md) has the memory figures, raw runs and method.
+
+## 🚧 Limits
+
+- **No events.** No kill feed, positions, wards or timelines from the Blood reader.
+- **Structure, not content.** These replays carry no checksum, so changed payload bytes can go unnoticed.
+- **Long 16.24 games.** `transport` refuses them from about 67 minutes of play. The clock rule was only studied in shorter games.
+- **Windows x64 only.**
+
+It will also never read a running game, unpack Riot's client or work around anti-cheat. It only reads replay files you already have.
+
+## 📚 Docs
+
+| Want… | Go to |
+|---|---|
+| Building, commands, output and errors | [BLOOD-USAGE.md](docs/BLOOD-USAGE.md) |
+| Design of the Blood reader | [BLOOD-DESIGN.md](docs/BLOOD-DESIGN.md) |
+| The Rust crate, its status and roadmap | [RUST.md](docs/RUST.md) |
+| The replay format, byte by byte | [ROFL_FORMAT.md](docs/ROFL_FORMAT.md) |
+| Patch-by-patch support | [COMPATIBILITY.md](docs/COMPATIBILITY.md) |
+| Format research | [16.24](docs/research/16.24.md) · [older builds](docs/research/legacy-builds.md) |
+| Benchmarks | [comparison](docs/benchmarks/after/README.md) · [Rust scoreboard baseline](docs/benchmarks/README.md) · [Rust transport baseline](docs/benchmarks/transport/README.md) |
+
+To run the tests, use the build shell with `zstd.lib` set up and a built `rofl.exe`. The Python line needs only Python 3.11 or later and uses synthetic replays:
+
+```powershell
+cd blood; blood check; blood lint; blood test; cd ..
+python -B -X utf8 scripts/test-blood .\rofl.exe -v
 ```
 
-`summary` writes the full statsJson scoreboard per player (Riot IDs and
-PUUIDs reduced to their length unless `--include-identities`) and a
-transport activity profile. No game binary is read and no payloads are
-decoded.
+## 🙏 Credits
 
-Go further on the same evidence — who the champions are, how busy each
-was minute by minute, and what each packet class is — still with no
-binary and no payload ([docs/EXPLORE.md](docs/EXPLORE.md)):
+This project stands on work other people published first.
 
-```bash
-rofl-x explore -r EUW1-1234567890.rofl -o explore.json
-rofl-x explore -r <packed patch>.rofl --reference <16.9 replay> --self-test
-```
+- **[Mowokuma](https://github.com/Mowokuma/ROFL)** wrote the original Rust parser, worked out the block framing and had the idea of letting the game's own code decode its packets.
+- **[Toastaspiring](https://github.com/Toastaspiring/ROFL-X)** built ROFL-X on top of it, with the packet catalog and format documentation this port relies on.
+- **[Henry Zhu](https://maknee.github.io/blog/2025/League-Data-Scraping/)** published the most detailed public write-up of how replay packets work, along with open datasets.
 
-With `--reference`, netids are matched against a patch ROFL-X can
-decode, so each one gets a proposed class and a score. `--self-test`
-first measures how often that matching is right on a patch where the
-answer is known. `--dump-netid N` writes every block of one netid with
-its raw payload bytes, which is where payload work starts.
+[CREDITS.md](CREDITS.md) has the full story. Anyone who redistributes the code or a built program should keep that credit.
 
-On a packed patch this still reads some payloads outright, because the
-obfuscation is a per-class byte substitution and the tables can be
-recovered from plaintext the file itself pins down. The visibility
-classes (37.9 % of all blocks) come from the champions' known teams;
-the death class's killer field comes from statsJson's
-`CHAMPIONS_KILLED`, giving a kill feed. The same code on 16.9 agrees
-with the emulator to within 0.1 s, which `tests/decode_replays.rs`
-asserts.
+## 📄 License
 
-Decode a replay (patch archive in `./patch`, named `<major>-<minor>.patch`):
-
-```bash
-rofl-x file -r EUW1-1234567890.rofl -o game.json
-```
-
-Output: `players` (with net ids), `events` (kills with assists,
-respawns, level-ups, spell casts, purchases, removals, item uses,
-wards placed, buildings destroyed), `players_state` (per-second positions) and
-`wards` (lifecycles), both in Mowokuma's shape, `vision` (when each
-champion was inside the enemy team's vision, and for how long),
-`checks` (the self-check) and `decode` (block counts). No Riot ID or
-PUUID is written.
-
-What every class carries, measured rather than guessed: decode a
-sample of each netid's blocks and report, per word of the packet
-object, what the value was across the sample (sender net id, net id,
-game time, float, enum, counter, pointer to a vector or a string).
-[docs/FIELDS.md](docs/FIELDS.md) is this run over the five 16.9
-replays, one table for each of the 273 classes they use:
-
-```bash
-rofl-x fields -r EUW1-1234567890.rofl --samples 2000 --markdown FIELDS.md
-```
-
-Research view, every block of one netid as plaintext object words,
-and one class's payload worked out byte by byte:
-
-```bash
-rofl-x decode -r EUW1-1234567890.rofl --netid 472 --jsonl out.jsonl
-rofl-x decode -r EUW1-1234567890.rofl --find YellowTrinket
-rofl-x decode -r EUW1-1234567890.rofl --netid 201 --layout
-```
-
-Add `--heap` to a `--jsonl` run to get the plaintext bytes of every
-buffer the deserializer allocated, alongside the raw payload. That is
-what a class carrying a list puts its contents in, and none of it
-appears in the packet object.
-
-`--layout` reports which object field each payload byte carries, the
-order and byte order the class writes its fields in, and the
-substitution table that turns one into the other — measured against
-the deserializer's own output, not guessed. For a class that carries a
-list in an allocated buffer rather than in object fields, it also
-works out how that buffer sits inside the payload; the waypoint class
-turns out to write it **backwards**, and with that the table comes out
-complete, 256 of 256 entries with no conflict. It is what says where
-to look on a patch whose payloads cannot be decoded
-([docs/EXPLORE.md](docs/EXPLORE.md)).
-
-Build a format-2 archive from an unpacked `League of Legends.exe` of the
-same patch ([docs/RE_PATCH.md](docs/RE_PATCH.md)):
-
-```bash
-python scripts/build_patch.py --binary <League of Legends.exe> --output patch/16-9.patch --replay <a 16.9 .rofl>
-```
-
-Archives and replays are never committed (`.gitignore`): archives carry
-the game's code, replays carry player data.
+[MIT](LICENSE), with an attribution section for Mowokuma's work. Built programs also contain Zstandard and the Blood runtime, so ship [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) with them.
 
 ---
 
-## Documentation
+<div align="center">
 
-Read in this order:
+Not affiliated with Riot Games · [Upstream ROFL-X](https://github.com/Toastaspiring/ROFL-X) · [chron0.tech](https://chron0.tech)
 
-| Doc | What it's for |
-|-----|---------------|
-| [docs/REFERENCE_MOWOKUMA.md](docs/REFERENCE_MOWOKUMA.md) | Module-by-module summary of Mowokuma's Rust parser, with corrections from our byte-level audit |
-| [docs/REFERENCE_HENRY_ZHU.md](docs/REFERENCE_HENRY_ZHU.md) | Summary of Henry Zhu's write-up, techniques, named packet classes, dataset links |
-| [docs/SAMPLE_A_WALKTHROUGH.md](docs/SAMPLE_A_WALKTHROUGH.md) | Annotated hex of a real patch-16.8 replay, with an opcode histogram across 1.9M blocks |
-| [docs/DOMAIN.md](docs/DOMAIN.md) | Entities and lifecycles, the shape of the thing we're parsing |
-| [docs/ROFL_FORMAT.md](docs/ROFL_FORMAT.md) | Byte-level format spec, every claim cited to evidence |
-| [docs/DECODING.md](docs/DECODING.md) | How every packet is decoded through the game's own code, and how we know it is right |
-| [docs/PACKETS.md](docs/PACKETS.md) | Packet catalog by Riot class name, typed layouts, netid table for 16.9 |
-| [docs/FIELDS.md](docs/FIELDS.md) | Measured field layout of every class on 16.9, generated |
-| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Per-patch coverage, and why current patches are blocked |
-| [docs/EXPLORE.md](docs/EXPLORE.md) | How far a replay goes with no binary at all, including reading a payload without one: the 16.19 run |
-| [docs/RE_PATCH.md](docs/RE_PATCH.md) | Building a `.patch` archive for a League patch |
-| [docs/MODULE_LAYOUT.md](docs/MODULE_LAYOUT.md) | Rust crate layout, as built and as first proposed |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Phase-by-phase project plan with stop points |
-| [docs/DATASETS.md](docs/DATASETS.md) | Fetch + profile Henry Zhu's public Hugging Face corpus |
-| [docs/BLOOD-USAGE.md](docs/BLOOD-USAGE.md) | Separate native Windows reader in Blood: scoreboard summaries, safe renaming and a transport check |
-| [docs/benchmarks/after/README.md](docs/benchmarks/after/README.md) | Rust and Blood timed on one Windows machine, with raw observations |
-
----
-
-## Honesty > completeness
-
-A parser that silently misses packets after a patch is worse than no
-parser. Every block ROFL-X decodes carries the game deserializer's own
-verdict (clean, partial, rejected, fault), every class in the catalog
-carries an honest status (TYPED, NAMED, UNNAMED), and every typed field
-is checked against something independent, most of them against Riot's
-own end-of-game stats. `tests/decode_replays.rs` fails if a block stops
-decoding clean, if a single self-check stops matching, or if the
-file-only path stops agreeing with the decoded one.
-
-The same rule governs the work on patches with no binary, where there
-is no deserializer to vouch for anything. Everything claimed there is
-labelled by *how* it is known, and the three grades are not
-interchangeable:
-
-- **Measured.** An identity that has to hold ten players at a time in
-  game after game — a netid whose per-champion block count *is* one of
-  Riot's end-of-game counters, or a payload byte whose meaning is
-  forced by a rule of the game. These are reported as facts.
-- **Checked against a known answer.** Where a method can be run on a
-  patch we *can* decode, it is, and the error rate is published rather
-  than asserted. The netid matcher reports its own calibration table;
-  the file-only champion roster is compared against the decoder's.
-- **Hypothesis.** A behavioural match with a score and a margin. These
-  say so in the output and in the docs, with the measured precision of
-  the gate that admitted them, and nothing is built on top of one.
-
-Negative results are kept for the same reason. Per-class substitution
-tables turn out to be unrelated to each other, RTTI turns out to be
-stripped for packet classes, and the running-score class turns out to
-pack its numbers in bits rather than bytes — all three are written
-down with their measurements, because each one closes a line of attack
-that would otherwise look promising twice.
-
----
-
-## Running the reproducer
-
-Phase 1's sample walkthrough is reproducible:
-
-```bash
-python scripts/sample_walkthrough.py --replay <a .rofl>
-```
-
-Requires Python 3.10+ and the `zstandard` package. Never commits the
-replay; prints the annotated structure used in
-`docs/SAMPLE_A_WALKTHROUGH.md`.
-
----
-
-## License
-
-MIT, with a formal attribution section in the [LICENSE](LICENSE) file pointing
-to [CREDITS.md](CREDITS.md). The Blood executables also contain Zstandard and
-the Blood runtime, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-
-Mowokuma's upstream ships with no LICENSE file, which would ordinarily make
-its status "all rights reserved". She has confirmed (April 2026) that she is
-happy for ROFL-X to port and extend her work on the condition that she is
-credited, which CREDITS.md does in detail.
-
----
-
-## TODO
-
-Scoped and triaged. The frontier is the first section: patches whose
-client ships packed, which from 16.10 onwards is all of them.
-
-### Patches with no binary (16.19 and later)
-
-Done:
-
-- [x] File-only analysis (`rofl-x summary`): the end-of-game scoreboard
-  and a transport activity profile, no game contact.
-- [x] `rofl-x explore`: champion entity ids from framing alone (right
-  in 5 of 5 on a patch where the decoder knows the answer), a
-  per-champion per-minute timeline, and a netid matcher with a
-  published calibration table.
-- [x] Identify netids by **proof**: a per-champion block count that
-  equals one of Riot's end-of-game counters, including short sums of
-  them. Gives 1080 as the champion-death class and 590 as the running
-  score, each in 19 of 19 replays.
-- [x] Identify netids by **when they fire**, using the kill feed as a
-  label. Four hits on the control patch, all correct, including one
-  nobody would have gone looking for; two on 16.19, one of them found
-  by nothing else.
-- [x] **Read a payload with no binary**, by recovering a class's byte
-  substitution from plaintext the file itself pins down. Done for the
-  visibility pair (37.9 % of blocks, 0 exceptions over 31,154 labelled
-  blocks) and the death class's killer field (199 of 200 player-games).
-- [x] `decode --layout`: a class's payload byte by byte and its
-  substitution table, measured against the deserializer's own output on
-  a patch that has one. Recovers all 256 entries of two classes with
-  no conflict, and works out that the waypoint class writes its buffer
-  backwards.
-
-- [x] **Coarse positions.** 27 of the movement class's 256 table
-  entries, recovered from the coordinate high byte's slow drift and
-  checked against the flags byte. Covers the whole playable map to
-  within about 512 units ([docs/EXPLORE.md](docs/EXPLORE.md) § 3).
-
-Next:
-
-- [ ] **Exact positions.** Needs the coordinate's low byte, which
-  moves by most of its range between packets, so the drift trick does
-  not reach it. Candidates: the one-byte signed deltas in
-  multi-waypoint entries, and pairs of consecutive absolute waypoints,
-  which bound the difference between two low bytes without naming
-  either.
-- [ ] **The running score's numbers.** Netid 590 is identified but its
-  three counters are bit-packed rather than byte-aligned, so the
-  technique that read the killer does not reach it. Reading it would
-  give assists, which statsJson only gives as a total.
-- [ ] Fit the matcher's weights to a measured *cross-patch* error rate
-  instead of setting them by hand. Needs two patches with both a
-  decodable binary and replays; we have one.
-- [ ] A scoreboard CSV across a folder of replays.
-
-Blocked, and staying blocked:
-
-- [ ] Emulated decoding. From some patch after 16.9 the binary ships
-  packed ([docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)). Unblocked
-  only by an unpacked binary obtained legitimately — a format-2
-  archive then builds in minutes — and not by us going after Riot's
-  protection (§ Non-goals).
-
-### More typed classes (16.9, no reverse engineering needed)
-
-Every class below already decodes clean; typing it means reading its
-dumped object and checking the fields against something independent
-([docs/PACKETS.md](docs/PACKETS.md) § Adding a class). All 273 have a
-measured field table in [docs/FIELDS.md](docs/FIELDS.md) to start from.
-
-- [ ] **`PKT_CHAR_SetCooldown_Broadcast_s`** (104),
-  **`PKT_Basic_Attack_Pos_s`** (831) and its minion twin (876), and the
-  busiest unnamed classes: 707 (5.0 %), 806 (3.3 %), 684 (3.1 %), 406
-  (2.3 %).
-- [ ] **CS and gold over time.** Not in a named class; candidates are
-  the unnamed per-champion sync (netid 806) and the replication class
-  (netid 446). Check against statsJson `MINIONS_KILLED`,
-  `NEUTRAL_MINIONS_KILLED`, `GOLD_EARNED`.
-- [ ] **Spell names for spell casts.** `PKT_NPC_CastSpellAns_s` is
-  typed but carries a 32-bit spell id, not a plain FNV-1a hash of the
-  spell name; probably a hash of a game-data path.
-- [ ] **Champion roster from the keyframe hero records** instead of
-  "net ids are contiguous in statsJson order". Verified on 16.9 and
-  cross-checked by the file-only detector, but still an assumption.
-
-### Parser and tooling
-
-- [ ] **Team count from the replay** for modes with more than two teams
-  (Arena); the format-2 team registry stand-in assumes Summoner's Rift.
-- [ ] **`tests/zhu_schema_compat.rs`**: 9 of Henry Zhu's 22 classes are
-  typed on 16.9, 5 more named.
-- [ ] **Format-2 archive for 15.x** from Mowokuma's section dumps (the
-  15.5 factory is confirmed, [docs/RE_PATCH.md](docs/RE_PATCH.md)); the
-  dumps lack the PE headers `build_patch.py` reads.
-
-### Parity
-
-- [ ] **Parity runs against Mowokuma's binary on 15.1-15.4**.
-  Currently only 15.5 has been measured (99.07 % content match).
-
----
-
-## Non-goals
-
-- **We will not publish a decoded-replay dataset.** Henry Zhu's Hugging Face
-  drops already exist at a scale no fork could realistically match. ROFL-X's
-  contribution is the *documented parser*, not the data.
-- **We will not ship anti-cheat bypasses.** The parser operates strictly on
-  files the user already has on their own disk. If a direction of work
-  starts to look like live-game decryption or client-side tamper, we stop
-  and flag it. That includes unpacking the encrypted code of current
-  League binaries or reading it out of the running game.
-- **We will not attempt to statically reimplement the packet decode
-  functions.** The obfuscation changes per patch and Mowokuma/Zhu both
-  independently concluded emulation is the right answer; we agree, and
-  format 2 takes it to its conclusion: the game also picks the decoder.
-
-  One clarification, since the 16.19 work sits close to this line.
-  Where no binary exists to emulate, ROFL-X does recover a class's byte
-  substitution *from the replay*, using plaintext that something
-  outside the file pins down — Riot's own end-of-game numbers, or a
-  rule of the game. That is reading a file you own, with evidence the
-  file came with. It is not reimplementing Riot's code, it needs
-  nothing from the client, and it stops at the classes whose plaintext
-  is pinned; there is no attempt to recover the obfuscation itself, or
-  to produce something that would decode a live game.
+</div>

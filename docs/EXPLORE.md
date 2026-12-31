@@ -3,7 +3,7 @@
 From some patch after 16.9, `League of Legends.exe` ships with its code
 encrypted on disk ([COMPATIBILITY.md](COMPATIBILITY.md)). Without the
 game's code there is no deserializer to run, and ROFL-X will not go
-after the code (README § Non-goals).
+after the code ([RUST.md](RUST.md#non-goals) § Non-goals).
 
 The replay is a different matter. It is a file, it belongs to whoever
 played the game, and most of it was never obscured in the first place:

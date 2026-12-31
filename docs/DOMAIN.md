@@ -441,7 +441,7 @@ include a "raw blocks we couldn't decode" bucket if the caller asks for it.
 - Replay-to-replay cross-correlation (e.g. matching summoners across
   games). Out of scope; that's analytics, not parsing.
 - Live game traffic. This is a file parser; live decryption is a different
-  project entirely and explicitly out of scope (see README § Non-goals).
+  project entirely and explicitly out of scope (see [RUST.md](RUST.md#non-goals) § Non-goals).
 
 ---
 
