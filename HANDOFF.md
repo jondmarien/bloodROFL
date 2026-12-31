@@ -27,8 +27,10 @@ a player review it. **Branch:** `viewer`. **Then:** a pull request to `main`, wh
 
 **Open from the finished steps**
 
-- The "Open replay" dialog opens: the owner saw it. That a replay chosen there then plays is not confirmed yet. The test
-  scripts cannot see the dialog, and their pictures hold only the window of the viewer, so try it by hand.
+- The "Open replay" dialog opens, seen by the owner. That a replay chosen there then plays is not confirmed yet. On
+  the owner's PC the file manager RustyFiles replaces the Windows dialog and shows it from its own process, so a test
+  that looks at the windows of the viewer finds nothing and the viewer seems to hang while it waits. It does not. The
+  dialog of Windows itself has not been tried.
 - The README has no picture. Every replay here is private, so a picture of one needs the owner's word.
 - Checked after step 8: 19 viewer tests, every `rofl.exe` check, 474 of 474 outputs as before, and 9 of 10 replays
   of 16.24 played with nothing refused (the tenth is a game mode that cannot be shown).
