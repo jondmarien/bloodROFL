@@ -1825,7 +1825,8 @@ class TestAll(Feed):
         none = {f"{k}_PINGS": "0" for k in PING_CODES}
         buildings = dict.fromkeys([*TestObjectives.CREDIT.values(), *TestObjectives.LOST.values(), "GAME_ENDED_IN_SURRENDER"], "0")
         seen = set()
-        for extra, fields in (([none | buildings] * 10, {}), (None, {}), (None, dict(version=b"16.24.846.9499"))):
+        for extra, fields in (([none | buildings] * 10, {}), (None, {}), (None, dict(version=b"16.24.846.9499")),
+                              ([none | buildings] * 10, dict(pings=[(10, b"\x06")]))):  # A block that only `pings` cannot read.
             report = self.call(self.FEED, extra=extra, **fields)
             self.assertEqual(list(report), ["schemaVersion", "format", "version", "errors", *self.NAMES])
             self.assertEqual((report["schemaVersion"], report["format"], report["version"]), (1, 2, fields.get("version", VERSION).decode()))
@@ -1839,6 +1840,7 @@ class TestAll(Feed):
                     seen.add((name, report[name]["timeline"]))
             self.assertEqual(errors, {})
         self.assertLessEqual({("deaths", "ok"), ("objectives", "ok"), ("pings", "ok"), ("recalls", "ok"), ("health", "unverified")}, seen)
+        self.assertEqual((report["pings"], report["objectives"]["timeline"]), (None, "ok"))
 
     def test_refused_without_the_deaths(self):
         self.assertIn(b"Conflict stage=death-count", self.call(self.FEED, dead={0: 0}))

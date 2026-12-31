@@ -128,8 +128,7 @@ priv fn course(s: Study, slot: u64, unit: u32, m: Metadata) -> Course fails { Fa
 }
 
 // A game without a champion death leaves the champion ids unproved.
-priv fn stats(path: str) -> StatsReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_snaps: true })?
+priv fn stats(s: Study) -> StatsReport fails { Fault } {
     let .Some(base) = s.base else { return StatsReport { version: s.version.clone(), durationMs: s.duration } }
     let all = entries(s.stats) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),

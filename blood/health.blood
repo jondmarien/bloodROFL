@@ -141,8 +141,7 @@ priv fn cents(v: f64) -> f64 {
     std.f64.floor(v * 100.0 + 0.5) / 100.0
 }
 
-priv fn health(path: str) -> HealthReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_health: true })?
+priv fn health(s: Study) -> HealthReport fails { Fault } {
     let .Some(base) = s.base else { return HealthReport { version: s.version.clone() } }
     // Most deaths seen in one replay: 130. Each is compared with every health of 0.
     if s.falls.len() > 1024 { fail problem(.Limit, "health") }

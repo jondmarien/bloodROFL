@@ -227,8 +227,7 @@ priv fn check_motion(s: Study, base: u32) fails { Fault } {
     if total >= 100 && far * 10 > total { fail problem(.Conflict, "position-jump") }
 }
 
-priv fn positions(path: str) -> PositionReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_legs: true })?
+priv fn positions(s: Study) -> PositionReport fails { Fault } {
     let .Some(base) = s.base else { return PositionReport { version: s.version.clone() } }
     // Blocks beyond this time are refused, so a longer game is a false length.
     if s.duration > 4096000 { fail problem(.Limit, "duration") }

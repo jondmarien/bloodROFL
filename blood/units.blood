@@ -365,8 +365,7 @@ priv fn check_units(stats: str, c: Census) -> Map<u32, str> fails { Fault, std.j
     move fates
 }
 
-priv fn units(path: str) -> UnitReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_units: true })?
+priv fn units(s: Study) -> UnitReport fails { Fault } {
     let .Some(base) = s.base else { return UnitReport { version: s.version.clone() } }
     // The barracks and the owner bytes were learned with one roster only.
     if base != 0x40000151 { return UnitReport { version: s.version.clone() } }

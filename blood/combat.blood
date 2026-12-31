@@ -192,8 +192,7 @@ priv fn check_damage(s: Study, base: u32) fails { Fault, std.json.Bad } {
     }
 }
 
-priv fn damage(path: str) -> DamageReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_hits: true })?
+priv fn damage(s: Study) -> DamageReport fails { Fault } {
     let .Some(base) = s.base else { return DamageReport { version: s.version.clone() } }
     check_damage(s, base) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
@@ -303,8 +302,7 @@ priv fn casters(s: Study, base: u32) -> (Vec<Caster>, Missing) fails { Fault, st
     (move out, move all)
 }
 
-priv fn casts(path: str) -> CastReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_casts: true })?
+priv fn casts(s: Study) -> CastReport fails { Fault } {
     let .Some(base) = s.base else { return CastReport { version: s.version.clone() } }
     let (players, missing) = casters(s, base) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),

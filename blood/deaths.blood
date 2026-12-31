@@ -212,8 +212,7 @@ priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } 
     }
 }
 
-priv fn deaths(path: str) -> DeathReport needs { Win } fails { Fault } {
-    let s = study(path, Events {})?
+priv fn deaths(s: Study) -> DeathReport {
     if !s.known { return DeathReport { version: s.version.clone() } }
     DeathReport {
         version: s.version.clone(), timeline: "ok", unnamedKills: s.unnamed,

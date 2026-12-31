@@ -176,8 +176,7 @@ priv fn check_wards(stats: str, wards: Vec<Ward>) fails { Fault, std.json.Bad } 
     }
 }
 
-priv fn wards(path: str) -> WardReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_marks: true, want_spawns: true })?
+priv fn wards(s: Study) -> WardReport fails { Fault } {
     let .Some(base) = s.base else { return WardReport { version: s.version.clone() } }
     let all = ward_lives(s.events.spawns, base)?
     check_wards(s.stats, all) catch {

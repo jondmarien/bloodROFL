@@ -38,24 +38,44 @@ priv const TIMELINES: [str; 14] = [
     "health", "casts", "positions", "vision", "wards", "pings", "recalls",
 ]
 
-priv fn timeline(name: str, path: str) -> Option<str> needs { Win } fails { Fault } {
+// What a timeline needs from the walk through the replay.
+priv fn wants(name: str) -> Option<Events> {
     .Some(match name {
-        "deaths" => std.json.encode(deaths(path)?),
-        "score" => std.json.encode(running_score(path)?),
-        "objectives" => std.json.encode(objectives(path)?),
-        "units" => std.json.encode(units(path)?),
-        "economy" => std.json.encode(economy(path)?),
-        "stats" => std.json.encode(stats(path)?),
-        "damage" => std.json.encode(damage(path)?),
-        "health" => std.json.encode(health(path)?),
-        "casts" => std.json.encode(casts(path)?),
-        "positions" => std.json.encode(positions(path)?),
-        "vision" => std.json.encode(vision(path)?),
-        "wards" => std.json.encode(wards(path)?),
-        "pings" => std.json.encode(pings(path)?),
-        "recalls" => std.json.encode(recalls(path)?),
+        "deaths" | "vision" => Events {},
+        "score" => Events { want_score: true },
+        "objectives" => Events { want_notes: true },
+        "units" => Events { want_units: true },
+        "economy" => Events { want_economy: true, want_snaps: true },
+        "stats" => Events { want_snaps: true },
+        "damage" => Events { want_hits: true },
+        "health" => Events { want_health: true },
+        "casts" => Events { want_casts: true },
+        "positions" => Events { want_legs: true },
+        "wards" => Events { want_spawns: true },
+        "pings" => Events { want_pings: true },
+        "recalls" => Events { want_legs: true, want_channels: true },
         _ => return .None,
     })
+}
+
+priv fn timeline(name: str, s: Study) -> str fails { Fault } {
+    match name {
+        "deaths" => std.json.encode(deaths(s)),
+        "score" => std.json.encode(running_score(s)?),
+        "objectives" => std.json.encode(objectives(s)?),
+        "units" => std.json.encode(units(s)?),
+        "economy" => std.json.encode(economy(s)?),
+        "stats" => std.json.encode(stats(s)?),
+        "damage" => std.json.encode(damage(s)?),
+        "health" => std.json.encode(health(s)?),
+        "casts" => std.json.encode(casts(s)?),
+        "positions" => std.json.encode(positions(s)?),
+        "vision" => std.json.encode(vision(s)?),
+        "wards" => std.json.encode(wards(s)?),
+        "pings" => std.json.encode(pings(s)?),
+        "recalls" => std.json.encode(recalls(s)?),
+        _ => fail problem(.Usage, "command"),
+    }
 }
 
 @derive(std.Json)
@@ -64,22 +84,45 @@ priv struct Refusal {
     error: str
 }
 
+priv fn everything() -> Events {
+    Events {
+        want_legs: true, want_spawns: true, want_score: true, want_units: true, want_notes: true, want_economy: true,
+        want_snaps: true, want_hits: true, want_casts: true, want_health: true, want_pings: true, want_channels: true,
+    }
+}
+
+priv fn read_timeline(name: str, path: str) -> str needs { Win } fails { Fault } {
+    timeline(name, study(path, wants(name) ?? Events {})?)?
+}
+
+priv fn read_once(path: str) -> Option<Study> needs { Win } {
+    let s = study(path, everything()) catch { Fault { .. } => return .None }
+    .Some(move s)
+}
+
+priv fn pick(name: str, path: str, shared: Option<Study>) -> str needs { Win } fails { Fault } {
+    if shared is .Some(s) { return timeline(name, s)? }
+    read_timeline(name, path)?
+}
+
 // Every timeline in one object, each as its own command prints it. One that refuses the
 // replay is null and leaves the others alone. Without the deaths there is none at all.
-// shortcut: reads the file once per timeline, share one `study` if a second is too slow
+// One walk serves all. If a block stops it, each timeline walks alone, so that only
+// those that need the block are refused.
 priv fn all_timelines(path: str) -> str needs { Win } fails { Fault } {
-    let version = deaths(path)?.version
+    let shared = read_once(path)
+    let version = if shared is .Some(s) { s.version.clone() } else { study(path, Events {})?.version }
     let errors: Vec<Refusal> = []
     let body = ""
     for name in TIMELINES {
-        let text = timeline(name, path) catch {
+        let text = pick(name, path, shared) catch {
             e => {
                 errors.push(Refusal { timeline: name.clone(), error: message(e) })
-                .None
+                "null"
             },
         }
         body.push(",\"$name\":")
-        body.push(text ?? "null")
+        body.push(text)
     }
     "{\"schemaVersion\":1,\"format\":2,\"version\":${std.json.encode(version)},\"errors\":${std.json.encode(errors)}${body}}"
 }
@@ -95,7 +138,7 @@ priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
             compatibility: if f.version == "16.24.846.9498" { "scoreboardVerified" } else { "unverified" },
         })
     }
-    if args.len() == 2 && timeline(args[0], path)? is .Some(text) { return text }
+    if args.len() == 2 && wants(args[0]) is .Some(_) { return read_timeline(args[0], path)? }
     if args[0] == "all" && args.len() == 2 { return all_timelines(path)? }
     if args[0] == "transport" && args.len() == 2 { return std.json.encode(transport(path)?) }
     let player = selector(args)?

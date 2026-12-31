@@ -189,8 +189,7 @@ priv fn check_score(stats: str, people: Vec<Scorer>, gone: Vec<f64>) fails { Fau
     }
 }
 
-priv fn running_score(path: str) -> ScoreReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_marks: true, want_score: true })?
+priv fn running_score(s: Study) -> ScoreReport fails { Fault } {
     let .Some(base) = s.base else { return ScoreReport { version: s.version.clone() } }
     let people: Vec<Scorer> = []
     for p in s.people { people.push(Scorer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }

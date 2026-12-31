@@ -85,8 +85,7 @@ priv fn recall_list(s: Study, base: u32) -> Vec<Recall> fails { Fault } {
     move out
 }
 
-priv fn recalls(path: str) -> RecallReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_marks: true, want_legs: true, want_channels: true })?
+priv fn recalls(s: Study) -> RecallReport fails { Fault } {
     let base = s.base ?? 0
     if base != 0x40000151 { return RecallReport { version: s.version.clone() } }
     let all = recall_list(s, base)?

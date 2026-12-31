@@ -354,8 +354,7 @@ priv fn tally(rows: Vec<Metadata>, people: Vec<Fighter>, all: Vec<Objective>, ki
     unnamed
 }
 
-priv fn objectives(path: str) -> ObjectiveReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_marks: true, want_notes: true })?
+priv fn objectives(s: Study) -> ObjectiveReport fails { Fault } {
     let base = s.base ?? 0
     // The building ids and the killer bytes of 969 were read with this roster only.
     if base != 0x40000151 { return ObjectiveReport { version: s.version.clone() } }

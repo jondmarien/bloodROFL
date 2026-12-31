@@ -165,8 +165,7 @@ priv fn check_pings(stats: str, pings: Vec<Ping>) fails { Fault, std.json.Bad } 
     }
 }
 
-priv fn pings(path: str) -> PingReport needs { Win } fails { Fault } {
-    let s = study(path, Events { want_marks: true, want_pings: true })?
+priv fn pings(s: Study) -> PingReport fails { Fault } {
     if (s.base ?? 0) != 0x40000151 { return PingReport { version: s.version.clone() } }
     let all: Vec<Ping> = []
     for c in s.events.calls { all.push(read_ping(c)?) }
