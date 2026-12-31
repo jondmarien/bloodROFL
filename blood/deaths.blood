@@ -32,6 +32,8 @@ priv struct Events {
     want_hits: bool = false
     want_casts: bool = false
     want_health: bool = false
+    want_pings: bool = false
+    want_channels: bool = false
     marks: Vec<Mark> = []
     legs: Vec<Leg> = []
     spawns: Vec<Spawn> = []
@@ -45,6 +47,8 @@ priv struct Events {
     names: Vec<str> = []
     monsters: Vec<str> = []
     vitals: Vec<Vital> = []
+    calls: Vec<Call> = []
+    channels: Vec<Channel> = []
 }
 
 priv fn keep_mark(mut marks: Vec<Mark>, time: f64, packet: u16, param: u32, payload: [u8]) {
@@ -181,6 +185,7 @@ priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } 
         want_score: wanted.want_score, want_units: wanted.want_units, want_notes: wanted.want_notes, want_economy: wanted.want_economy, want_snaps: wanted.want_snaps,
         names: by_length(UNIT_NAMES), monsters: by_length(MONSTER_NAMES),
         want_hits: wanted.want_hits, want_casts: wanted.want_casts, want_health: wanted.want_health,
+        want_pings: wanted.want_pings, want_channels: wanted.want_channels,
     }
     let _ = walk(h, f, m, adapter(f.version)?, mut events)?
     if events.marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }

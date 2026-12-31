@@ -1,0 +1,171 @@
+namespace replay
+
+// Pings on 16.24, from packet 1004. How the sender, the kinds, the targets and
+// the coordinate table were proved: docs/research/16.24-pings.md
+// Never extend this to another build without the same evidence.
+
+// Plain byte for each hidden byte of the coordinates. Bytes in DOUBT are only a best guess.
+priv const SPOT: [u8; 256] = [
+    0xb8, 0x6f, 0x86, 0x7b, 0xd3, 0x68, 0xd9, 0x44, 0x89, 0x21, 0x61, 0x37, 0xb0, 0x78, 0x07, 0xdf,
+    0x9c, 0x5e, 0xfa, 0x00, 0x62, 0x02, 0x30, 0x2e, 0xcd, 0xf9, 0x3d, 0x4a, 0x2c, 0x1f, 0x50, 0x42,
+    0xab, 0x51, 0xe4, 0x53, 0xd7, 0x6d, 0xef, 0x35, 0x31, 0x01, 0xc7, 0x4e, 0xd8, 0x48, 0xd0, 0xf7,
+    0x57, 0xbb, 0xac, 0x6e, 0x5a, 0x66, 0xcf, 0x9d, 0x75, 0xbe, 0x98, 0xe6, 0x8a, 0x11, 0x08, 0x23,
+    0x59, 0x40, 0xfe, 0x73, 0x71, 0x9b, 0xa8, 0x91, 0xc6, 0x4d, 0x39, 0x09, 0xce, 0xf1, 0xae, 0xc1,
+    0xf3, 0xa5, 0x79, 0x97, 0xe7, 0xdc, 0x84, 0xa9, 0xd4, 0xa2, 0xfd, 0xe9, 0x14, 0x5f, 0x8f, 0xa0,
+    0x12, 0xe0, 0x05, 0x24, 0x63, 0xcb, 0x27, 0x64, 0x8c, 0x33, 0x28, 0x29, 0x15, 0xb5, 0x8d, 0xdb,
+    0xd1, 0xba, 0xc8, 0xb2, 0x4c, 0xe8, 0x2d, 0x0f, 0xea, 0x3f, 0x25, 0x72, 0x0b, 0xb9, 0xe1, 0x94,
+    0x32, 0x2a, 0xcc, 0x80, 0x9e, 0x16, 0xe5, 0x34, 0x49, 0x1d, 0xa7, 0xb7, 0xd6, 0xa1, 0x90, 0x45,
+    0x7f, 0x5b, 0x2b, 0x88, 0xf4, 0xa4, 0x83, 0x55, 0x7e, 0x0c, 0xbd, 0xaa, 0xf2, 0x6b, 0x5d, 0xaf,
+    0x85, 0x03, 0x19, 0xeb, 0xfb, 0x92, 0x04, 0x0d, 0x3a, 0x7a, 0x87, 0x0e, 0xd2, 0x06, 0x1a, 0x81,
+    0x4f, 0x22, 0xc0, 0xee, 0x1e, 0xf0, 0xd5, 0xb3, 0x6c, 0x58, 0x1b, 0xc3, 0x67, 0xbc, 0x18, 0x26,
+    0x17, 0x6a, 0xb1, 0xca, 0x52, 0xad, 0x43, 0x96, 0x36, 0x47, 0xf8, 0xb6, 0x10, 0x74, 0x93, 0x7c,
+    0x3c, 0x8e, 0x82, 0xb4, 0x60, 0xf6, 0x77, 0x9f, 0xed, 0x99, 0xde, 0xff, 0xc2, 0x4b, 0x38, 0x20,
+    0x65, 0xc9, 0x7d, 0xec, 0xe3, 0x8b, 0x3e, 0xbf, 0xdd, 0xf5, 0x56, 0xa6, 0x13, 0xda, 0xe2, 0x5c,
+    0x70, 0x46, 0x41, 0x1c, 0x0a, 0xfc, 0x76, 0xc4, 0x2f, 0x69, 0x9a, 0x3b, 0xa3, 0xc5, 0x54, 0x95,
+]
+
+// Hidden bytes whose plain byte the replays do not settle.
+priv const DOUBT: [u8; 66] = [
+    0x03, 0x06, 0x0a, 0x0b, 0x0d, 0x0f, 0x11, 0x14, 0x22, 0x23, 0x25, 0x26, 0x27, 0x30, 0x32, 0x33,
+    0x34, 0x35, 0x38, 0x3b, 0x40, 0x44, 0x49, 0x4c, 0x4e, 0x50, 0x52, 0x54, 0x56, 0x58, 0x64, 0x67,
+    0x68, 0x73, 0x75, 0x79, 0x7b, 0x8c, 0x90, 0x91, 0x96, 0x98, 0x9e, 0x9f, 0xa3, 0xaa, 0xac, 0xb0,
+    0xb6, 0xbc, 0xc1, 0xc2, 0xc5, 0xc9, 0xcd, 0xcf, 0xd2, 0xd6, 0xe0, 0xe2, 0xe3, 0xe8, 0xed, 0xee,
+    0xef, 0xf6,
+]
+
+// Champions of slots 0 to 9 as sender and as target, when their ids start at 0x40000151.
+priv const SENDER: [u8; 10] = [0xd7, 0xd4, 0xd6, 0xdd, 0xdf, 0xdc, 0xde, 0xd9, 0xdb, 0xd8]
+priv const TARGET: [u8; 10] = [0x7b, 0x62, 0xe2, 0x2b, 0xa2, 0xa3, 0x3c, 0xfa, 0xf8, 0x85]
+
+// Most pings seen in one replay: 380.
+priv const MAX_PINGS: u64 = 16384
+
+priv struct Call {
+    time: f64
+    raw: Vec<u8>
+}
+
+// Bit 3 of the first byte marks announcements that no scoreboard counts.
+priv fn keep_ping(mut calls: Vec<Call>, payload: [u8], time: f64, at: u64) fails { Fault } {
+    if payload.len() == 0 { fail at_byte(.Unsupported, "ping", at) }
+    if payload[0] & 8 != 0 { return }
+    // Two bytes of flags, two floats, a sender of one or two bytes, up to three of target and one of kind.
+    if payload.len() < 11 || payload.len() > 16 { fail at_byte(.Unsupported, "ping", at) }
+    if calls.len() >= MAX_PINGS { fail problem(.Limit, "pings") }
+    calls.push(Call { time, raw: payload.to_vec() })
+}
+
+@derive(std.Json)
+priv struct Ping {
+    atMs: u64
+    slot: u64
+    kind: str
+    on: str
+    target: Option<u64>
+    x: Option<i64>
+    z: Option<i64>
+}
+
+@derive(std.Json)
+priv struct PingReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Placer>> = .None
+    pings: Option<Vec<Ping>> = .None
+}
+
+priv fn ping_kinds() -> Vec<str> {
+    ["COMMAND", "ON_MY_WAY", "ENEMY_VISION", "ENEMY_MISSING", "RETREAT", "ASSIST_ME", "GET_BACK", "ALL_IN", "NEED_VISION", "PUSH"]
+}
+
+// A ping without a kind byte is a COMMAND.
+priv fn ping_kind(code: u8) -> Option<str> {
+    match code {
+        0x8a => .Some("ON_MY_WAY"),
+        0x2a => .Some("ENEMY_VISION"),
+        0xaa => .Some("ENEMY_MISSING"),
+        0xc8 => .Some("RETREAT"),
+        0x4a => .Some("ASSIST_ME"),
+        0x6a => .Some("GET_BACK"),
+        0x09 => .Some("ALL_IN"),
+        0x49 => .Some("NEED_VISION"),
+        0x29 => .Some("PUSH"),
+        _ => .None,
+    }
+}
+
+priv fn slot_in(table: [u8; 10], byte: u8) -> Option<u64> {
+    for i in 0..10 {
+        if table[i] == byte { return .Some(i) }
+    }
+    .None
+}
+
+// The second byte sets steps of 16 to 64 units, so without it there is no place.
+priv fn spot(raw: [u8], start: u64) -> Option<f64> {
+    for d in DOUBT {
+        if raw[start + 2] == d { return .None }
+    }
+    let plain: Vec<u8> = []
+    for i in 0..4 { plain.push(SPOT[raw[start + i].to_u64()]) }
+    .Some(std.f32.from_bits(std.bytes.load_u32_le(plain, 0)).to_f64())
+}
+
+priv fn on_map(v: f64) -> bool { v >= -120.0 && v <= 15120.0 }
+
+priv fn read_ping(c: Call) -> Ping fails { Fault } {
+    let n = c.raw.len()
+    let named = (c.raw[1] >> 1) & 7 != 0
+    let aimed = (c.raw[1] >> 4) & 7 != 2
+    let end = if named { n - 1 } else { n }
+    let ids = end - 10
+    if !(ids == 2 && !aimed || (ids == 4 || ids == 5) && aimed) { fail problem(.Unsupported, "ping") }
+    let sender: Option<u64> = if c.raw[11] == 0xa4 { slot_in(SENDER, c.raw[10]) } else { .None }
+    let .Some(slot) = sender else { fail problem(.Unsupported, "ping-sender") }
+    let known: Option<str> = if named { ping_kind(c.raw[end]) } else { .Some("COMMAND") }
+    let .Some(kind) = known else { fail problem(.Unsupported, "ping-kind") }
+    let target: Option<u64> = if ids == 4 && c.raw[13] == 0x25 { slot_in(TARGET, c.raw[12]) } else { .None }
+    let on = if !aimed { "ground" } else if target is .Some(_) { "champion" } else { "unit" }
+    let x: Option<i64> = .None
+    let z: Option<i64> = .None
+    if spot(c.raw, 2) is .Some(a) {
+        if spot(c.raw, 6) is .Some(b) {
+            if !on_map(a) || !on_map(b) { fail problem(.Unsupported, "ping-place") }
+            x = .Some(whole(a))
+            z = .Some(whole(b))
+        }
+    }
+    Ping { atMs: to_ms(c.time), slot, kind, on, target, x, z }
+}
+
+// The scoreboard counts the pings of each player by kind.
+priv fn check_pings(stats: str, pings: Vec<Ping>) fails { Fault, std.json.Bad } {
+    let slot: u64 = 0
+    for fields in entries(stats)? {
+        let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() }
+        for kind in ping_kinds() {
+            let count: u64 = 0
+            for p in pings {
+                if p.slot == slot && p.kind == kind { count += 1 }
+            }
+            if count != number(m, "${kind}_PINGS")? { fail problem(.Conflict, "ping-count") }
+        }
+        slot += 1
+    }
+}
+
+priv fn pings(path: str) -> PingReport needs { Win } fails { Fault } {
+    let s = study(path, Events { want_marks: true, want_pings: true })?
+    if (s.base ?? 0) != 0x40000151 { return PingReport { version: s.version.clone() } }
+    let all: Vec<Ping> = []
+    for c in s.events.calls { all.push(read_ping(c)?) }
+    check_pings(s.stats, all) catch {
+        std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
+        _ => ?,
+    }
+    let players: Vec<Placer> = []
+    for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
+    PingReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), pings: .Some(move all) }
+}
