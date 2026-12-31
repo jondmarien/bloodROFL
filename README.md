@@ -169,19 +169,19 @@ The [format research](docs/research/legacy-builds.md) and [16.24 notes](docs/res
 
 ## ⚡ Speed
 
-Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.3.0, and [every release is timed again](docs/benchmarks/releases.md):
+Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.4.0, and [every release is timed again](docs/benchmarks/releases.md):
 
 | Workload | Rust median | Blood median | Rust ÷ Blood | p95, Rust / Blood |
 |---|---:|---:|---:|---:|
-| One scoreboard | 8.67 ms | 8.25 ms | **1.05×** | 9.29 / 9.27 ms |
-| Seven scoreboards | 15.43 ms | 11.47 ms | **1.35×** | 16.58 / 12.68 ms |
-| Parsing only, seven footers in memory | 6.23 ms | 2.12 ms | **2.94×** | 6.59 / 2.27 ms |
-| Transport, batch A | 447.89 ms | 345.12 ms | **1.30×** | 487.15 / 377.34 ms |
-| Transport, batch B | 460.96 ms | 364.49 ms | **1.26×** | 499.81 / 387.92 ms |
+| One scoreboard | 9.51 ms | 9.65 ms | **0.99×** | 27.66 / 14.92 ms |
+| Seven scoreboards | 16.32 ms | 13.26 ms | **1.23×** | 18.97 / 16.33 ms |
+| Parsing only, seven footers in memory | 6.37 ms | 2.11 ms | **3.02×** | 8.19 / 2.62 ms |
+| Transport, batch A | 460.99 ms | 356.15 ms | **1.29×** | 503.99 / 379.07 ms |
+| Transport, batch B | 465.03 ms | 370.60 ms | **1.25×** | 529.33 / 406.40 ms |
 
-One scoreboard is close to a tie. A full `deaths` or `vision` run on a 16.24 replay takes about 87 ms, with no Rust counterpart to compare.
+One scoreboard is close to a tie, because most of the time is starting the program. When all releases and Rust take turns, Blood leads by 7 to 9% there, and no release is slower than the one before beyond the noise. On a 16.24 replay `deaths` and `vision` take about 84 ms and `positions` 112 ms, with no Rust counterpart to compare.
 
-Every output was checked for correctness and no sample was dropped, including a few unexplained Blood stalls of up to 2.44 seconds. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
+Every output was checked for correctness and no sample was dropped, including unexplained stalls of up to 2.4 seconds on both sides. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
 ## 🚧 Limits
 
 - **Three timelines, one patch.** Deaths, champion vision and champion positions on 16.24. No wards, minions, assists or objectives over time.
