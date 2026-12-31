@@ -114,6 +114,8 @@ A `null` means that the field does not apply, that no champion is named, or that
 
 ## 🗺️ Match viewer (in development)
 
+![The match viewer 17:53 into a match. The map shows champions with health rings, minions, turrets and wards, lines where Teemo and Kindred aim a spell, and a cyan ring around Nilah, who is recalling. Beside it are both teams with their scores, the items of Yunara, and the list of kills and objectives, and below it the gold graph.](docs/images/match-viewer.png)
+
 `viewer/` is a separate Windows program that plays a 16.24 replay on a drawn map, without the game and without its art: champions with names, health and shields, minion waves, monsters, buildings and wards. A line shows where a spell was aimed, and a ring fills up while a champion recalls. Beside the map are both teams with level, score and CS, the items of the champion you click, a list of every kill and objective that you can click to jump there, and a graph of the gold lead. Space plays and pauses, the arrow keys jump ten seconds, and the slider goes anywhere. It is not part of a release yet, so [build it from source](docs/BLOOD-USAGE.md#match-viewer).
 
 ## 🚀 Quick start
@@ -219,7 +221,7 @@ Every output was checked for correctness and no sample was dropped, including un
 
 ## 🚧 Limits
 
-- **One patch.** The 14 timelines read 16.24 only, and rest on ten replays. Other builds need the same study first.
+- **One patch.** The 15 timelines read 16.24 only, and rest on ten replays. Other builds need the same study first.
 - **Not everything is known.** `casts` misses about 3% of the casts that the scoreboard counts, and says how many per player. `pings` has a place for 1,583 of 2,183 pings. `items` can be `null` for a player whose inventory does not add up. Health is given for champions only.
 - **Most packets are not decoded.** The [survey](docs/research/16.24-packets.md) lists all 283 types with what is proved, likely or unknown. Buffs, attack animations and skill points are among the open ones.
 - **Structure, not content.** These replays carry no checksum, so changed payload bytes can go unnoticed.

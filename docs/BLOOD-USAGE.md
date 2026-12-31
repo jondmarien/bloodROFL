@@ -1,7 +1,7 @@
 # Native Blood replay reader for Windows x64
 
 The executable reads local ROFL2 scoreboard metadata offline, can check
-the transport layer of thirteen exact builds and reads fourteen timelines of patch 16.24. It uses Blood, Windows file
+the transport layer of thirteen exact builds and reads fifteen timelines of patch 16.24. It uses Blood, Windows file
 APIs and a statically linked Zstandard 1.5.7. It never launches Rust, Python, a client or
 a game. See the [MIT license](../LICENSE) and [credits](../CREDITS.md),
 including Mowokuma's original parser work. Anyone who passes on an executable
