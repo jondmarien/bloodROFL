@@ -118,3 +118,49 @@ test "a shield grows, wears off and is a share of the maximum health" {
     assert all[1].time == 3.0 && all[1].amount == 150.0 && all[2].time == 5.0 && all[2].amount == 0.0
     assert guards(vitals, 7).is_empty()
 }
+// A number as a cast holds it, low byte first.
+priv fn hide(mut payload: Vec<u8>, at: u64, value: f32, table: [u8]) {
+    let bits = std.f32.to_bits(value)
+    for k in 0u64..4 {
+        let want = ((bits >> (8 * k.to_u32())) & 255).to_u8()
+        for code in 0u64..256 { if table[code] == want { payload[at + k] = code.to_u8() } }
+    }
+}
+
+test "a cast tells its start and its target" {
+    let payload: Vec<u8> = Vec.filled(70, 0)
+    hide(mut payload, 16, 7100.5, TARGET_BYTES)
+    hide(mut payload, 20, 52.0, TARGET_BYTES)
+    hide(mut payload, 24, -2675.0, TARGET_BYTES)
+    hide(mut payload, 44, 7000.0, START_BYTES)
+    hide(mut payload, 52, 3000.25, START_BYTES)
+    let .Some((from, to)) = cast_aim(payload, 40) else { assert false }
+    assert from.x == 3000.25 && from.z == 7000.0 && to.x == -2675.0 && to.z == 7100.5
+    hide(mut payload, 24, 1000000.0, TARGET_BYTES)
+    assert cast_aim(payload, 40) is .None && cast_aim(payload, 60) is .None
+}
+
+test "each table is one to one" {
+    for table in [START_BYTES, TARGET_BYTES] {
+        let seen: Vec<bool> = Vec.filled(256, false)
+        for b in table { seen[b.to_u64()] = true }
+        for s in seen { assert s }
+    }
+}
+
+test "only spells that are aimed somewhere are shown" {
+    let here = Point { x: 1000.0, z: 1000.0 }
+    let there = Point { x: 1600.0, z: 1000.0 }
+    let list: Vec<Cast> = [
+        Cast { time: 1.0, unit: 102, slot: 0, aim: .Some((here, there)) },
+        Cast { time: 2.0, unit: 102, slot: 1, aim: .Some((here, here)) },
+        Cast { time: 3.0, unit: 102, slot: 13, aim: .Some((here, there)) },
+        Cast { time: 4.0, unit: 102, slot: 45, aim: .Some((here, there)) },
+        Cast { time: 5.0, unit: 102, slot: 2 },
+        Cast { time: 6.0, unit: 900, slot: 0, aim: .Some((here, there)) },
+        Cast { time: 7.0, unit: 109, slot: 12, aim: .Some((here, there)) },
+    ]
+    let all = aims(list, 100)
+    assert all.len() == 2 && all[0].slot == 2 && all[0].spell == 0 && all[0].to.x == 1600.0
+    assert all[1].slot == 9 && all[1].spell == 12
+}

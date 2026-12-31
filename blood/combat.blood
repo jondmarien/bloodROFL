@@ -23,6 +23,8 @@ priv struct Cast {
     time: f64
     unit: u32
     slot: u8
+    // Start and target, if both can be read.
+    aim: Option<(Point, Point)> = .None
 }
 
 priv fn rolled(v: u8, n: u32) -> u8 {
@@ -135,7 +137,7 @@ priv fn keep_cast(mut casts: Vec<Cast>, payload: [u8], time: f64, unit: u32, at:
     let slot: u8 = if code == 4 { 0 } else if code == 14 { 1 } else if code == 12 { 2 } else { twice / 2 }
     if code == 6 || (slot > 2 && twice % 2 != 0) { fail at_byte(.Unsupported, "cast", at) }
     if casts.len() >= MAX_CASTS { fail problem(.Limit, "casts") }
-    casts.push(Cast { time, unit, slot })
+    casts.push(Cast { time, unit, slot, aim: cast_aim(payload, end) })
 }
 
 @derive(std.Json)

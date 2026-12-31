@@ -39,6 +39,8 @@ pub struct Film {
     health: Vec<Vec<Vigor>>
     // The same for shields. A champion without one has none listed.
     shields: Vec<Vec<Guard>> = []
+    // Spells and where they were aimed, by time.
+    aims: Vec<Aim> = []
     buildings: Vec<Building>
     wards: Vec<Stake>
     // Kills and objectives in time order.
@@ -186,11 +188,16 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
     } }
     let channels: Vec<Vec<Recalling>> = []
     for i in 0..s.people.len() { channels.push(channels_of(homes.recalls ?? [], i, cast[i])) }
+    let cast_report = casts(s) catch { Fault { .. } => {
+        refused.push("casts")
+        CastReport { version: "" }
+    } }
+    let aimed = if cast_report.casts is .Some(_) { aims(s.events.casts, base) } else { [] }
     let books = ledgers(s, base, money, tally)
     let lead = lead_of(books)
     Film {
         version: s.version.clone(), seconds: end, actors: move cast, health: move vigor, shields: move shields,
-        buildings: buildings(s.events.notes), wards: move stakes, events: events(kills, taken.objectives ?? []),
+        aims: move aimed, buildings: buildings(s.events.notes), wards: move stakes, events: events(kills, taken.objectives ?? []),
         ledgers: move books, lead: move lead, recalls: move channels, refused: move refused,
     }
 }
@@ -198,6 +205,6 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
 priv fn watch_match(path: str) -> Study needs { Win } fails { Fault } {
     study(local_path(path)?, Events {
         want_legs: true, want_paths: true, want_units: true, want_notes: true, want_spawns: true, want_health: true, want_score: true,
-        want_economy: true, want_snaps: true, want_channels: true,
+        want_economy: true, want_snaps: true, want_channels: true, want_casts: true,
     })?
 }

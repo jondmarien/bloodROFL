@@ -50,6 +50,17 @@ pub struct Ledger {
     bag: Option<Vec<Satchel>> = .None
 }
 
+// A spell of a champion, from where it was cast to where it was aimed. `spell` is the game's
+// number: 0 to 3 are Q, W, E and R, 4 and 5 the summoner spells, 6 to 11 items, 12 the trinket.
+@derive(Copy)
+pub struct Aim {
+    time: f64
+    slot: u64
+    spell: u64
+    from: Point
+    to: Point
+}
+
 // What the shields of a champion hold from then on. `share` is that of its maximum health.
 @derive(Copy)
 pub struct Guard {
@@ -196,6 +207,19 @@ priv fn guards(vitals: Vec<Vital>, unit: u32) -> Vec<Guard> {
         if amount == last || maximum <= 0.0 { continue }
         out.push(Guard { time: v.time, amount, share: amount / maximum })
         last = amount
+    }
+    move out
+}
+// Spells that were aimed somewhere. Attacks, recalls and what is cast on oneself are left out.
+priv fn aims(casts: Vec<Cast>, base: u32) -> Vec<Aim> {
+    let out: Vec<Aim> = []
+    for c in casts {
+        let .Some(slot) = champion_slot(c.unit, base) else { continue }
+        let .Some((from, to)) = c.aim else { continue }
+        let x = to.x - from.x
+        let z = to.z - from.z
+        if c.slot > 12 || x * x + z * z < 2500.0 { continue }
+        out.push(Aim { time: c.time, slot, spell: c.slot.to_u64(), from, to })
     }
     move out
 }

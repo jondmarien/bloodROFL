@@ -131,6 +131,23 @@ fn vigor(f: replay.Film, slot: u64, at: f64) -> f64 {
     if low == 0 { 1.0 } else { f.health[slot][low - 1].share }
 }
 
+// How long the aim of a spell stays on the map.
+const SHOWN: f64 = 0.8
+
+// A line from the caster to where the spell was aimed, with a ring there. Both fade.
+fn spells(f: replay.Film, at: f64, side: f32, mut c: ui.canvas.Ctx) {
+    c.set_clip(ui.Rect.new(0.0, 0.0, side, side))
+    for a in f.aims {
+        if a.time > at { break }
+        if at - a.time >= SHOWN { continue }
+        let left = (1.0 - (at - a.time) / SHOWN).to_f32()
+        let ink = ink_of(f.actors[a.slot].team).with_alpha(0.9 * left)
+        let to = spot(a.to.x, a.to.z, side)
+        c.line(spot(a.from.x, a.from.z, side), to, stroke(2.0, ink))
+        circle(mut c, to, 5.0, 2.0, ink)
+    }
+}
+
 fn heroes(f: replay.Film, at: f64, side: f32, mut c: ui.canvas.Ctx) {
     for i in 0u64..10 {
         let .Some(q) = f.actors[i].at(at) else { continue }
@@ -196,6 +213,7 @@ fn draw(s: Show, mut v: ui.View<Msg>) {
                     v.canvas("monsters", all) { mut c, _ => crowd(f, s.at, side, "monster", mut c) }
                     v.canvas("minions", all) { mut c, _ => crowd(f, s.at, side, "minion", mut c) }
                     v.canvas("pets", all) { mut c, _ => crowd(f, s.at, side, "pet", mut c) }
+                    v.canvas("spells", all) { mut c, _ => spells(f, s.at, side, mut c) }
                     v.canvas("heroes", all) { mut c, _ => heroes(f, s.at, side, mut c) }
                     names(f, s.at, side, mut v)
                 }

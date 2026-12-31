@@ -410,7 +410,7 @@ it says so and shows the rest.
 
 | Where | What it shows | What you can do |
 |---|---|---|
-| Map | Champions with a green ring for health, a white part for shields, and a cyan ring while they recall | |
+| Map | Champions with a green ring for health, a white part for shields, and a cyan ring while they recall. A line that fades shows where a spell was aimed | |
 | Teams | Level, kills / deaths / assists, CS, and health with shields, `recalling` or the time until the respawn | Click a champion for its items and gold |
 | Events | Every kill and objective, gray if still to come | Click one to go to ten seconds before it. The wheel holds the list until you click or seek |
 | Graph | Gold earned by blue less that of red. Above the line blue leads | Click or drag to go there |
@@ -428,7 +428,10 @@ What to know when reading it:
 - `Unknown item` is a slot that holds something whose id was not understood. If the inventory of a
   champion could not be rebuilt to its final items, none is shown.
 - Item names come from Riot's public Data Dragon list. `scripts/item-names.py` makes the table.
-- A champion can jump after a dash or teleport, and it is not known where spells land.
+- A line goes to where a spell was aimed, which need not be where it lands: it can hit something on the
+  way, stop at its range or go on. Attacks and casts on oneself have no line. [The study](research/16.24-aim.md)
+  has the evidence.
+- A champion can jump after a dash or teleport.
 
 ## Rename copies
 
