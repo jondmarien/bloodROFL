@@ -1,12 +1,12 @@
 <div align="center">
 
-# 🩸 ROFL-X Blood
+# 🩸 bloodROFL
 
 ### Read League of Legends replays offline, _in native Blood._
 
 One small Windows program that turns `.rofl` files into scoreboards, match totals and tidy filenames. No game client, no network, no Python or Rust at run time.
 
-[![Release v0.3.0](https://img.shields.io/badge/release-v0.3.0-8b5cf6)](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.3.0)
+[![Release v0.3.0](https://img.shields.io/badge/release-v0.3.0-8b5cf6)](https://github.com/jondmarien/bloodROFL/releases/tag/v0.3.0)
 [![Blood 0.0.28](https://img.shields.io/badge/lang-Blood_0.0.28-b91c1c)](https://github.com/anomalyco/blood)
 [![Windows x64](https://img.shields.io/badge/runs_on-Windows_x64-0078d4)](#-quick-start)
 [![Zstandard 1.5.7](https://img.shields.io/badge/zstd-1.5.7-4a5568)](THIRD-PARTY-NOTICES.md)
@@ -22,7 +22,7 @@ One small Windows program that turns `.rofl` files into scoreboards, match total
 
 ## 💡 What is this?
 
-League saves a replay of every match you download, but Riot does not document the format. **ROFL-X Blood** reads those files straight from your disk with a parser written in [Blood](https://github.com/anomalyco/blood).
+League saves a replay of every match you download, but Riot does not document the format. **bloodROFL** reads those files straight from your disk with a parser written in [Blood](https://github.com/anomalyco/blood).
 
 - 📊 **Scoreboards.** KDA, gold, CS, damage, vision, items and objectives for one player.
 - 📁 **Whole folders.** Up to 64 replays as JSON or CSV, with wins, losses and KDA totals in the JSON.
@@ -103,7 +103,7 @@ A place can be out of date after a recall, teleport or dash, until the champion 
 
 ### Download
 
-1. Get `rofl-blood-windows-x64.zip` from the [v0.3.0 release](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.3.0) and extract it.
+1. Get `rofl-blood-windows-x64.zip` from the [v0.3.0 release](https://github.com/jondmarien/bloodROFL/releases/tag/v0.3.0) and extract it.
 2. Compare `rofl.exe` with the included `SHA256SUMS.txt`:
 
 ```powershell
