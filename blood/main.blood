@@ -53,6 +53,7 @@ priv fn wants(name: str) -> Option<Events> {
         "positions" => Events { want_legs: true },
         "wards" => Events { want_spawns: true },
         "pings" => Events { want_pings: true },
+        "paths" => Events { want_legs: true, want_units: true, want_paths: true },
         "recalls" => Events { want_legs: true, want_channels: true },
         _ => return .None,
     })
@@ -73,6 +74,7 @@ priv fn timeline(name: str, s: Study) -> str fails { Fault } {
         "vision" => std.json.encode(vision(s)?),
         "wards" => std.json.encode(wards(s)?),
         "pings" => std.json.encode(pings(s)?),
+        "paths" => std.json.encode(paths(s)?),
         "recalls" => std.json.encode(recalls(s)?),
         _ => fail problem(.Usage, "command"),
     }

@@ -1,0 +1,264 @@
+namespace viewer
+
+// The tools for a review beside the map: the players, the events and the gold.
+
+const EVENTS: f32 = 290.0
+const GRAPH: f32 = 76.0
+const LABEL: f32 = 150.0
+const ROW: f32 = 23.0
+
+fn pale() -> ui.Color { ui.Color.srgb(236, 238, 244, 1.0) }
+fn cyan() -> ui.Color { ui.Color.srgb(94, 222, 232, 1.0) }
+
+// What fits in the window. The map goes first, then the graph and the events.
+@derive(Copy)
+struct Plan {
+    side: f32
+    events: bool
+    graph: bool
+}
+
+fn plan(size: ui.Size) -> Plan {
+    let events = size.w >= 1150.0
+    let graph = size.h >= 700.0
+    let wide = size.w - ROSTER - 52.0 - (if events { EVENTS + 20.0 } else { 0.0 })
+    let high = size.h - 88.0 - (if graph { GRAPH + 12.0 } else { 0.0 })
+    Plan { side: std.f32.max(300.0, std.f32.min(wide, high)), events, graph }
+}
+
+// How far a recall has come, if the champion is recalling. Most take eight seconds.
+fn homeward(f: replay.Film, slot: u64, at: f64) -> Option<f64> {
+    if slot >= f.recalls.len() { return .None }
+    for r in f.recalls[slot] {
+        if at >= r.from && at < r.to { return .Some((at - r.from) / (if r.done { r.to - r.from } else { 8.0 })) }
+    }
+    .None
+}
+
+// What the shields of a champion hold, and that as a share of its maximum health.
+fn guard(f: replay.Film, slot: u64, at: f64) -> (f64, f64) {
+    if slot >= f.shields.len() { return (0.0, 0.0) }
+    let low: u64 = 0
+    let high = f.shields[slot].len()
+    while low < high {
+        let mid = (low + high) / 2
+        if f.shields[slot][mid].time <= at { low = mid + 1 } else { high = mid }
+    }
+    if low == 0 { return (0.0, 0.0) }
+    (f.shields[slot][low - 1].amount, f.shields[slot][low - 1].share)
+}
+
+// Where health ends on a bar and where the shield behind it does. More than a full bar shrinks both.
+fn bar_of(health: f64, shield: f64) -> (f32, f32) {
+    let whole = std.f64.max(1.0, health + shield)
+    ((health / whole).to_f32(), ((health + shield) / whole).to_f32())
+}
+
+fn thousands(gold: f64) -> str {
+    let tenths = (gold / 100.0 + 0.5).to_u64()
+    "${tenths / 10}.${tenths % 10}k"
+}
+
+fn side_name(team: u64) -> str { if team == 100 { "Blue" } else if team == 200 { "Red" } else { "Nobody" } }
+
+fn prize(e: replay.Event) -> str {
+    match e.kind {
+        "dragon" => match e.what {
+            "Fire" => "Infernal dragon",
+            "Water" => "Ocean dragon",
+            "Earth" => "Mountain dragon",
+            "" => "a dragon",
+            _ => "${e.what} dragon",
+        },
+        "elderDragon" => "Elder dragon",
+        "baron" => "Baron",
+        "riftHerald" => "Rift Herald",
+        "voidGrub" => "a Voidgrub",
+        "nexus" => "the nexus",
+        _ => "${e.what} ${e.kind}",
+    }
+}
+
+fn told(f: replay.Film, e: replay.Event) -> str {
+    if e.victim is .Some(v) {
+        if e.who is .Some(k) { return "${f.actors[k].name} killed ${f.actors[v].name}" }
+        return "${f.actors[v].name} died"
+    }
+    "${side_name(e.team)}: ${prize(e)}"
+}
+
+// An event is shown from ten seconds before.
+fn lead_in(time: f64) -> f64 { std.f64.max(time - 10.0, 0.0) }
+
+fn small(mut v: ui.View<Msg>, ink: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink), font: ui.Font { size_pt: 12.0, tabular_digits: true } })
+}
+
+// The two teams. A click on a champion shows its items below.
+fn roster(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
+    let quiet = small(mut v, gray())
+    let going = small(mut v, cyan())
+    for i in 0u64..10 {
+        if i == 5 { v.rect("gap", ui.Box { h: .Fixed(6.0) }) }
+        let a = f.actors[i]
+        let wait: f64 = -1.0
+        for d in a.dead { if at >= d.0 && at < d.1 { wait = d.1 - at } }
+        let share = if wait >= 0.0 { 0.0 } else { vigor(f, i, at) }
+        let shield: (f64, f64) = if wait >= 0.0 { (0.0, 0.0) } else { guard(f, i, at) }
+        let ends = bar_of(share, shield.1)
+        let home = wait < 0.0 && homeward(f, i, at) is .Some(_)
+        let name = v.style(ui.Style { color: .Some(if wait >= 0.0 { gray() } else { ink_of(a.team) }), font: ui.Font { size_pt: 13.0 } })
+        let card = v.style(ui.Style {
+            pad: ui.Insets { left: 6.0, top: 4.0, right: 6.0, bottom: 5.0 }, radius: 6.0,
+            bg: if picked == .Some(i) { .Some(ui.Color.srgb(44, 50, 60, 1.0)) } else { .None }, hover_bg: .Some(ui.Color.srgb(36, 40, 48, 1.0)),
+        })
+        v.col_ix(i, ui.Box { gap: 2.0, style: card }) { mut v =>
+            v.on_click(Msg.Pick(i))
+            v.describe_label(a.name)
+            v.row("line", ui.Box { justify: .SpaceBetween }) { mut v =>
+                v.text("name", a.name, name)
+                v.text("state", if wait >= 0.0 { (if at + wait > f.seconds { "dead" } else { "back in ${wait.to_u64() + 1}" }) } else if home { "recalling" } else if shield.0 >= 1.0 { "${(share * 100.0 + 0.5).to_u64()}% + ${(shield.0 + 0.5).to_u64()} shield" } else { "${(share * 100.0 + 0.5).to_u64()}%" }, if home { going } else { quiet })
+            }
+            if i < f.ledgers.len() {
+                let l = f.ledgers[i]
+                let s = l.score_at(at)
+                v.row("numbers", ui.Box { justify: .SpaceBetween }) { mut v =>
+                    v.text("level", "Level ${l.level_at(at)}", quiet)
+                    v.text("score", "${s.kills} / ${s.deaths} / ${s.assists}", quiet)
+                    v.text("minions", if l.purse_at(at) is .Some(p) { "${p.minions} CS" } else { "0 CS" }, quiet)
+                }
+            }
+            let full = ROSTER - 28.0
+            v.canvas("health", ui.Size { w: full + 4.0, h: 5.0 }) { mut c, _ =>
+                c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full, 2.5), stroke(4.0, dim()))
+                if ends.1 > ends.0 { c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full * ends.1, 2.5), stroke(4.0, pale())) }
+                if share > 0.0 { c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full * ends.0, 2.5), stroke(4.0, ui.Color.srgb(88, 214, 120, 1.0))) }
+            }
+        }
+    }
+}
+
+// What the selected champion owns at the moment.
+fn details(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
+    let quiet = small(mut v, gray())
+    let plain = small(mut v, pale())
+    let .Some(i) = picked else {
+        v.text("hint", "Click a champion to see its items", quiet)
+        return
+    }
+    if i >= f.ledgers.len() { return }
+    let l = f.ledgers[i]
+    let earned = if l.purse_at(at) is .Some(p) { "${f.actors[i].name}: ${thousands(p.gold.to_f64())} gold earned by ${clock(p.time)}" } else { f.actors[i].name }
+    v.text("gold", earned, plain)
+    let .Some(bag) = l.bag_at(at) else {
+        v.text("unknown", "The items of this champion are not known", quiet)
+        return
+    }
+    let shown: u64 = 0
+    for item in bag {
+        if item == .Some(0) { continue }
+        let name = if item is .Some(id) { item_name(id) ?? "Item $id" } else { "Unknown item" }
+        v.item_styled(shown, name, plain)
+        shown += 1
+    }
+    if shown == 0 { v.text("none", "No items yet", quiet) }
+}
+
+// The first event to show. The list keeps the present in its lower part.
+fn first_event(count: u64, past: u64, rows: u64, held: Option<f64>) -> u64 {
+    if count <= rows { return 0 }
+    let ahead = rows * 2 / 3
+    let want = if held is .Some(row) { row.to_u64() } else if past > ahead { past - ahead } else { 0 }
+    if want > count - rows { count - rows } else { want }
+}
+
+// Every kill and objective. What is still to come is gray.
+fn happenings(f: replay.Film, lines: Vec<str>, held: Option<f64>, at: f64, side: f32, mut v: ui.View<Msg>) {
+    let count = f.events.len()
+    let past: u64 = 0
+    for e in f.events { if e.time <= at { past += 1 } }
+    let rows = (side / ROW).to_u64()
+    let first = first_event(count, past, rows, held)
+    let last = if first + rows < count { first + rows } else { count }
+    v.col("events", ui.Box { w: .Fixed(EVENTS), h: .Fixed(side) }) { mut v =>
+        if count == 0 {
+            let quiet = small(mut v, gray())
+            v.text("none", "No kills and no objectives", quiet)
+        }
+        for i in first..last {
+            let style = v.style(ui.Style {
+                color: .Some(if i < past { ink_of(f.events[i].team) } else { gray() }), text_align: .Some(.Left), radius: 4.0,
+                pad: ui.Insets { left: 6.0, top: 3.0, right: 6.0, bottom: 3.0 }, font: ui.Font { size_pt: 12.0, tabular_digits: true },
+                bg: .Some(if i + 1 == past { ui.Color.srgb(44, 50, 60, 1.0) } else { ui.Color.clear() }), hover_bg: .Some(ui.Color.srgb(36, 40, 48, 1.0)),
+            })
+            v.row_ix(i, ui.Box {}) { mut v => v.button_box("event", lines[i], .Fill, .Fixed(ROW), style, Msg.Jump(i)) }
+        }
+    }
+    let from = if held is .Some(row) { row } else { first.to_f64() }
+    let most = if count > rows { (count - rows).to_f64() } else { 0.0 }
+    v.on_input({ move ev => match ev.kind {
+        .Wheel { dy, .. } => .Send(Msg.Roll(std.f64.max(0.0, std.f64.min(from + (dy / ROW).to_f64(), most)))),
+        _ => .Pass,
+    } })
+}
+fn dot(time: f64, gold: f64, across: f32, up: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(time.to_f32() * across, GRAPH / 2.0 - gold.to_f32() * up)
+}
+
+// Gold of blue less that of red. Above the middle blue leads, below it red.
+fn balance(f: replay.Film, at: f64, w: f32, mut c: ui.canvas.Ctx) {
+    let most: f64 = 1000.0
+    for p in f.lead { most = std.f64.max(most, p.1.abs()) }
+    let middle = GRAPH / 2.0
+    let across = w / f.seconds.to_f32()
+    let up = (middle - 3.0) / most.to_f32()
+    let hair = ui.canvas.StrokeStyle { width: 1.0, ink: dim() }
+    c.line(ui.canvas.Pt.new(0.0, middle), ui.canvas.Pt.new(w, middle), hair)
+    let tick: f64 = 300.0
+    while tick < f.seconds {
+        let x = dot(tick, 0.0, across, up).x
+        c.line(ui.canvas.Pt.new(x, middle - 3.0), ui.canvas.Pt.new(x, middle + 3.0), hair)
+        tick += 300.0
+    }
+    for i in 1..f.lead.len() {
+        let a = f.lead[i - 1]
+        let b = f.lead[i]
+        if a.1 * b.1 < 0.0 {
+            let cross = a.0 + (b.0 - a.0) * a.1 / (a.1 - b.1)
+            c.line(dot(a.0, a.1, across, up), dot(cross, 0.0, across, up), stroke(2.0, ink_of(if a.1 > 0.0 { 100 } else { 200 })))
+            c.line(dot(cross, 0.0, across, up), dot(b.0, b.1, across, up), stroke(2.0, ink_of(if b.1 > 0.0 { 100 } else { 200 })))
+        } else {
+            c.line(dot(a.0, a.1, across, up), dot(b.0, b.1, across, up), stroke(2.0, ink_of(if a.1 + b.1 >= 0.0 { 100 } else { 200 })))
+        }
+    }
+    let now = dot(at, 0.0, across, up).x
+    c.line(ui.canvas.Pt.new(now, 0.0), ui.canvas.Pt.new(now, GRAPH), ui.canvas.StrokeStyle { width: 1.5, ink: pale() })
+}
+
+// The lead when it was last known, in words. It is known about once a minute.
+fn ahead(f: replay.Film, at: f64) -> (str, str) {
+    let last: Option<(f64, f64)> = .None
+    for p in f.lead { if p.0 <= at { last = .Some(p) } }
+    let .Some(p) = last else { return ("Gold is even", "") }
+    let since = "at ${clock(p.0)}"
+    if p.1.abs() < 50.0 { return ("Gold is even", since) }
+    ("${side_name(if p.1 > 0.0 { 100 } else { 200 })} leads by ${thousands(p.1.abs())}", since)
+}
+
+fn graph(f: replay.Film, at: f64, width: f32, mut v: ui.View<Msg>) {
+    let quiet = small(mut v, gray())
+    let plain = small(mut v, pale())
+    let w = width - LABEL - 12.0
+    let words = ahead(f, at)
+    let end = f.seconds
+    v.row("gold", ui.Box { gap: 12.0, h: .Fixed(GRAPH) }) { mut v =>
+        v.col("words", ui.Box { w: .Fixed(LABEL), gap: 2.0 }) { mut v =>
+            v.text("lead", words.0, plain)
+            v.text("since", words.1, quiet)
+        }
+        v.stack("plot", ui.Box { w: .Fixed(w), h: .Fixed(GRAPH) }) { mut v =>
+            v.on_drag(|ev| if ev.kind is .Start || ev.kind is .Move { .Some(Msg.Seek(ev.ratio_x() * end.to_f32())) } else { .None })
+            v.canvas("line", ui.Size { w, h: GRAPH }) { mut c, _ => balance(f, at, w, mut c) }
+        }
+    }
+}

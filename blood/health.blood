@@ -15,6 +15,10 @@ priv struct Vital {
     unit: u32
     current: Option<f64>
     maximum: Option<f64>
+    // What shields still hold, against all damage and against magic damage only. The
+    // evidence: docs/research/16.24-shields.md
+    shield: Option<f64> = .None
+    magic: Option<f64> = .None
 }
 
 @overflow(wrap)
@@ -48,7 +52,8 @@ priv fn state_float(raw: [u8], i: u64, end: u64) -> Option<(f64, u64)> {
 
 // Reads units to the last byte and returns how many there are, or 0. A unit is a
 // byte whose bits name its groups, its id, and for each group a mask of fields,
-// their length and the fields. Health and its maximum are the first two of group 5.
+// their length and the fields. Health and its maximum are the first two of group 5,
+// shields the fourth and the sixth.
 priv fn read_units(raw: [u8], time: f64, mut found: Vec<Vital>) -> u64 {
     let end = raw.len()
     let at: u64 = 0
@@ -65,7 +70,7 @@ priv fn read_units(raw: [u8], time: f64, mut found: Vec<Vital>) -> u64 {
             let mask = state_u32(raw, at)
             let stop = at + 5 + state_byte(raw, at + 4).to_u64()
             if mask == 0 || stop > end { return 0 }
-            if group == 5 && (mask & 3) != 0 && roster_base(unit) is .Some(_) {
+            if group == 5 && (mask & 0x2b) != 0 && roster_base(unit) is .Some(_) {
                 let v = Vital { time, unit, current: .None, maximum: .None }
                 let next = at + 5
                 if (mask & 1) != 0 {
@@ -74,8 +79,17 @@ priv fn read_units(raw: [u8], time: f64, mut found: Vec<Vital>) -> u64 {
                     next = after
                 }
                 if (mask & 2) != 0 {
-                    let .Some((value, _)) = state_float(raw, next, stop) else { return 0 }
+                    let .Some((value, after)) = state_float(raw, next, stop) else { return 0 }
                     v.maximum = .Some(value)
+                    next = after
+                }
+                // A shield that cannot be read is left out, and health stands without it.
+                for field in 2u32..6 {
+                    if ((mask >> field) & 1) == 0 { continue }
+                    let .Some((value, after)) = state_float(raw, next, stop) else { break }
+                    if field == 3 { v.shield = .Some(value) }
+                    if field == 5 { v.magic = .Some(value) }
+                    next = after
                 }
                 found.push(v)
             }
@@ -153,7 +167,7 @@ priv fn health(s: Study) -> HealthReport fails { Fault } {
         let maximum: Option<f64> = .None
         let levels: Vec<Level> = []
         for v in s.events.vitals {
-            if v.unit != unit { continue }
+            if v.unit != unit || (v.current is .None && v.maximum is .None) { continue }
             let now = v.current ?? (current ?? -1.0)
             let most = v.maximum ?? (maximum ?? -1.0)
             if now < 0.0 || now > most { fail problem(.Conflict, "health") }

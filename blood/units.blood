@@ -292,7 +292,7 @@ priv fn waves_of(c: Census) -> Vec<Wave> {
         while at < barracks.len() && barracks[at] != l.barrack { at += 1 }
         if at == barracks.len() {
             barracks.push(l.barrack)
-            let team: u64 = if l.barrack == 0x23 || l.barrack == 0xf3 || l.barrack == 0xd9 { 100 } else { 200 }
+            let team = barrack_team(l.barrack)
             let lane = if l.barrack == 0x23 || l.barrack == 0xbb { "bot" } else if l.barrack == 0xf3 || l.barrack == 0xd7 { "mid" } else { "top" }
             out.push(Wave { spawnedMs: to_ms(l.time), team, lane })
         }

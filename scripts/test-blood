@@ -327,6 +327,7 @@ class TestDeaths(Feed):
                      ["health"], ["health", self.file, "x"], ["health", self.file],
                      ["pings"], ["pings", self.file, "x"], ["pings", self.file],
                      ["recalls"], ["recalls", self.file, "x"], ["recalls", self.file],
+                     ["paths"], ["paths", self.file, "x"], ["paths", self.file],
                      ["all"], ["all", self.file, "x"], ["all", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
@@ -660,6 +661,7 @@ UNIT_NAMES = {
     "MilioMinion": ("405bae5b67405b705b6770", "fc875afc5ae3875a395ae3", "6f399006f590903906906f"),
     "CaitlynTrap": ("3ce45b53ae897056c6e43b", "30f21c12fcb639e55af26b", "5ac98b8b90a8b4bff53955"),
     "SRU_Plant_Vision": ("a2319bbfe9aee47053bf505b4e5b6770", "fc875a195a8669e5fcf2392e6983203b", "1839df0613902c860090f5aa8b2c39b4"),
+    "SRU_KrugMiniMini": ("a2319bbfb7c6e8d0405b705b405b705b", "5afc5ae35afc5ae3a7f51c5c6983203b", "1890df3913902c6f3a90a8397f90236f"),
     "TestCubeRender": ("562d4e533ce8c22d312d70282dc6", "1cb7abfcb720b757f56be519b712", "bfa8e8e886f1b4395ae87fdf60e8"),
 }
 # Monster names as packet 627 hides them.
@@ -1814,6 +1816,29 @@ class TestRecalls(Feed):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d))):
             report = self.call(deaths, channels=[begin(10, 0)], **fields)
             self.assertEqual((report["timeline"], report["players"], report["recalls"]), ("unverified", None, None))
+
+
+class TestPaths(Feed):
+    COMMAND = "paths"
+
+    def test_units(self):
+        me, melee, wolf, ghoul, helper, krug = 0x40000151, 0x40000700, 0x40000701, 0x40000702, 0x40000703, 0x40000704
+        steps = [(5, moves(entry(me, 325.04, (1000, 1000), (1100, 1000)), entry(helper, 1, (5000, 5000)))), (31, moves(entry(melee, 325, (1200, 1600)))),
+                 (32, moves(entry(melee, 325, (1200, 1610), (1200, 9000), (3000, 9000)), entry(wolf, 443, (3800, 6500)))), (33, moves(entry(ghoul, 300, (7000, 7000)))), (35, moves(entry(krug, 285, (8000, 2600))))]
+        report = self.call(self.FEED, moves=steps, more=[minion(30, melee, 0xd9, 0x40), died(50, melee), jungle(31.5, wolf, "SRU_RiftHerald"), unit(33, ghoul, "MilioMinion", team=0x82), unit(34, krug, "SRU_KrugMiniMini"), died(40, krug)])
+        self.assertEqual(report["timeline"], "ok")
+        self.assertEqual([(u["kind"], u["name"], u["team"], u["slot"]) for u in report["units"][:10]], [("champion", f"Hero{i}", 100 if i < 5 else 200, i) for i in range(10)])
+        self.assertEqual(report["units"][0]["path"], [[5000, 325, 1000, 1000, 1100, 1000]])
+        self.assertEqual(report["units"][10:], [
+            dict(kind="minion", name="melee", team=100, slot=None, bornMs=30000, goneMs=50000, path=[[31000, 325, 1200, 1600], [32000, 325, 1200, 1610, 1200, 9000, 3000, 9000]]),
+            dict(kind="monster", name="SRU_RiftHerald", team=None, slot=None, bornMs=31500, goneMs=None, path=[[32000, 443, 3800, 6500]]),
+            dict(kind="pet", name="MilioMinion", team=200, slot=None, bornMs=33000, goneMs=None, path=[[33000, 300, 7000, 7000]]),
+            dict(kind="monster", name="SRU_KrugMiniMini", team=None, slot=None, bornMs=34000, goneMs=40000, path=[[35000, 285, 8000, 2600]])])
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d))):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["units"]), ("unverified", None))
 
 
 class TestAll(Feed):

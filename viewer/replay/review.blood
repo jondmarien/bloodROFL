@@ -1,0 +1,227 @@
+namespace replay
+
+// What a player looks at when reviewing a match, for each moment. It only rearranges what the
+// commands report, and proves nothing of its own.
+
+// A kill or an objective. `team` gained it, 0 if that is unknown. `what` is the element of a
+// dragon or the place of a building.
+pub struct Event {
+    time: f64
+    kind: str
+    team: u64
+    who: Option<u64> = .None
+    victim: Option<u64> = .None
+    what: str = ""
+}
+
+@derive(Copy)
+pub struct Rank {
+    time: f64
+    level: u64
+}
+
+@derive(Copy)
+pub struct Standing {
+    time: f64 = 0.0
+    kills: u64 = 0
+    deaths: u64 = 0
+    assists: u64 = 0
+}
+
+// Gold earned and minions and monsters killed since the start. Known about once a minute.
+@derive(Copy)
+pub struct Purse {
+    time: f64
+    gold: u64
+    minions: u64
+}
+
+// The eight slots that the end of the game proves, from then on. An item is .None if its id is unknown, and 0 for no item.
+pub struct Satchel {
+    time: f64
+    slots: Vec<Option<u64>>
+}
+
+pub struct Ledger {
+    levels: Vec<Rank> = []
+    score: Vec<Standing> = []
+    purse: Vec<Purse> = []
+    // None if the inventory could not be rebuilt.
+    bag: Option<Vec<Satchel>> = .None
+}
+
+// A spell of a champion, from where it was cast to where it was aimed. `spell` is the game's
+// number: 0 to 3 are Q, W, E and R, 4 and 5 the summoner spells, 6 to 11 items, 12 the trinket.
+@derive(Copy)
+pub struct Aim {
+    time: f64
+    slot: u64
+    spell: u64
+    from: Point
+    to: Point
+}
+
+// What the shields of a champion hold from then on. `share` is that of its maximum health.
+@derive(Copy)
+pub struct Guard {
+    time: f64
+    amount: f64
+    share: f64
+}
+
+// A recall from its start until it succeeds or is cut short.
+@derive(Copy)
+pub struct Recalling {
+    from: f64
+    to: f64
+    done: bool
+}
+
+pub fn Ledger.level_at(l: Ledger, time: f64) -> u64 {
+    let level: u64 = 1
+    for r in l.levels { if r.time <= time { level = r.level } }
+    level
+}
+
+pub fn Ledger.score_at(l: Ledger, time: f64) -> Standing {
+    let now = Standing {}
+    for s in l.score { if s.time <= time { now = s } }
+    now
+}
+
+pub fn Ledger.purse_at(l: Ledger, time: f64) -> Option<Purse> {
+    let now: Option<Purse> = .None
+    for p in l.purse { if p.time <= time { now = .Some(p) } }
+    now
+}
+
+// Empty before the first item. None if it is unknown.
+pub fn Ledger.bag_at(l: Ledger, time: f64) -> Option<Vec<Option<u64>>> {
+    let .Some(all) = l.bag else { return .None }
+    let at: Option<u64> = .None
+    for i in 0..all.len() { if all[i].time <= time { at = .Some(i) } }
+    if at is .Some(i) { .Some(all[i].slots.clone()) } else { .Some([]) }
+}
+
+priv fn event_of(o: Objective) -> Event {
+    let what = if o.element is .Some(e) { e.clone() } else if o.lane is .Some(lane) {
+        if o.tier is .Some(tier) { "$lane $tier" } else { lane.clone() }
+    } else { "" }
+    Event { time: seconds(o.timeMs), kind: o.kind.clone(), team: o.team ?? 0, who: o.killer, what }
+}
+
+// Both lists are in time order already.
+priv fn events(kills: Vec<Kill>, taken: Vec<Objective>) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let next: u64 = 0
+    for k in kills {
+        while next < taken.len() && taken[next].timeMs <= k.timeMs {
+            if taken[next].taken { out.push(event_of(taken[next])) }
+            next += 1
+        }
+        out.push(Event {
+            time: seconds(k.timeMs), kind: "kill", team: if k.victim < 5 { 200 } else { 100 }, who: k.killer, victim: .Some(k.victim),
+        })
+    }
+    while next < taken.len() {
+        if taken[next].taken { out.push(event_of(taken[next])) }
+        next += 1
+    }
+    move out
+}
+
+// In nine games none of 589 finished recalls had a walk in it, and 344 of 368 others did.
+priv fn channels_of(all: Vec<Recall>, slot: u64, a: Actor) -> Vec<Recalling> {
+    let out: Vec<Recalling> = []
+    for r in all {
+        if r.slot != slot { continue }
+        let from = seconds(r.startedMs)
+        if out.len() > 0 && !out[out.len() - 1].done && out[out.len() - 1].to > from { out[out.len() - 1].to = from }
+        if r.finishedMs is .Some(ms) {
+            out.push(Recalling { from, to: seconds(ms), done: true })
+            continue
+        }
+        let to = from + 8.0
+        for s in a.steps { if s.points.len() > 1 && s.time > from + 0.05 && s.time < to { to = s.time } }
+        for d in a.dead { if d.0 >= from && d.0 < to { to = d.0 } }
+        out.push(Recalling { from, to, done: false })
+    }
+    move out
+}
+
+priv fn ledgers(s: Study, base: u32, money: EconomyReport, tally: ScoreReport) -> Vec<Ledger> {
+    let out: Vec<Ledger> = []
+    for _ in s.people { out.push(Ledger {}) }
+    if tally.players is .Some(all) {
+        for p in all {
+            for r in p.score { out[p.slot].score.push(Standing { time: seconds(r[0]), kills: r[1], deaths: r[2], assists: r[3] }) }
+        }
+    }
+    if money.players is .Some(all) {
+        for p in all {
+            for r in p.levels { out[p.slot].levels.push(Rank { time: seconds(r.timeMs), level: r.level }) }
+            for m in p.minutes { out[p.slot].purse.push(Purse { time: seconds(m.timeMs), gold: m.goldEarned, minions: m.minions + m.monsters }) }
+            // More than three wrong inventories mean the table of item ids is wrong.
+            if p.items is .None || money.itemsStatus == "conflict" { continue }
+            let bag: Vec<Satchel> = []
+            let held = Bag { slots: Vec.filled(9, EMPTY) }
+            for now in visits(s.events.slips, base + p.slot.to_u32()) {
+                if !visit(mut held, s.events.slips, now, false) { break }
+                let slots: Vec<Option<u64>> = []
+                for i in 0..8 { slots.push(shown(held.slots[i])) }
+                bag.push(Satchel { time: s.events.slips[now[0]].time, slots: move slots })
+            }
+            out[p.slot].bag = .Some(move bag)
+        }
+    }
+    move out
+}
+// All champions are counted at the same moments. Every game starts even.
+priv fn lead_of(books: Vec<Ledger>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = [(0.0, 0.0)]
+    if books.len() != 10 { return move out }
+    for i in 0..books[0].purse.len() {
+        let gold: f64 = 0.0
+        for slot in 0u64..10 {
+            if i >= books[slot].purse.len() || books[slot].purse[i].time != books[0].purse[i].time { return move out }
+            let own = books[slot].purse[i].gold.to_f64()
+            gold += if slot < 5 { own } else { -own }
+        }
+        out.push((books[0].purse[i].time, gold))
+    }
+    move out
+}
+// Shields against all damage and those against magic damage, together.
+priv fn guards(vitals: Vec<Vital>, unit: u32) -> Vec<Guard> {
+    let out: Vec<Guard> = []
+    let all: f64 = 0.0
+    let magic: f64 = 0.0
+    let maximum: f64 = 0.0
+    let last: (f64, f64) = (0.0, 0.0)
+    for v in vitals {
+        if v.unit != unit { continue }
+        all = v.shield ?? all
+        magic = v.magic ?? magic
+        maximum = v.maximum ?? maximum
+        let amount = all + magic
+        if maximum <= 0.0 { continue }
+        let share = amount / maximum
+        if amount == last.0 && share == last.1 { continue }
+        out.push(Guard { time: v.time, amount, share })
+        last = (amount, share)
+    }
+    move out
+}
+// Spells that were aimed somewhere. Attacks, recalls and what is cast on oneself are left out.
+priv fn aims(casts: Vec<Cast>, base: u32) -> Vec<Aim> {
+    let out: Vec<Aim> = []
+    for c in casts {
+        let .Some(slot) = champion_slot(c.unit, base) else { continue }
+        let .Some((from, to)) = c.aim else { continue }
+        let x = to.x - from.x
+        let z = to.z - from.z
+        if c.slot > 12 || x * x + z * z < 2500.0 { continue }
+        out.push(Aim { time: c.time, slot, spell: c.slot.to_u64(), from, to })
+    }
+    move out
+}

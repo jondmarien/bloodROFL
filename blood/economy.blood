@@ -454,19 +454,26 @@ priv fn final_item(m: Metadata, slot: u64) -> u64 fails { Fault } {
     if slot == 7 { objective(m, "ROLE_BOUND_ITEM")? ?? 0 } else { number(m, "ITEM$slot")? }
 }
 
-// The shop events of one champion, or .None unless they rebuild the final items.
-priv fn trades(slips: Vec<Slip>, unit: u32, m: Metadata, wide: bool) -> Option<Vec<Trade>> {
-    let bag = Bag { slots: Vec.filled(9, EMPTY) }
+// The packets of one champion that touch its items, those of one instant together.
+priv fn visits(slips: Vec<Slip>, unit: u32) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
     let now: Vec<u64> = []
     for i in 0..slips.len() {
         if slips[i].param != unit || slips[i].packet == 204 { continue }
         if now.len() > 0 && slips[now[0]].time != slips[i].time {
-            if !visit(mut bag, slips, now, wide) { return .None }
+            out.push(move now)
             now = []
         }
         now.push(i)
     }
-    if now.len() > 0 && !visit(mut bag, slips, now, wide) { return .None }
+    if now.len() > 0 { out.push(move now) }
+    move out
+}
+
+// The shop events of one champion, or .None unless they rebuild the final items.
+priv fn trades(slips: Vec<Slip>, unit: u32, m: Metadata, wide: bool) -> Option<Vec<Trade>> {
+    let bag = Bag { slots: Vec.filled(9, EMPTY) }
+    for now in visits(slips, unit) { if !visit(mut bag, slips, now, wide) { return .None } }
     for slot in 0..8 {
         let want = final_item(m, slot) catch { Fault { .. } => return .None }
         let have = bag.slots[slot]
