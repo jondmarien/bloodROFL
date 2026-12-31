@@ -1020,8 +1020,9 @@ def level(n, points=b""):
     return b"\x19" if n == 2 else b"\x1b" + bytes([LEVELS[n]]) + points
 
 
-def buy(item, slot, price=0, gold=0.0, count=1, extra=b""):
-    first = b"\xe1" + pack("<f", gold).translate(GOLD_HIDE) if gold else b"\xe6"
+# `kind` tells a purchase (28) from what the game gives (26 and 30).
+def buy(item, slot, price=0, gold=0.0, count=1, extra=b"", kind=28):
+    first = bytes([kind << 3 | 1]) + pack("<f", gold).translate(GOLD_HIDE) if gold else bytes([kind << 3 | 6])
     low = {0: 0x0f, 1: 0x03, 2: 0x07}.get(slot, 0x0d) | {1: 0x50, 2: 0x10}.get(count, 0)
     return (first + bytes([0x54 if price else 0x51, low, 0xb2 if extra else 0x82]) + (bytes([count]) if count > 2 else b"") + extra
             + bytes.fromhex(ITEMS[item]) + (bytes([STORED[slot]]) if slot > 2 else b"")
@@ -1064,7 +1065,8 @@ class TestEconomy(Feed):
 
     @staticmethod
     def step(time, event, slot=None, item=None, price=None, gold=None, to=None):
-        return dict(timeMs=time, event=event, slot=slot, to=to, item=item, price=price, goldLeft=gold)
+        fields = dict(slot=slot, to=to, item=item, price=price, goldLeft=gold)
+        return dict(timeMs=time, event=event) | {k: v for k, v in fields.items() if v is not None}
 
     def test_levels(self):
         ups = [(n, 3, LEVEL, level(n, b"\x96" if n == 5 else b"")) for n in range(2, 21)] + [(9.5, 3, LEVEL, level(9))]
@@ -1111,7 +1113,24 @@ class TestEconomy(Feed):
         for version in (VERSION, b"16.24.845.1217"):
             players = self.economy(*shop, version=version, finals={2: {0: 6672, 6: 3340, 7: 2055}})["players"]
             self.assertEqual(players[2]["items"], want)
-            self.assertEqual([p["items"] for p in players if p["slot"] != 2], [[]] * 9)
+            self.assertEqual([(p["itemsStatus"], p["items"]) for p in players if p["slot"] != 2], [("ok", [])] * 9)
+
+    def test_grants(self):
+        # A gift can carry its list price, so only the flag tells that nobody paid.
+        shop = [(1, 2, BUY, buy(3340, 6)), (5, 2, BUY, buy(2003, 1, 50, 9, kind=30)), (6, 2, BUY, buy(1036, 0, 350, kind=26)), (7, 2, BUY, buy(1001, 3, 300, 4))]
+        items = self.economy(*shop, finals={2: {0: 1036, 1: 2003, 3: 1001, 6: 3340}})["players"][2]["items"]
+        self.assertEqual(items, [self.step(1000, "bought", 6, 3340, 0, 0), self.step(5000, "granted", 1, 2003, 50, 9),
+                                 self.step(6000, "granted", 0, 1036, 350, 0), self.step(7000, "bought", 3, 1001, 300, 4)])
+        for kind in set(range(32)) - {26, 28, 30}:
+            player = self.economy((5, 2, BUY, buy(1036, 0, 350, kind=kind)), finals={2: {0: 1036}})["players"][2]
+            self.assertEqual((player["itemsStatus"], player["items"]), ("unresolved", None))
+
+    def test_empty_slot(self):
+        # 0 is an empty slot, as on the scoreboard, and null an item that is not known.
+        for packet, raw, event in ((REMOVE, remove(4), "removed"), (USE, use(4), "usedUp")):
+            self.assertEqual(self.economy((5, 0, packet, raw))["players"][0]["items"], [self.step(5000, event, 4, 0)])
+            items = self.economy((5, 0, BUY, buy(0, 4, 450, 1)), (6, 0, packet, raw))["players"][0]["items"]
+            self.assertEqual(items[1], self.step(6000, event, 4) | dict(item=None))
 
     def test_every_slot(self):
         for slot in range(9):
@@ -1146,7 +1165,7 @@ class TestEconomy(Feed):
         self.assertEqual([e["item"] for e in self.economy(*gone)["players"][0]["items"]], [None, None])
         def nothing(*shop, **fields):
             players = self.economy(*shop, **fields)["players"]
-            self.assertEqual([p["items"] for p in players], [None] + [[]] * 9)
+            self.assertEqual([(p["itemsStatus"], p["items"]) for p in players], [("unresolved", None)] + [("ok", [])] * 9)
         nothing(gone[0])
         nothing(finals={0: {0: 1036}})
         nothing(finals={0: {7: 2055}})
@@ -1158,18 +1177,24 @@ class TestEconomy(Feed):
         nothing((5, 0, BUY, buy(1036, 0, 350.5)))
         nothing((5, 0, BUY, buy(1036, 0, 350, float("nan"))))
         nothing((5, 0, BUY, buy(1036, 0, 350, -5)))
-        # Real replays have at most one such player. A wrong table would hit most of them.
-        for n in (3, 4):
-            result = self.economy(finals={s: {0: 1036} for s in range(n)})
-            if n == 3:
-                self.assertEqual([p["items"] for p in result["players"]], [None] * 3 + [[]] * 7)
-            else:
-                self.assertIn(b"Conflict stage=items", result)
+        nothing(board={0: dict(ITEM0="many")})
+
+    def test_status_of_each_part(self):
+        # Items that do not fit never hide levels and minutes. Real replays have at most one such player.
+        for n, status in ((0, "ok"), (1, "partial"), (3, "partial"), (4, "conflict"), (10, "conflict")):
+            report = self.economy((2, 9, LEVEL, level(2)), frames=[(60, 9, score(exp=300))], finals={s: {0: 1036} for s in range(n)}, board={9: dict(LEVEL="2")})
+            self.assertEqual({k: v for k, v in report.items() if k != "players"}, dict(
+                schemaVersion=1, format=2, version=VERSION.decode(), durationMs=95000, timeline="ok", levelsStatus="ok", minutesStatus="ok", itemsStatus=status))
+            self.assertEqual([p["itemsStatus"] for p in report["players"]], ["unresolved"] * n + ["ok"] * (10 - n))
+            self.assertEqual((report["players"][9]["levels"], report["players"][9]["minutes"][0]["exp"]), ([dict(timeMs=2000, level=2)], 300))
+        self.refuse(b"level", finals={0: {0: 1036}}, board={3: dict(LEVEL="4")})
 
     def test_unverified(self):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
             report = self.call(deaths, shop=[(1, 0, BUY, b"junk")], **fields)
-            self.assertEqual(report, dict(schemaVersion=1, format=2, version=report["version"], timeline="unverified", players=None))
+            self.assertEqual(report, dict(
+                schemaVersion=1, format=2, version=report["version"], durationMs=95000, timeline="unverified",
+                levelsStatus="unverified", minutesStatus="unverified", itemsStatus="unverified", players=None))
 
     def test_other_commands_ignore_the_shop(self):
         for command in ("deaths", "vision", "transport"):
@@ -1266,7 +1291,7 @@ class TestStats(Feed):
                 report = self.stats((0, 0, self.board()), (60, 0, self.board(**values)), (61.5, 0, self.board(**later)), (60, 9, self.board()),
                                     base=base, version=version)
                 self.assertEqual({k: v for k, v in report.items() if k != "players"},
-                                 dict(schemaVersion=1, format=2, version=version.decode(), timeline="ok"))
+                                 dict(schemaVersion=1, format=2, version=version.decode(), durationMs=95000, timeline="ok"))
                 first, last = report["players"][0], report["players"][9]
                 self.assertEqual((first["slot"], first["champion"], first["team"], first["timesMs"]), (0, "Hero0", 100, [0, 60000, 61500]))
                 self.assertEqual(first["values"], {name: [0, int(values[key]), int(later[key])] for key, name, *_ in FIELDS})
@@ -1293,7 +1318,7 @@ class TestStats(Feed):
     def test_unverified(self):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
             report = self.call(deaths, **fields)
-            self.assertEqual((report["timeline"], report["players"]), ("unverified", None))
+            self.assertEqual((report["timeline"], report["durationMs"], report["players"]), ("unverified", 95000, None))
 
 
 def cross(v):

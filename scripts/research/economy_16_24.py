@@ -58,6 +58,11 @@ BYTE = {0x40: 3, 0xcb: 4, 0xb0: 5, 0x32: 6, 0x77: 7, 0x34: 8, 0x69: 9}
 BYTE2 = {0x63: 3, 0x8b: 4, 0xb5: 5, 0x19: 6, 0xdb: 7}
 TRINKET, QUEST = 6, 7
 
+# Top five bits of packet 1288. main() tests the meaning on two counters of the scoreboard.
+KIND = {28: "bought", 26: "granted", 30: "granted"}
+FILLED = ("bought", "granted")
+EMPTY = b""  # Stands for the item of an empty slot.
+
 
 def board(person):
     """Final items by slot, as the scoreboard has them. Slot 7 belongs to the role quest."""
@@ -93,7 +98,7 @@ def load(path):
         mine = frames[base + slot]
         people.append(dict(stats=stats, live=live[base + slot], score=[(t, raw) for t, n, raw in mine if n == STATS],
                            stock=[(t, raw) for t, n, raw in mine if n == STOCK]))
-    return dict(path=path, base=base, people=people)
+    return dict(path=path, base=base, end=meta["gameLength"], people=people)
 
 
 # --- keyframe scoreboard -------------------------------------------------------
@@ -225,11 +230,11 @@ def play(person, wide):
                 rest.append((slot, raw))
         for slot, raw in rest:
             if slot is not None:
-                events.append((time, "removed", slot, None, inv.pop(slot, None), None, None))
+                events.append((time, "removed", slot, None, inv.pop(slot, EMPTY), None, None))
                 continue
             gold, item = purchase(raw)
             inv[item.slot] = key_of(item, wide)
-            events.append((time, "bought", item.slot, None, inv[item.slot], item.price, gold))
+            events.append((time, KIND[raw[0] >> 3], item.slot, None, inv[item.slot], item.price, gold))
         for packet, raw in rows:
             if packet == SWAP:
                 a, b = swapped(raw)
@@ -239,7 +244,7 @@ def play(person, wide):
                 events.append((time, "swapped", a, b, None, None, None))
             elif packet == USE and used_up(raw) not in (None, TRINKET):
                 slot = used_up(raw)
-                events.append((time, "usedUp", slot, None, inv.pop(slot, None), None, None))
+                events.append((time, "usedUp", slot, None, inv.pop(slot, EMPTY), None, None))
         states.append((time, dict(inv)))
     return states, events
 
@@ -339,7 +344,7 @@ def rules(lane, table, check):
     """Each lane has its quest, the support item grows in steps, and one rune gives elixirs by level."""
     right = steps = chains = given = due = seen = 0
     for p in lane:
-        bought = [(e[0], e[2], item_id(e[4], table)) for e in p["events"] if e[1] == "bought"]
+        bought = [(e[0], e[2], item_id(e[4], table)) for e in p["events"] if e[1] in FILLED]
         start = [i for t, slot, i in bought if slot == QUEST and t < 2]
         right += len(start) == 1 and start[0] in LANE[p["stats"]["TEAM_POSITION"]]
         chain = [i for *_, i in bought if i in SUPPORT + UPGRADES]
@@ -393,7 +398,7 @@ def main():
         if got != want:
             bad.append(name)
 
-    with ProcessPoolExecutor(3) as pool:
+    with ProcessPoolExecutor(2) as pool:
         games = [g for g in pool.map(load, [p for d in args.dirs for p in sorted(d.glob("*.rofl"))]) if g]
     check("16.24 replays", len(games), args.expect)
     people = [p | dict(game=i, slot=s, wide=g["base"] == 0x4000003d) for i, g in enumerate(games) for s, p in enumerate(g["people"])]
@@ -465,33 +470,56 @@ def main():
     print(f"final inventory rebuilt, slot by slot: {exact} of {len(people)} players, {cells} of {len(people) * 8} slots")
     if exact < len(people) * 0.95:
         bad.append("final inventory")
-    bought = [e for p in people for e in p["events"] if e[1] == "bought"]
-    print(f"purchases: {len(bought):,}, with an item: {sum(item_id(e[4], ids) is not None for e in bought):,}")
+    bought = [e for p in people for e in p["events"] if e[1] in FILLED]
+    print(f"purchases and grants: {len(bought):,}, with an item: {sum(item_id(e[4], ids) is not None for e in bought):,}")
     check("prices are whole and below 5,000", sum(e[5] == int(e[5]) and 0 <= e[5] < 5000 for e in bought), len(bought))
 
     rules(lane, ids | RULED, check)
     both = ids | PRICED | RULED
     check("table bytes that share a meaning", len(both) - len(set(both.values())), 0)
-    print(f"purchases with an item in the reader: {sum(item_id(e[4], both) is not None for e in bought):,} of {len(bought):,}")
+    print(f"purchases and grants with an item in the reader: {sum(item_id(e[4], both) is not None for e in bought):,} of {len(bought):,}")
 
-    # A minute with one purchase, nothing removed and nothing undone must cost its price.
+    # The flag was found on minutes with a single event, by GOLD_SPENT. ITEMS_PURCHASED was not used for that.
+    counted = every = minutes = free = alone = 0
+    for p in people:
+        for (t0, a), (t1, b) in zip(p["score"], p["score"][1:]):
+            shop = [e for e in p["events"] if t0 < e[0] <= t1 and e[1] in FILLED]
+            if shop:
+                rise, n = u32(b, BOUGHT_AT) - u32(a, BOUGHT_AT), sum(e[1] == "bought" for e in shop)
+                minutes, counted, every = minutes + 1, counted + (rise == n), every + (rise == len(shop))
+                if not n and any(e[5] for e in shop):
+                    alone += 1
+                    free += f32(b, FIELDS["GOLD_SPENT"]) == f32(a, FIELDS["GOLD_SPENT"])
+    print(f"bought: {sum(e[1] == 'bought' for e in bought):,}, granted: {sum(e[1] == 'granted' for e in bought):,}, of these with a price: {sum(e[1] == 'granted' and e[5] > 0 for e in bought):,}")
+    print(f"items bought in a minute rise by the purchases in it: {counted:,} of {minutes:,}, by purchases and grants: {every:,}")
+    print(f"grants with a price and no purchase in the minute leave gold spent as it was: {free:,} of {alone:,}")
+    if counted < minutes * 0.95 or free < alone * 0.95:
+        bad.append("purchases and grants")
+
+    # A minute with one purchase, nothing removed and nothing undone must cost its price, one with a grant nothing.
     paid = same = 0
+    odd = Counter()
     left = room = 0
     for p in people:
         for (t0, a), (t1, b) in zip(p["score"], p["score"][1:]):
-            shop = [e for e in p["events"] if t0 < e[0] <= t1 and e[1] in ("bought", "removed", "undone")]
-            if len(shop) == 1 and shop[0][1] == "bought":
+            shop = [e for e in p["events"] if t0 < e[0] <= t1 and e[1] in (*FILLED, "removed", "undone")]
+            if len(shop) == 1 and shop[0][1] in FILLED:
                 paid += 1
-                same += abs(f32(b, FIELDS["GOLD_SPENT"]) - f32(a, FIELDS["GOLD_SPENT"]) - shop[0][5]) < 0.5
+                cost = shop[0][5] if shop[0][1] == "bought" else 0
+                spent = f32(b, FIELDS["GOLD_SPENT"]) - f32(a, FIELDS["GOLD_SPENT"])
+                same += abs(spent - cost) < 0.5
+                if abs(spent - cost) >= 0.5:
+                    odd[item_id(shop[0][4], both), int(cost), round(spent)] += 1
         # Until something is sold, gold is what was earned less what was spent.
         for (t0, a), (t1, b) in zip(p["score"], p["score"][1:]):
-            shop = [e for e in p["events"] if t0 < e[0] <= t1 and e[1] == "bought"]
+            shop = [e for e in p["events"] if t0 < e[0] <= t1 and e[1] in FILLED]
             if any(n == REMOVE and t <= t1 and raw[0] >> 6 & 1 for t, n, raw in p["live"]) or not shop:
                 continue
             spent = f32(b, FIELDS["GOLD_SPENT"])
             left += 1
             room += f32(a, FIELDS["GOLD_EARNED"]) - spent - 1 <= shop[-1][6] <= f32(b, FIELDS["GOLD_EARNED"]) - spent + 1
-    print(f"a single purchase in a minute raises gold spent by its price: {same:,} of {paid:,}")
+    print(f"a single purchase in a minute raises gold spent by its price, a single grant by nothing: {same:,} of {paid:,}")
+    print("the others as item, price, gold spent:", ", ".join(f"{n} x {i} {c} {s}" for (i, c, s), n in odd.most_common()))
     print(f"gold left fits gold earned less gold spent: {room:,} of {left:,}")
 
     # Keyframe inventories show the state one minute earlier.
@@ -534,7 +562,7 @@ def main():
     if args.exe:
         def run(g):
             return json.loads(subprocess.run([args.exe.resolve(), "economy", g["path"]], capture_output=True, timeout=60, check=True).stdout)
-        with ThreadPoolExecutor(3) as pool:
+        with ThreadPoolExecutor(2) as pool:
             reports = list(pool.map(run, games))
         reader = ids | PRICED | RULED
         ms = lambda t: floor(t * 1000 + 0.5)
@@ -546,9 +574,19 @@ def main():
                 [list(m.values()) for m in q["minutes"]] == [[ms(t), *(floor(f32(raw, at)) for at in FIELDS.values()), u32(raw, BOUGHT_AT)] for t, raw in p["score"]]
                 for p, q in zip(mine, r["players"]))
             def shop(p):
-                return [dict(timeMs=ms(t), event=n, slot=s, to=to, item=item_id(k, reader), price=None if c is None else floor(c), goldLeft=None if g is None else floor(g))
-                        for t, n, s, to, k, c, g in p["events"]]
-            good["items"] += r["timeline"] == "ok" and all(q["items"] == (shop(p) if final(p, reader) == board(p) else None) for p, q in zip(mine, r["players"]))
+                out = []
+                for t, n, s, to, k, c, g in p["events"]:
+                    row = dict(slot=s, to=to, price=None if c is None else floor(c), goldLeft=None if g is None else floor(g))
+                    # What does not apply is left out. An unknown item is null and an empty slot 0.
+                    item = {} if n in ("swapped", "undone") else dict(item=0 if k == EMPTY else item_id(k, reader))
+                    out.append(dict(timeMs=ms(t), event=n) | {a: b for a, b in row.items() if b is not None} | item)
+                return out
+            solved = [final(p, reader) == board(p) for p in mine]
+            missing = len(solved) - sum(solved)
+            good["items"] += r["timeline"] == "ok" and r["itemsStatus"] == ("ok" if not missing else "partial" if missing < 4 else "conflict") and all(
+                (q["itemsStatus"], q["items"]) == (("ok", shop(p)) if ok else ("unresolved", None)) for p, q, ok in zip(mine, r["players"], solved, strict=True))
+            # The last keyframe is up to a minute before the end.
+            good["duration"] += r["durationMs"] == games[i]["end"] and all(0 <= r["durationMs"] - ms(p["score"][-1][0]) < 61000 for p in mine)
         for part, n in good.items():
             check(f"rofl.exe {part} equal to these", n, len(games))
     sys.exit(bool(bad))

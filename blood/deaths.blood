@@ -168,7 +168,7 @@ priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } 
     let f = load(h, "")?
     let m = parse(f, Selector { name: "", tag: "" })?
     let known = f.version == "16.24.845.1217" || f.version == "16.24.846.9498"
-    if !known || m.count != 10 { return Study { version: f.version.clone() } }
+    if !known || m.count != 10 { return Study { version: f.version.clone(), duration: m.duration } }
     let (_, _, _, stats) = outer(f.bytes, f.at) catch { _ => fail problem(.OuterJson, "footer") }
     let people = fighters(stats) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
@@ -188,7 +188,7 @@ priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } 
         if d.packet != 197 { continue }
         if first is .None { first = .Some(roster_base(d.param) ?? 0) }
         let base = first ?? 0
-        if base == 0 { return Study { version: f.version.clone() } }
+        if base == 0 { return Study { version: f.version.clone(), duration: m.duration } }
         if d.param < base || d.param - base > 9 { fail problem(.Conflict, "death-victim") }
         falls.push(Fall { timeMs: to_ms(d.time), victim: (d.param - base).to_u64(), killer: killer_slot(d, base) })
     }
