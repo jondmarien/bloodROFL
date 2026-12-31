@@ -148,6 +148,10 @@ priv fn scan(body: [u8], at: u64, mode: Mode, mut events: Events) -> BlockState 
             keep_mark(mut events.marks, time, state.packet, state.param, body[pos - n..pos])
             if events.want_legs && state.packet == 666 { keep_legs(mut events, body[pos - n..pos], time, at)? }
             if events.want_spawns && state.packet == 1248 { keep_spawn(mut events.spawns, body[pos - n..pos], time, at)? }
+            if (events.want_hits || events.want_casts) && roster_base(state.param) is .Some(_) {
+                if events.want_hits && state.packet == 1268 { keep_hit(mut events.hits, body[pos - n..pos], time, state.param, at)? }
+                if events.want_casts && state.packet == 901 { keep_cast(mut events.casts, body[pos - n..pos], time, state.param, at)? }
+            }
         }
         state.count += 1
         state.payload += n

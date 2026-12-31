@@ -1,9 +1,10 @@
 """Offline process checks. Only synthetic inputs are written."""
+from collections import Counter
 import csv
 import io
 import json
 from pathlib import Path
-from struct import pack
+from struct import pack, unpack
 import subprocess
 import sys
 import tempfile
@@ -217,8 +218,8 @@ class Feed(unittest.TestCase):
 
     # Each death is (seconds, victim, killer) with None for no champion.
     def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10,
-             sights=(), moves=(), spawns=(), extra=None):
-        events = [(time, 666, 0, payload) for time, payload in moves]
+             sights=(), moves=(), spawns=(), others=(), extra=None):
+        events = [(time, 666, 0, payload) for time, payload in moves] + list(others)
         events += [(time, 1248, 0x40000500, payload) for time, payload in spawns]
         for time, victim, killer in deaths:
             end = tail or (b"\x5e\x1a" if killer is None else KILLERS[base][killer:killer+1]
@@ -303,7 +304,9 @@ class TestDeaths(Feed):
         for args in (["deaths"], ["deaths", self.file, "x"], ["deaths", self.file],
                      ["vision"], ["vision", self.file, "x"], ["vision", self.file],
                      ["positions"], ["positions", self.file, "x"], ["positions", self.file],
-                     ["wards"], ["wards", self.file, "x"], ["wards", self.file]):
+                     ["wards"], ["wards", self.file, "x"], ["wards", self.file],
+                     ["damage"], ["damage", self.file, "x"], ["damage", self.file],
+                     ["casts"], ["casts", self.file, "x"], ["casts", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
@@ -519,6 +522,190 @@ class TestWards(Feed):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
             report = self.call(deaths, **fields)
             self.assertEqual((report["timeline"], report["players"], report["wards"]), ("unverified", None, None))
+
+
+def rotl(v, n):
+    return (v << n | v >> 8 - n) & 255
+
+
+def swap(v):
+    return (v & 0x55) << 1 | v >> 1 & 0x55
+
+
+# Plain to hidden byte in packet 1268: source id, target id and amount.
+SOURCE = bytes((swap(x ^ 0x27) + 9 & 255) ^ 0x0c for x in range(256))
+TARGET = bytes(0xeb - x & 255 for x in range(256))
+AMOUNT = bytes(rotl(swap(rotl(x + 0xc8 & 255, 3)) + 0x23 & 255, 6) ^ 0xff for x in range(256))
+KINDS = dict(physical=19, magic=20, true=22)
+
+
+def varint(value):
+    out = []
+    while value > 127:
+        out.append(value & 127 | 128)
+        value >>= 7
+    return bytes(out + [value])
+
+
+# `code` says whether the amount is stored: bit 0 of byte 3 and the top bits of byte 2.
+def hit(source, target, kind, amount, code=(1, 1), middle=b"\xd6"):
+    head = bytes([KINDS.get(kind, 0) << 3 | 3, 0x57, code[1] << 6 | 0x15, 0xa2 | code[0]])
+    tail = b"" if amount is None else pack(">f", amount).translate(AMOUNT)
+    return head + varint(source & 0xffffff).translate(SOURCE) + varint(target & 0xffffff).translate(TARGET) + middle + tail
+
+
+class TestDamage(Feed):
+    COMMAND = "damage"
+
+    # Each hit is (seconds, source, target, kind, amount) with slots, or whole unit ids from 100 up.
+    def damage(self, *hits, base=0x40000151, lie=None, **fields):
+        unit = lambda n: n if n > 99 else base + n
+        board = [Counter() for _ in range(10)]
+        for _, a, b, kind, amount, *rest in hits:
+            amount = {(1, 3): 1, (0, 0): 0}.get(rest[0], amount) if rest else amount
+            if b < 10:
+                board[b][f"{kind.upper()}_DAMAGE_TAKEN"] += amount
+                if a < 10 and (a == b or a // 5 != b // 5):
+                    board[a][f"{kind.upper()}_DAMAGE_DEALT_TO_CHAMPIONS"] += amount
+        extra = [{f"{k}_DAMAGE_{n}": str(int(row[f"{k}_DAMAGE_{n}"])) for k in ("PHYSICAL", "MAGIC", "TRUE")
+                  for n in ("TAKEN", "DEALT_TO_CHAMPIONS")} | (lie or {}).get(s, {}) for s, row in enumerate(board)]
+        others = [(t, 1268, unit(b), hit(unit(a), unit(b), *rest)) for t, a, b, *rest in hits]
+        return self.call(self.FEED, others=others + fields.pop("others", []), base=base, extra=fields.pop("extra", extra), **fields)
+
+    def test_hits(self):
+        report = self.damage(
+            (10, 0, 5, "physical", 62.514), (10, 5, 0, "magic", 100.25), (11.5, 9, 9, "true", 7), (12, 1, 2, "true", 3),
+            (13, 0x40001234, 4, "physical", 812.75), (14, 3, 0x40020000, "magic", 55), (15, 0x400001ff, 0x40000300, "true", 1))
+        self.assertEqual([(p["slot"], p["champion"], p["team"]) for p in report["players"]], [(i, f"Hero{i}", 100 if i < 5 else 200) for i in range(10)])
+        self.assertEqual((report["timeline"], report["hits"]), ("ok", [
+            dict(timeMs=10000, source=0, target=5, kind="physical", amount=62.51),
+            dict(timeMs=10000, source=5, target=0, kind="magic", amount=100.25),
+            dict(timeMs=11500, source=9, target=9, kind="true", amount=7),
+            dict(timeMs=12000, source=1, target=2, kind="true", amount=3),
+            dict(timeMs=13000, source=None, target=4, kind="physical", amount=812.75)]))
+
+    def test_every_source_and_target(self):
+        for base in KILLERS:
+            for version in (VERSION, b"16.24.845.1217"):
+                rows = [(10 + i, (i + 5) % 10, i, "magic", 2.0 ** i + i / 8) for i in range(10)]
+                got = self.damage(*rows, base=base, version=version)["hits"]
+                self.assertEqual([(h["source"], h["target"]) for h in got], [(a, b) for _, a, b, *_ in rows])
+                self.assertTrue(all(abs(h["amount"] - r[4]) <= 0.00501 for h, r in zip(got, rows, strict=True)))
+
+    def test_every_byte(self):
+        amounts = [unpack(">f", bytes([0x43, i, 255 - i, i * 7 & 255]))[0] for i in range(256)]
+        got = self.damage(*[(10 + i / 8, 0x40000000 + 400 + i * 77, i % 10, "true", a) for i, a in enumerate(amounts)])["hits"]
+        self.assertTrue(all(abs(h["amount"] - a) <= 0.00501 for h, a in zip(got, amounts, strict=True)))
+        self.assertEqual({h["source"] for h in got}, {None})
+
+    def test_amount_codes(self):
+        rows = [(10 + i, 0, 5, "magic", 20 + i, code) for i, code in enumerate([(0, 2), (1, 0), (1, 1), (1, 2)])]
+        rows += [(20, 0, 5, "magic", None, (1, 3)), (21, 0, 5, "magic", None, (0, 0))]
+        self.assertEqual([h["amount"] for h in self.damage(*rows)["hits"]], [20, 21, 22, 23, 1, 0])
+        for code in ((0, 1), (0, 3)):
+            others = [(10, 1268, 0x40000151, hit(0x40000156, 0x40000151, "magic", None, code))]
+            self.assertIn(b"Unsupported stage=damage-amount", self.damage(others=others))
+
+    def test_malformed(self):
+        one = hit(0x40000156, 0x40000151, "magic", 50)
+        def refuse(stage, payload):
+            self.assertIn(b"Unsupported stage=" + stage, self.damage(others=[(10, 1268, 0x40000151, payload)]))
+        for n in (0, 3, 4, 5, 6, 7, 8):
+            refuse(b"damage", one[:n])
+        refuse(b"damage", hit(0x40000156, 0x40000151, "magic", 50, middle=b"")[:-1])
+        refuse(b"damage", hit(0x40000156, 0x40000152, "magic", 50))  # The target must be the block's own unit.
+        refuse(b"damage", one[:4] + bytes([SOURCE[0x80]]) * 12)
+        refuse(b"damage-kind", hit(0x40000156, 0x40000151, "other", 50))
+        for amount in (float("nan"), float("inf"), -1.0):
+            refuse(b"damage-amount", hit(0x40000156, 0x40000151, "magic", amount))
+
+    def test_conflicts(self):
+        one = (10, 0, 5, "magic", 50.5)
+        def refuse(stage, *args, **fields):
+            result = self.damage(*args, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"stage=" + stage, result)
+        for value in ("50", "51"):  # The scoreboard drops the fraction, so 1 is allowed.
+            self.assertEqual(self.damage(one, lie={5: dict(MAGIC_DAMAGE_TAKEN=value)})["timeline"], "ok")
+        refuse(b"damage-taken", one, lie={5: dict(MAGIC_DAMAGE_TAKEN="49")})
+        refuse(b"damage-taken", one, lie={5: dict(MAGIC_DAMAGE_TAKEN="52")})
+        refuse(b"damage-taken", one, lie={5: dict(MAGIC_DAMAGE_TAKEN="0", PHYSICAL_DAMAGE_TAKEN="50")})
+        refuse(b"damage-dealt", one, lie={0: dict(MAGIC_DAMAGE_DEALT_TO_CHAMPIONS="0")})
+        refuse(b"damage-taken", lie={3: dict(TRUE_DAMAGE_TAKEN="40")})
+        refuse(b"scoreboard", one, extra=[{}] * 10)
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["players"], report["hits"]), ("unverified", None, None))
+
+
+CAST_COUNTS = ("SPELL1_CAST", "SPELL2_CAST", "SPELL3_CAST", "SPELL4_CAST", "SUMMON_SPELL1_CAST", "SUMMON_SPELL2_CAST")
+SLOT_CODES = {0: 4, 1: 14, 2: 12}
+
+
+# `slot` is the game's number. Q, W and E have a code, the others follow as a byte.
+def spell(slot, first=0xe4, code=None, gap=4, byte=None):
+    code = SLOT_CODES.get(slot, 8) if code is None else code
+    byte = bytes([0xd4 - 2 * slot & 255 if byte is None else byte]) if code in (0, 2, 8, 10) else b""
+    head = bytes([first, 0x6f, 0x86, 0x96, 0x74, 0x31 | code]) + bytes(8)
+    return head + b"\x66\xa3" + bytes(16) + b"\x7c\xb1" * 9 + b"\xdb\x13" + b"\x55" * gap + b"\xaa" * 4 + bytes(16) + byte + b"\x05\xc7\xfe\x14" + bytes(20)
+
+
+class TestCasts(Feed):
+    COMMAND = "casts"
+
+    # Each cast is (seconds, player, slot) and options of `spell`. `more` adds to the scoreboard.
+    def casts(self, *casts, more=None, base=0x40000151, **fields):
+        done = Counter((p, s) for _, p, s, *rest in casts if not (rest and rest[0].get("first")))
+        extra = [{name: str(done[p, i] + (more or {}).get((p, i), 0)) for i, name in enumerate(CAST_COUNTS)} for p in range(10)]
+        others = [(t, 901, base + p, spell(s, **(rest[0] if rest else {}))) for t, p, s, *rest in casts]
+        return self.call(self.FEED, others=others + fields.pop("others", []), base=base, extra=fields.pop("extra", extra), **fields)
+
+    def test_slots(self):
+        names = {0: "Q", 1: "W", 2: "E", 3: "R", 4: "D", 5: "F", **{i: "item" for i in range(6, 12)}, 12: "trinket", 13: "recall", 14: None, 46: None, 62: None}
+        for base in KILLERS:
+            for version in (VERSION, b"16.24.845.1217"):
+                rows = [(10 + i, i % 10, slot) for i, slot in enumerate(names)]
+                report = self.casts(*rows, base=base, version=version)
+                self.assertEqual((report["timeline"], report["casts"]), ("ok", [dict(timeMs=t * 1000, player=p, slot=names[s]) for t, p, s in rows]))
+                self.assertEqual(report["players"], [dict(slot=i, champion=f"Hero{i}", team=100 if i < 5 else 200, missing=[0] * 6) for i in range(10)])
+
+    def test_forms(self):
+        # Four codes say that the slot is stored, and one byte more can stand before the zero height.
+        rows = [(10 + i, 0, 3, dict(code=c)) for i, c in enumerate((0, 2, 8, 10))] + [(20, 1, 0, dict(gap=5)), (21, 1, 5, dict(gap=5))]
+        self.assertEqual([c["slot"] for c in self.casts(*rows)["casts"]], ["R"] * 4 + ["Q", "F"])
+        # The release of a charged spell is not a cast. Other units cast as well.
+        others = [(12, 901, 0x40000900, spell(1)), (13, 901, 0x40000900, b"")]
+        self.assertEqual(self.casts((10, 0, 0), (11, 0, 0, dict(first=0xec)), others=others)["casts"], [dict(timeMs=10000, player=0, slot="Q")])
+
+    def test_missing(self):
+        rows = [(10 + i, i % 10, i % 4) for i in range(100)]
+        report = self.casts(*rows, more={(0, 0): 4, (9, 3): 1, (2, 4): 1})
+        self.assertEqual([p["missing"] for p in report["players"]], [[4, 0, 0, 0, 0, 0], [0] * 6, [0, 0, 0, 0, 1, 0]] + [[0] * 6] * 6 + [[0, 0, 0, 1, 0, 0]])
+
+    def test_conflicts(self):
+        rows = [(10 + i, i % 10, i % 4) for i in range(100)]
+        def refuse(stage, *args, **fields):
+            result = self.casts(*args, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"stage=" + stage, result)
+        refuse(b"cast-count", *rows, more={(0, 0): -1})  # Never more casts than the scoreboard.
+        refuse(b"cast-count", *rows, more={(0, 0): 20})
+        refuse(b"cast-count", *rows, more={(0, 4): 2, (1, 5): 1})  # Summoner spells are hardly ever missing.
+        refuse(b"scoreboard", *rows, extra=[{}] * 10)
+
+    def test_malformed(self):
+        def refuse(payload):
+            self.assertIn(b"Unsupported stage=cast", self.casts(others=[(10, 901, 0x40000151, payload)]))
+        whole = spell(3)
+        for payload in (b"", whole[:5], whole[:40], whole[:78], spell(0, first=0xe5), spell(0, code=6), spell(3, byte=0xcd), spell(0, gap=3), spell(0, gap=6)):
+            refuse(payload)
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["players"], report["casts"]), ("unverified", None, None))
 
 
 class TestLinkage(unittest.TestCase):

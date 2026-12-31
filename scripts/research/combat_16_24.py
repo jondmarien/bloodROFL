@@ -405,7 +405,7 @@ def main():
             damage = list(pool.map(run, [("damage", g) for g in games]))
             casts = list(pool.map(run, [("casts", g) for g in games]))
         ms, kind = lambda t: floor(t * 1000 + 0.5), dict(zip(kinds, ("physical", "magic", "true")))
-        want = [[dict(timeMs=ms(t), source=u, target=p, type=kind[k], amount=floor(v * 100 + 0.5) / 100) for t, u, p, k, v in g["dmg"]] for g in games]
+        want = [[dict(timeMs=ms(t), source=u, target=p, kind=kind[k], amount=floor(v * 100 + 0.5) / 100) for t, u, p, k, v in g["dmg"]] for g in games]
         check("rofl.exe damage equal to this", sum(r["timeline"] == "ok" and r["hits"] == w for r, w in zip(damage, want)), len(games))
         label = {**dict(zip(slots, "QWERDF")), (STORED, 0xd4 - 24): "trinket", (STORED, 0xd4 - 26): "recall", **{(STORED, 0xd4 - 2 * n): "item" for n in range(6, 12)}}
         want = [[dict(timeMs=ms(t), player=s, slot=label.get(k)) for t, s, k in g["cast"]] for g in games]
