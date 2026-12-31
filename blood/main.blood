@@ -49,6 +49,7 @@ priv fn command(args: Vec<str>) -> str needs { Win } fails { Fault } {
     if args[0] == "vision" && args.len() == 2 { return std.json.encode(vision(path)?) }
     if args[0] == "positions" && args.len() == 2 { return std.json.encode(positions(path)?) }
     if args[0] == "wards" && args.len() == 2 { return std.json.encode(wards(path)?) }
+    if args[0] == "pings" && args.len() == 2 { return std.json.encode(pings(path)?) }
     let player = selector(args)?
     if args[0] == "summary" && args.len() == 4 {
         let name = std.path.file_name_in(.Windows, path) catch { _ => fail problem(.Usage, "filename") }
