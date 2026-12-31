@@ -61,7 +61,7 @@ priv fn used(key: str) -> bool {
         "OBJECTIVES_STOLEN" | "WARD_PLACED" | "WARD_PLACED_DETECTOR" | "TOTAL_TIME_SPENT_DEAD" |
         "FRIENDLY_TURRET_LOST" | "FRIENDLY_DAMPEN_LOST" | "FRIENDLY_HQ_LOST" | "GAME_ENDED_IN_SURRENDER" |
         "LEVEL" | "EXP" | "GOLD_SPENT" | "ROLE_BOUND_ITEM" => true,
-        _ => false,
+        _ => is_stat(key),
     }
 }
 

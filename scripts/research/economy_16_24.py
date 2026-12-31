@@ -45,6 +45,13 @@ PRICE = bytes((rotl(h ^ 0xbf, 1) + 0xda & 255) ^ 4 for h in range(256))
 # Id bytes that no final inventory shows. --items learns them again from public prices.
 PRICED = {0x52: 0xec, 0x7a: 0xa1, 0x9b: 0xde, 0xa7: 0xc9, 0xca: 0xee}
 
+# Settled by public rules of the game, each checked in rules().
+RULED = {0x86: 0xb2, 0xc6: 0x9a, 0x00: 0x9b, 0xdc: 0xe8}
+# The public list has two items called Top Lane Quest.
+LANE = {"TOP": (1200, 1222), "MIDDLE": (1201,), "BOTTOM": (1202,), "UTILITY": (1203,), "JUNGLE": (1204,)}
+SUPPORT, UPGRADES = (3865, 3866, 3867), (3869, 3870, 3871, 3876, 3877)
+TONIC, ELIXIRS = "8313", {2151: 3, 2152: 6, 2150: 9}
+
 # Slots. Three common ones have a code of their own, others follow as a byte.
 CODE, CODE2 = {7: 0, 1: 1, 3: 2}, {5: 0, 7: 1, 6: 2}
 BYTE = {0x40: 3, 0xcb: 4, 0xb0: 5, 0x32: 6, 0x77: 7, 0x34: 8, 0x69: 9}
@@ -198,23 +205,31 @@ def play(person, wide):
         at[time].append((packet, raw))
     states, events = [(-1.0, {})], []
     for time, rows in at.items():
+        shop = [(n, raw) for n, raw in rows if n in (BUY, REMOVE)]
         for packet, _ in rows:
-            if packet == STOCK and undo:
+            # Alone it undoes the last visit. With a purchase it only moves an item.
+            if packet == STOCK and undo and not shop:
                 inv = undo.pop()
                 events.append((time, "undone", None, None, None, None, None))
-        shop = [(n, raw) for n, raw in rows if n in (BUY, REMOVE)]
         if shop:
             undo.append(dict(inv))
-        # A recipe takes its parts away at the instant of the purchase, listed after it.
+        # A recipe lists its parts after the purchase, often from the slot the new item
+        # takes. So items from before go first, and the rest follows in order.
+        before, rest = set(inv), []
         for packet, raw in shop:
-            if packet == REMOVE:
-                slot = removed(raw)
+            slot = removed(raw) if packet == REMOVE else None
+            if slot in before:
+                before.discard(slot)
+                events.append((time, "removed", slot, None, inv.pop(slot), None, None))
+            else:
+                rest.append((slot, raw))
+        for slot, raw in rest:
+            if slot is not None:
                 events.append((time, "removed", slot, None, inv.pop(slot, None), None, None))
-        for packet, raw in shop:
-            if packet == BUY:
-                gold, item = purchase(raw)
-                inv[item.slot] = key_of(item, wide)
-                events.append((time, "bought", item.slot, None, inv[item.slot], item.price, gold))
+                continue
+            gold, item = purchase(raw)
+            inv[item.slot] = key_of(item, wide)
+            events.append((time, "bought", item.slot, None, inv[item.slot], item.price, gold))
         for packet, raw in rows:
             if packet == SWAP:
                 a, b = swapped(raw)
@@ -318,6 +333,28 @@ def snapshots(raw, table, at=3, n=0):
             for rest in snapshots(raw, table, end + 4 * (a != 0x51) + after, n + 1):
                 out.append({ORDER[n]: key} | rest if filled else rest)
     return out
+
+
+def rules(lane, table, check):
+    """Each lane has its quest, the support item grows in steps, and one rune gives elixirs by level."""
+    right = steps = chains = given = due = seen = 0
+    for p in lane:
+        bought = [(e[0], e[2], item_id(e[4], table)) for e in p["events"] if e[1] == "bought"]
+        start = [i for t, slot, i in bought if slot == QUEST and t < 2]
+        right += len(start) == 1 and start[0] in LANE[p["stats"]["TEAM_POSITION"]]
+        chain = [i for *_, i in bought if i in SUPPORT + UPGRADES]
+        if chain:
+            chains += 1
+            steps += tuple(chain[:3]) == SUPPORT and len(chain) == 4 and chain[3] in UPGRADES
+        for t, _, i in bought:
+            if i in ELIXIRS:
+                due += 1
+                seen += TONIC in [p["stats"][f"PERK{n}"] for n in range(6)]
+                given += 1 + bisect_right([x for x, _ in p["levels"]], t + 0.05) == ELIXIRS[i]
+    check("players who start with the quest of their lane", right, len(lane))
+    check("support items that grow 3865, 3866, 3867 and then into an upgrade", steps, chains)
+    check("free elixirs of players with the rune Triple Tonic", seen, due)
+    print(f"of these at the level the rune names: {given} of {due}")
 
 
 def levels(person, table):
@@ -432,6 +469,11 @@ def main():
     print(f"purchases: {len(bought):,}, with an item: {sum(item_id(e[4], ids) is not None for e in bought):,}")
     check("prices are whole and below 5,000", sum(e[5] == int(e[5]) and 0 <= e[5] < 5000 for e in bought), len(bought))
 
+    rules(lane, ids | RULED, check)
+    both = ids | PRICED | RULED
+    check("table bytes that share a meaning", len(both) - len(set(both.values())), 0)
+    print(f"purchases with an item in the reader: {sum(item_id(e[4], both) is not None for e in bought):,} of {len(bought):,}")
+
     # A minute with one purchase, nothing removed and nothing undone must cost its price.
     paid = same = 0
     left = room = 0
@@ -475,7 +517,7 @@ def main():
     print(f"keyframe inventories with one reading, to the last byte: {read:,} of {total:,}")
     print(f"they equal the timeline 60 s earlier: {whole:,} of {read:,} whole, {agree:,} of {slots:,} slots")
     print(f"they equal the timeline at some moment before: {ever:,} of {read:,}")
-    if whole < read * 0.75 or agree < slots * 0.95:
+    if whole < read * 0.9 or agree < slots * 0.95:
         bad.append("keyframe inventories")
 
     if args.items:
@@ -488,13 +530,13 @@ def main():
         more = learn_prices(ids, [(e[4], e[5]) for e in bought], {i: c for i, c in cost.items() if listed[str(i)]["maps"].get("11")})
         print("bytes settled by price alone:", " ".join(f"{h:02x}={b:02x}" for h, b in sorted(more.items()) if h not in ids))
         check("they are the ones in the reader", int(more == ids | PRICED), 1)
-        print(f"purchases with an item now: {sum(item_id(e[4], more) is not None for e in bought):,} of {len(bought):,}")
+
     if args.exe:
         def run(g):
             return json.loads(subprocess.run([args.exe.resolve(), "economy", g["path"]], capture_output=True, timeout=60, check=True).stdout)
         with ThreadPoolExecutor(3) as pool:
             reports = list(pool.map(run, games))
-        reader = ids | PRICED
+        reader = ids | PRICED | RULED
         ms = lambda t: floor(t * 1000 + 0.5)
         good = Counter()
         for i, r in enumerate(reports):
