@@ -783,16 +783,33 @@ BREAKERS = {0: 0xb2, 3: 0x91, 5: 0x08, 6: 0xd8, 7: 0xfe, 8: 0x8c, 9: 0xc1}
 UNITS = 0x40000000
 
 
+# Ids in packet 1190, plain byte for each hidden one. 0 is unknown, except for e0.
+EPIC_IDS = bytes.fromhex(
+    "5200f9006f9200b80000db00265d21ee000079ed9f004fa80000000058000000ca00473d24e200008c620000005600000000a000bc00e9007cd0c40005002a00"
+    "4100cc0000b0c7009659850400a900000087000000002d009d760000004dda00726512000057f7bd400000c3004800235561dd0000003500000000e400000000"
+    "530094be5b3c00007a0000d118f49e00830000bf000000e55100ce78990000000000000084002700003be600e800000d0010005e608d0c5a00cdb47b00006300"
+    "0000000045f0546800a2fe000000b27707420000faaca443229837000000004400290049aff54a002000001e0000000001d23100006d001f0000c900009b00d9")
+EPIC_KNOWN = {plain: hidden for hidden, plain in enumerate(EPIC_IDS) if plain or hidden == 0xe0}
+EPIC_UNKNOWN = [b for b in range(256) if b not in EPIC_KNOWN]
+# The reader cannot know these. Any one-to-one choice will do.
+EPIC_HIDE = EPIC_KNOWN | dict(zip(EPIC_UNKNOWN, (h for h in range(256) if not EPIC_IDS[h] and h != 0xe0)))
+
+
+def epic_id(unit):
+    return bytes(EPIC_HIDE[b] for b in unit.to_bytes(4, "big"))
+
+
 def by(slot):
     return b"\x5e\x1a" if slot is None else KILLERS[0x40000151][slot:slot + 1] + b"\x10"
 
 
-def monster(time, unit, kind, element, slot, alone=False, team=None, size=141, made=True, hidden=None):
+def monster(time, unit, kind, element, slot, alone=False, team=None, size=141, made=True, hidden=None, says=None):
     """The blocks of one epic monster: created, announced, dead, and the team for a dragon."""
     raw = bytearray(size)
     raw[20:25] = bytes.fromhex(hidden or MONSTERS[kind, element])
-    raw[9:13] = b"\1\2\3\4" if alone or kind == "voidGrub" else b"\5\6\7\x08"
-    raw[117:121] = b"\1\2\3\4"
+    said = slot if says is None else says
+    raw[9:13] = epic_id(UNITS + unit if alone or kind == "voidGrub" else UNITS + 0x999 if said is None else 0x40000151 + said)
+    raw[117:121] = epic_id(UNITS + unit)
     out = [(1, 627, UNITS + unit, b"name")] if made else []
     out += [(time, 1190, 0, bytes(raw)), (time, 1137, UNITS + unit, b"payload" + by(slot))]
     if "ragon" in kind:
@@ -880,7 +897,7 @@ class TestObjectives(Feed):
         want = [event(621000, "dragon", 200, None, element="Earth"), event(900000, "turret", 200, None, lane="top", tier="outer"),
                 event(1000000, "inhibitor", 200, None, lane="mid")]
         report = self.objectives(blocks, want, DRAGON_KILLS={6: 1}, BARRACKS_KILLED={7: 1})
-        self.assertEqual(report["objectives"], want)
+        self.assertEqual((report["objectives"], report["unnamedKills"]), (want, 2))
 
     def test_unknown_dragon(self):
         want = [event(400000, "dragon", 100, 1)]
@@ -918,7 +935,9 @@ class TestObjectives(Feed):
         want = [event(400000, "dragon", 200, 6, element="Fire")]
         dragon = monster(400, 0x2000, "dragon", "Fire", 6)
         self.refuse(b"objective-unit", [monster(400, 0x2000, "dragon", "Fire", 6, made=False)], want)
-        self.refuse(b"objective-unit", [dragon, [(1, 627, UNITS + 7, b"name"), (400, 1137, UNITS + 7, b"payload")]], want)
+        # The unit that dies is not the one 1190 names, or the two name different killers.
+        self.refuse(b"objective-unit", [[*dragon[:2], (1, 627, UNITS + 0x2052, b"name"), (400, 1137, UNITS + 0x2052, b"payload" + by(6))]], want)
+        self.refuse(b"objective-killer", [monster(400, 0x2000, "dragon", "Fire", 6, says=7)], want)
         self.refuse(b"objective-unit", [dragon[:2]], want)
         self.refuse(b"objective-team", [monster(400, 0x2000, "dragon", "Fire", 6, team=100)], want)
         self.refuse(b"objective-team", [dragon[:3]], want)
@@ -928,13 +947,45 @@ class TestObjectives(Feed):
             self.refuse(b"objective", [monster(400, 0x2000, "dragon", "Fire", 6, **bad)], want)
         self.refuse(b"objective", [[(900, 969, UNITS + 0x155, b"xyz\x08\x25")]], [])
 
+    def test_deaths_in_one_tick(self):
+        camp = lambda unit, slot: [(1, 627, UNITS + unit, b"name"), (400, 1137, UNITS + unit, b"payload" + by(slot))]
+        want = [event(400000, "dragon", 200, 6, element="Fire")]
+        # A raptor that dies elsewhere has another id. If its id cannot be read, 1190 still names the killer.
+        for raptor in (0x2052, 0x2000 + EPIC_UNKNOWN[0]):
+            for blocks in ([monster(400, 0x2000, "dragon", "Fire", 6), camp(raptor, 3)], [camp(raptor, 3), monster(400, 0x2000, "dragon", "Fire", 6)]):
+                report = self.objectives(blocks, want)
+                self.assertEqual((report["objectives"], report["unnamedKills"]), (want, 0))
+        blur = monster(400, 0x2000 + EPIC_UNKNOWN[1], "dragon", "Fire", 6)
+        self.assertEqual(self.objectives([blur, camp(0x2000 + EPIC_UNKNOWN[0], 3)], want)["objectives"], want)
+        # The herald that leaves is not taken by whoever kills a raptor.
+        left = [event(400000, "riftHerald", None, None, taken=False)]
+        herald = monster(400, 0x2000 + EPIC_UNKNOWN[1], "riftHerald", None, None, alone=True)
+        self.assertEqual(self.objectives([herald, camp(0x2000 + EPIC_UNKNOWN[0], 3)], left)["objectives"], left)
+
+    def test_grubs_in_one_tick(self):
+        grubs = lambda units, slots: [monster(400, u, "voidGrub", None, s) for u, s in zip(units, slots)]
+        want = [event(400000, "voidGrub", 100, 1), event(400000, "voidGrub", 200, 6)]
+        self.assertEqual(self.objectives(grubs((0x3ccc, 0x3cce), (1, 6)), want)["objectives"], want)
+        # Ids that cannot be read leave a doubt, unless one champion took both.
+        blur = (0x3c00 + EPIC_UNKNOWN[0], 0x3c00 + EPIC_UNKNOWN[1])
+        both = [event(400000, "voidGrub", 100, 1)] * 2
+        self.assertEqual(self.objectives(grubs(blur, (1, 1)), both)["objectives"], both)
+        report = self.objectives(grubs(blur, (1, 6)), want)
+        self.assertEqual((report["objectives"], report["unnamedKills"]), ([event(400000, "voidGrub", None, None)] * 2, 2))
+
+    def test_unnamed_kills(self):
+        want = [event(1000000, "inhibitor", 200, None, lane="mid")]
+        self.assertEqual(self.objectives([building(1000, 0x134, None)], want)["unnamedKills"], 0)
+        report = self.objectives([[(1000, 969, UNITS + 0x141, b"xyz\x77\x25")]], [event(1000000, "inhibitor", 100, None, lane="top")], BARRACKS_KILLED={1: 1})
+        self.assertEqual((report["objectives"][0]["killer"], report["unnamedKills"]), (None, 1))
+
     def test_limit(self):
         self.refuse(b"objectives", [turret(900, 0x147, None) * 300], [])
 
     def test_unverified(self):
         for fields in (dict(version=b"16.24.846.9499"), dict(version=b"16.18.817.5716"), dict(base=0x4000003d)):
             report = self.objectives([], [], **fields)
-            self.assertEqual((report["timeline"], report["players"], report["objectives"]), ("unverified", None, None))
+            self.assertEqual((report["timeline"], report["unnamedKills"], report["players"], report["objectives"]), ("unverified", 0, None, None))
         self.assertEqual(self.call([])["timeline"], "unverified")
         self.assertEqual(self.objectives([], [], version=b"16.24.845.1217")["timeline"], "ok")
 
