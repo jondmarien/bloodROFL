@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from itertools import accumulate
 import json
-from math import floor, isfinite
+from math import dist, floor, isfinite
 from pathlib import Path
 import re
 import struct
@@ -32,6 +32,8 @@ DEATH, RESPAWN, CAST, HIT, STATS = 197, 111, 901, 1268, 539
 KILLERS = {0x40000151: "b3b0b2b9bbb8bab5b7b4", 0x4000003d: "afacaed2d1efd0dad9d3"}  # The death study.
 OWNERS = bytes.fromhex("84828688949296808c8a")  # The ward study.
 R256 = range(256)
+# Turret ids, without the top bit, of the map with champion ids from 0x40000151. From the objectives study.
+TURRETS = {0x40000000 + int(i, 16) for i in "12b 12e 12f 130 131 135 136 137 139 13a 13b 13d 13e 143 144 145 146 147 148 149 14a 14e".split()}
 
 
 def rotl(v, n):
@@ -166,15 +168,20 @@ def amount(table, raw):
     return {(1, 3): 1.0, (0, 0): 0.0}.get((raw[3] & 1, raw[2] >> 6))
 
 
+def single(value):
+    """Round to the 32-bit float in which the game adds up damage."""
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
 def sums(game, hits):
     """Damage by type code: taken by each champion, and dealt to enemies or to oneself."""
     taken, dealt = defaultdict(lambda: [0.0] * 10), defaultdict(lambda: [0.0] * 10)
     team = column(game, "TEAM")
     for _, source, target, kind, value in hits:
         if target is not None:
-            taken[kind][target] += value
+            taken[kind][target] = single(taken[kind][target] + value)
             if source is not None and (source == target or team[source] != team[target]):
-                dealt[kind][source] += value
+                dealt[kind][source] = single(dealt[kind][source] + value)
     return taken, dealt
 
 
@@ -212,10 +219,41 @@ def number(key):
 
 
 def running(events, times):
-    """Sum of (time, value) up to and including each time."""
-    events = sorted(events)
-    at, total = [t for t, _ in events], [0, *accumulate(v for _, v in events)]
+    """32-bit sum of (time, value), in file order, up to and including each time."""
+    events = sorted(events, key=lambda e: e[0])
+    at, total = [t for t, _ in events], [0, *accumulate((v for _, v in events), lambda a, b: single(a + b), initial=0)][1:]
     return [total[bisect_right(at, t)] for t in times]
+
+
+def recalls(games, positions, slot):
+    """What happens after a recall cast away from home, and after a trinket cast as the control."""
+    seen, trinket = Counter(), Counter()
+    for g, report in zip(games, positions):
+        if g["base"] != 0x40000151:  # The other mode.
+            continue
+        for s, player in enumerate(report["players"]):
+            path = player["positions"]
+            home = next(p for p in path if p)
+            at = lambda t: path[round(t)] if round(t) < len(path) else None
+            for t, who, key in g["cast"]:
+                if who != s or key not in ((STORED, 0xd4 - 26), (STORED, 0xd4 - 24)):
+                    continue
+                start = at(t)
+                if not start or dist(start, home) < 2000:
+                    seen["cast at home"] += key[1] == 0xd4 - 26
+                    continue
+                arrived = any((p := at(t + d)) and dist(p, home) < 1500 for d in range(1, 13))
+                if key[1] == 0xd4 - 24:
+                    trinket["home within 12 s"] += arrived
+                    trinket["all"] += 1
+                elif arrived:
+                    seen["home within 12 s"] += 1
+                else:
+                    broken = (any((p := at(t + d)) and dist(p, start) > 60 for d in range(1, 9))
+                              or any(slot(g, p) == s and t < x <= t + 8.2 for x, p, _ in g["hits"])
+                              or any(o == s and t < c <= t + 8.2 for c, o, _ in g["cast"]))
+                    seen["moved, hit or cast within 8 s" if broken else "not explained"] += 1
+    print("recall casts:", dict(seen), "| trinket casts away from home that are home within 12 s:", f"{trinket['home within 12 s']} of {trinket['all']}")
 
 
 def main():
@@ -318,10 +356,10 @@ def main():
     for g in games:
         taken, dealt = sums(g, g["dmg"])
         for name, kind in zip(TYPES, kinds):
-            exact["taken"] += sum(abs(a - b) <= 1.01 for a, b in zip(taken[kind], column(g, f"{name}_DAMAGE_TAKEN")) if g is not first)
-            exact["dealt"] += sum(abs(a - b) <= 1.01 for a, b in zip(dealt[kind], column(g, f"{name}_DAMAGE_DEALT_TO_CHAMPIONS")))
-    check("damage taken by player and type within 1, replays left out of the learning", exact["taken"], 30 * (len(games) - 1))
-    check("damage to champions by player and type within 1, never used in the learning", exact["dealt"], 30 * len(games))
+            exact["taken"] += sum(floor(a) == b for a, b in zip(taken[kind], column(g, f"{name}_DAMAGE_TAKEN")) if g is not first)
+            exact["dealt"] += sum(floor(a) == b for a, b in zip(dealt[kind], column(g, f"{name}_DAMAGE_DEALT_TO_CHAMPIONS")))
+    check("damage taken by player and type, exact, replays left out of the learning", exact["taken"], 30 * (len(games) - 1))
+    check("damage to champions by player and type, exact, never used in the learning", exact["dealt"], 30 * len(games))
     exact = Counter()
     field = lambda raw, i, form: struct.unpack_from(form, raw, 3 + 4 * i)[0]
     for g in games:
@@ -333,7 +371,21 @@ def main():
                 got = running([(t, v) for t, u, p, k, v in g["dmg"] if u == s and k == kind and (p == s or team[p] != team[s])], times)
                 exact["dealt"] += sum(abs(v - field(rows[s], b, ">f")) <= 1.01 for v, (_, rows) in zip(got, g["keys"]))
                 exact["all"] += len(times)
-    print(f"the same in the scoreboards of the keyframes: taken {exact['taken']:,} and to champions {exact['dealt']:,} of {exact['all']:,}")
+    print(f"the same, within 1.01, in the scoreboards of the keyframes: taken {exact['taken']:,} and to champions {exact['dealt']:,} of {exact['all']:,}")
+
+    exact = Counter()
+    for g in games:
+        for s in range(10):
+            mine = [(u, value) for (_, p, raw), u in zip(g["hits"], g["from"]) if slot(g, p) == s for value in [amount(plain, raw)]]
+            for name, who in (("CHAMPIONS", lambda u: slot(g, u) is not None), ("BUILDINGS", TURRETS.__contains__)):
+                if name == "CHAMPIONS" or g["base"] == 0x40000151:
+                    total = 0
+                    for u, value in mine:
+                        total = single(total + value) if who(u) else total
+                    exact[name] += floor(total) == floor(float(g["players"][s][f"TOTAL_DAMAGE_TAKEN_FROM_{name}"]))
+                    exact[name, "all"] += 1
+    for name, by in (("CHAMPIONS", "champions"), ("BUILDINGS", "turrets")):
+        check(f"players whose hits by {by} add up to TOTAL_DAMAGE_TAKEN_FROM_{name}", exact[name], exact[name, "all"])
 
     print("\nCasts")
     found = 0
@@ -407,10 +459,12 @@ def main():
         ms, kind = lambda t: floor(t * 1000 + 0.5), dict(zip(kinds, ("physical", "magic", "true")))
         want = [[dict(timeMs=ms(t), source=u, target=p, kind=kind[k], amount=floor(v * 100 + 0.5) / 100) for t, u, p, k, v in g["dmg"]] for g in games]
         check("rofl.exe damage equal to this", sum(r["timeline"] == "ok" and r["hits"] == w for r, w in zip(damage, want)), len(games))
+        recalls(games, list(ThreadPoolExecutor(2).map(run, [("positions", g) for g in games])), slot)
         label = {**dict(zip(slots, "QWERDF")), (STORED, 0xd4 - 24): "trinket", (STORED, 0xd4 - 26): "recall", **{(STORED, 0xd4 - 2 * n): "item" for n in range(6, 12)}}
-        want = [[dict(timeMs=ms(t), player=s, slot=label.get(k)) for t, s, k in g["cast"]] for g in games]
-        check("rofl.exe casts equal to these", sum(r["timeline"] == "ok" and r["casts"] == w and [p["missing"] for p in r["players"]] == g["missing"]
-                                                  for r, w, g in zip(casts, want, games)), len(games))
+        want = [[dict(timeMs=ms(t), slot=s, spell=label.get(k)) for t, s, k in g["cast"]] for g in games]
+        named = lambda row: dict(zip("QWERDF", row), total=sum(row))
+        check("rofl.exe casts equal to these", sum(r["timeline"] == "ok" and r["casts"] == w and [p["missing"] for p in r["players"]] == [named(m) for m in g["missing"]]
+                                                  and r["missing"] == named([sum(c) for c in zip(*g["missing"])]) for r, w, g in zip(casts, want, games)), len(games))
     sys.exit(bool(bad))
 
 

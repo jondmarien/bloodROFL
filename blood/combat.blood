@@ -154,21 +154,22 @@ priv fn champion_slot(unit: u32, base: u32) -> Option<u64> {
     if unit >= base && unit - base < 10 { .Some((unit - base).to_u64()) } else { .None }
 }
 
-// The scoreboard drops fractions, and its sums are of 32-bit floats.
-priv fn near(sum: f64, m: Metadata, key: str) -> bool fails { Fault } {
-    std.f64.abs(sum - number(m, key)?.to_f64()) <= 1.01
+// The game adds up damage in 32-bit floats and drops the fraction. Added up the
+// same way, in file order, every total is exact.
+priv fn exact(sum: f32, m: Metadata, key: str) -> bool fails { Fault } {
+    std.f64.floor(sum.to_f64()) == number(m, key)?.to_f64()
 }
 
 // Damage a champion does to itself counts as dealt to champions.
 priv fn check_damage(s: Study, base: u32) fails { Fault, std.json.Bad } {
-    let taken: Vec<f64> = Vec.filled(30, 0.0)
-    let dealt: Vec<f64> = Vec.filled(30, 0.0)
+    let taken: Vec<f32> = Vec.filled(30, 0.0)
+    let dealt: Vec<f32> = Vec.filled(30, 0.0)
     for h in s.events.hits {
         let .Some(target) = champion_slot(h.target, base) else { continue }
         let kind: u64 = if h.kind == 19 { 0 } else if h.kind == 20 { 1 } else { 2 }
-        taken[target * 3 + kind] += h.amount
+        taken[target * 3 + kind] += h.amount.to_f32()
         if champion_slot(h.source, base) is .Some(source) {
-            if source == target || s.people[source].team != s.people[target].team { dealt[source * 3 + kind] += h.amount }
+            if source == target || s.people[source].team != s.people[target].team { dealt[source * 3 + kind] += h.amount.to_f32() }
         }
     }
     let slot: u64 = 0
@@ -176,8 +177,8 @@ priv fn check_damage(s: Study, base: u32) fails { Fault, std.json.Bad } {
         let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() }
         let kind: u64 = 0
         for name in ["PHYSICAL", "MAGIC", "TRUE"] {
-            if !near(taken[slot * 3 + kind], m, "${name}_DAMAGE_TAKEN")? { fail problem(.Conflict, "damage-taken") }
-            if !near(dealt[slot * 3 + kind], m, "${name}_DAMAGE_DEALT_TO_CHAMPIONS")? { fail problem(.Conflict, "damage-dealt") }
+            if !exact(taken[slot * 3 + kind], m, "${name}_DAMAGE_TAKEN")? { fail problem(.Conflict, "damage-taken") }
+            if !exact(dealt[slot * 3 + kind], m, "${name}_DAMAGE_DEALT_TO_CHAMPIONS")? { fail problem(.Conflict, "damage-dealt") }
             kind += 1
         }
         slot += 1
@@ -208,18 +209,35 @@ priv fn damage(path: str) -> DamageReport needs { Win } fails { Fault } {
 @derive(std.Json)
 priv struct Spell {
     timeMs: u64
-    player: u64
-    slot: Option<str>
+    slot: u64
+    spell: Option<str>
 }
 
-// `missing` are the casts of Q, W, E, R, D and F that only the scoreboard has.
+// Casts of Q, W, E, R, D and F that the scoreboard counts and the packets lack.
+@derive(Copy, std.Json)
+priv struct Missing {
+    Q: u64
+    W: u64
+    E: u64
+    R: u64
+    D: u64
+    F: u64
+    total: u64
+}
+
+priv fn missing_of(n: Vec<u64>) -> Missing {
+    Missing { Q: n[0], W: n[1], E: n[2], R: n[3], D: n[4], F: n[5], total: n[0] + n[1] + n[2] + n[3] + n[4] + n[5] }
+}
+
 @derive(std.Json)
 priv struct Caster {
     slot: u64
     champion: str
     team: u64
-    missing: Vec<u64>
+    missing: Missing
 }
+
+// `missing` of the report sums those of the players: `casts` lacks that many.
 
 @derive(std.Json)
 priv struct CastReport {
@@ -228,6 +246,7 @@ priv struct CastReport {
     version: str
     timeline: str = "unverified"
     players: Option<Vec<Caster>> = .None
+    missing: Option<Missing> = .None
     casts: Option<Vec<Spell>> = .None
 }
 
@@ -246,7 +265,7 @@ priv fn slot_name(slot: u8) -> Option<str> {
     }
 }
 
-priv fn casters(s: Study, base: u32) -> Vec<Caster> fails { Fault, std.json.Bad } {
+priv fn casters(s: Study, base: u32) -> (Vec<Caster>, Missing) fails { Fault, std.json.Bad } {
     let seen: Vec<u64> = Vec.filled(60, 0)
     for c in s.events.casts {
         if champion_slot(c.unit, base) is .Some(player) {
@@ -255,7 +274,7 @@ priv fn casters(s: Study, base: u32) -> Vec<Caster> fails { Fault, std.json.Bad 
     }
     let out: Vec<Caster> = []
     let total: u64 = 0
-    let lost: u64 = 0
+    let lost: Vec<u64> = Vec.filled(6, 0)
     let summoner: u64 = 0
     for fields in entries(s.stats)? {
         let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() }
@@ -266,29 +285,30 @@ priv fn casters(s: Study, base: u32) -> Vec<Caster> fails { Fault, std.json.Bad 
             let got = seen[p.slot * 6 + missing.len()]
             if got > want { fail problem(.Conflict, "cast-count") }
             total = add(total, want)?
-            lost = add(lost, want - got)?
+            lost[missing.len()] = add(lost[missing.len()], want - got)?
             if missing.len() > 3 { summoner = add(summoner, want - got)? }
             missing.push(want - got)
         }
-        out.push(Caster { slot: p.slot, champion: p.champion.clone(), team: p.team, missing: move missing })
+        out.push(Caster { slot: p.slot, champion: p.champion.clone(), team: p.team, missing: missing_of(missing) })
     }
     // Policy. The most seen in one replay is 5.2% in all and one summoner spell.
-    if lost > total / 10 || summoner > 2 { fail problem(.Conflict, "cast-count") }
-    move out
+    let all = missing_of(lost)
+    if all.total > total / 10 || summoner > 2 { fail problem(.Conflict, "cast-count") }
+    (move out, move all)
 }
 
 priv fn casts(path: str) -> CastReport needs { Win } fails { Fault } {
     let s = study(path, Events { want_casts: true })?
     let .Some(base) = s.base else { return CastReport { version: s.version.clone() } }
-    let players = casters(s, base) catch {
+    let (players, missing) = casters(s, base) catch {
         std.json.Bad { at, .. } => fail at_byte(.InnerJson, "stats", at),
         _ => ?,
     }
     let all: Vec<Spell> = []
     for c in s.events.casts {
         if champion_slot(c.unit, base) is .Some(player) {
-            all.push(Spell { timeMs: to_ms(c.time), player, slot: slot_name(c.slot) })
+            all.push(Spell { timeMs: to_ms(c.time), slot: player, spell: slot_name(c.slot) })
         }
     }
-    CastReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), casts: .Some(move all) }
+    CastReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), missing: .Some(move missing), casts: .Some(move all) }
 }
