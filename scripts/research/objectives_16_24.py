@@ -26,7 +26,7 @@ import positions_16_24 as moving
 import rofl_16_24 as rofl
 
 BASE = 0x40000151
-EPIC, DIES, DRAGON, CREATED, TURRET, FELL, BUILDING = 1190, 1137, 759, 627, 1015, 55, 969
+EPIC, DIES, DRAGON, CREATED, TURRET, FELL, BUILDING, MINION = 1190, 1137, 759, 627, 1015, 55, 969, 1225
 NAMED, STATE = 52, 388  # keyframes: a turret with its name, a value of each unit
 SLOTS = bytes.fromhex("b3b0b2b9bbb8bab5b7b4")  # from the death study, followed by 10
 
@@ -36,6 +36,20 @@ MONSTERS = {
     "e032590f9a": "SRU_Dragon_Hextech", "e0022d320c": "SRU_Dragon_Chemtech", "e049df36d0": "SRU_Dragon_Elder",
     "d3c7d562fa": "SRU_Baron", "f072e480f1": "SRU_RiftHerald", "f0e0e0e0e0": "SRU_Horde",
 }
+# The names as the creation packet hides them: reversed in two tables, and from both
+# ends in turn in a third. Only the spellings that occur in the replays.
+SPELLINGS = {
+    "sru_dragon_fire": ("a23915d959480ecd953966594a398c", "4ed6a6e652b22d182ed622520bd68f", "9117e1e1580c93ff8f93e189777f61"),
+    "sru_dragon_water": ("39a2f2956b59480ecd953966594a398c", "", "91e1e117582793778faae1937789617f"),
+    "sru_dragon_earth": ("7ff23995a259480ecd953966594a398c", "fa76d62e4e52b22d182ed622520bd68f", "91cee12758e193778f17e1937789617f"),
+    "sru_dragon_hextech": ("7feaa2f2f3a27f59480ecd953966594a398c", "fa2b4e763b4efa52b22d182ed622520bd68f", "91cee1ef581793278f11e11777ce61937f89"),
+    "sru_dragon_chemtech": ("7feaa2f230a27fea59480ecd953966594a398c", "fa2b4e76df4efa2b52b22d182ed622520bd68f", "91cee1ef581793278f2fe11777ce61ef7f9389"),
+    "sru_dragon_elder": ("39a26657a259480ecd953966594a398c", "", ""),
+    "SRU_Baron": ("480e39951a59e54174", "b22dd62ef452261643", "2389cb7ffde19377b5"),
+    "SRU_RiftHerald": ("66579539a218f2d9154159e54174", "22eb2ed64e5076e6a61652261643", "238fcbc5fd7793e1cb170ca7ff27"),
+    "SRU_Horde": ("a266390e1859e54174", "4e22d62d5052261643", "2317cb8ffde1937fa7"),
+}
+
 STATS = {"DRAGON_KILLS": "SRU_Dragon", "BARON_KILLS": "SRU_Baron", "RIFT_HERALD_KILLS": "SRU_RiftHerald", "HORDE_KILLS": "SRU_Horde"}
 
 # Building id, low 9 bits: owner, lane, tier and the public place on the map.
@@ -63,6 +77,24 @@ def sdbm(name):
     return value.to_bytes(4, "big")
 
 
+def ends_in_turn(text):
+    half = (len(text) + 1) // 2
+    out = [""] * len(text)
+    out[::2], out[1::2] = text[:half], text[half:][::-1]
+    return "".join(out)
+
+
+def letters_agree():
+    """Each way of writing must give a letter one byte in all names, and no byte two letters."""
+    orders = (lambda s: s[::-1], lambda s: s[::-1], ends_in_turn)
+    return all(one_to_one({(c, b) for name, forms in SPELLINGS.items() if forms[way] for c, b in zip(order(name), bytes.fromhex(forms[way]), strict=True)})
+               for way, order in enumerate(orders))
+
+
+def one_to_one(pairs):
+    return len({h for h, _ in pairs}) == len(pairs) == len({p for _, p in pairs})
+
+
 def load(path):
     game = moving.load(path)
     if not game:
@@ -74,7 +106,7 @@ def load(path):
         if rec.tag not in (1, 2):
             continue
         body = rofl.inflate(rec)
-        wanted, out = ((EPIC, DIES, DRAGON, CREATED, TURRET, FELL, BUILDING), game["live"]) if rec.tag == 1 else ((NAMED, STATE), game["key"])
+        wanted, out = ((EPIC, DIES, DRAGON, CREATED, TURRET, FELL, BUILDING, MINION), game["live"]) if rec.tag == 1 else ((NAMED, STATE), game["key"])
         for b in rofl.blocks(body):
             if b.packet in wanted:
                 out[b.packet].append((b.time, b.param, body[b.start:b.start + b.length]))
@@ -101,9 +133,26 @@ def monsters(game):
         if len(raw) > 60:
             found = dying[ms(time)]
             unit, last = found[0] if len(found) == 1 else (None, b"\0\0")
-            out.append(dict(time=time, raw=raw, name=MONSTERS.get(raw[20:25].hex()), unit=unit, killer=killer(last),
+            text = next((raw for _, u, raw in game["live"][CREATED] if u == unit), b"")
+            out.append(dict(time=time, raw=raw, spelled={n for n, forms in SPELLINGS.items() for f in forms if f and bytes.fromhex(f) in text}, name=MONSTERS.get(raw[20:25].hex()), unit=unit, killer=killer(last),
                             made=made.get(unit), alone=raw[9:13] == raw[117:121]))
     return out
+
+
+def id_pairs(games):
+    """Hidden and plain bytes of 1190: monster ids, champions that killed one, and hashed names."""
+    pairs = {(h, p) for hidden, name in MONSTERS.items() if name != "SRU_Horde" for h, p in zip(bytes.fromhex(hidden)[1:], sdbm(name))}
+    for g in games:
+        for m in g["monsters"]:
+            pairs |= set(zip(m["raw"][117:121], m["unit"].to_bytes(4, "big")))
+            if m["killer"] is not None and not m["alone"]:
+                pairs |= set(zip(m["raw"][9:13], (BASE + m["killer"]).to_bytes(4, "big")))
+    return pairs
+
+
+def same_unit(table, hidden, unit):
+    """Whether a hidden id can be this unit. A byte the table lacks must not stand for a value it gives to another."""
+    return all(table[h] == p if h in table else p not in table.values() for h, p in zip(hidden, unit.to_bytes(4, "big")))
 
 
 def learn_building_killers(games):
@@ -201,7 +250,7 @@ def main():
         ids += zip(m["raw"][117:121], m["unit"].to_bytes(4, "big"))
         if m["killer"] is not None and not m["alone"]:
             ids += zip(m["raw"][9:13], (BASE + m["killer"]).to_bytes(4, "big"))
-    fits = lambda pairs: len({h for h, _ in pairs}) == len(pairs) == len({p for _, p in pairs})
+    fits = one_to_one
     print("byte pairs from monster and killer ids:", len(ids), "with", len(set(ids)), "different")
     check("ids in 1190 and 1137 follow one table", fits(set(ids)), True)
     hashed = {(h, p) for hidden, name in MONSTERS.items() if name != "SRU_Horde" for h, p in zip(bytes.fromhex(hidden)[1:], sdbm(name))}
@@ -211,7 +260,32 @@ def main():
     other = {(h, p) for hidden, name in MONSTERS.items() if name in ("SRU_Baron", "SRU_RiftHerald") for h, p in zip(bytes.fromhex(hidden)[1:], sdbm(name))}
     left = [names for names in permutations(elements, len(kinds))
             if fits(set(ids) | other | {x for k, e in zip(kinds, names) for x in zip(k, sdbm("SRU_Dragon_" + e))})]
-    print(f"ways to name the six dragon types that fit: {len(left)} of 5,040")
+    check("ways of 5,040 to name the six dragon types that fit", len(left), 1)
+    check("hidden spellings of the names agree letter by letter", letters_agree(), True)
+    check("monsters whose creation packet spells the name of their type and no other", sum({s.lower() for s in m["spelled"]} == {m["name"].lower()} for _, m in every_one), len(every_one))
+
+    # Other camps can die in the same tick, so the reader finds the unit by its id.
+    table = dict(id_pairs(games))
+    print("bytes of ids known:", len(table), "table, hidden 00 to ff, 00 if unknown:", bytes(table.get(h, 0) for h in range(256)).hex())
+    own = apart = camps = grubs = told = 0
+    for g in games:
+        held = dict(id_pairs([o for o in games if o is not g]))
+        hordes = {m["unit"] for m in g["monsters"] if m["name"] == "SRU_Horde"}
+        made = {u for _, u, _ in g["live"][CREATED]}
+        died = [(t, u) for t, u, _ in g["live"][DIES] if u in made]
+        for m in g["monsters"]:
+            fit = partial(same_unit, held, m["raw"][117:121])
+            own += fit(m["unit"])
+            others = [u for t, u in died if abs(t - m["time"]) < 120 and u != m["unit"] and u not in hordes]
+            camps, apart = camps + len(others), apart + sum(not fit(u) for u in others)
+            if m["unit"] in hordes:
+                grubs, told = grubs + len(hordes) - 1, told + sum(not fit(u) for u in hordes - {m["unit"]})
+    check("monsters whose id fits, by a table learned from other replays", own, len(every_one))
+    print(f"other camps within 2 minutes that this table tells apart: {apart:,} of {camps:,}, other grubs {told} of {grubs}")
+    back = {p: h for h, p in table.items()}
+    champions = {bytes(back[b] for b in (BASE + s).to_bytes(4, "big")): s for s in range(10)}
+    named = [m for _, m in every_one if m["name"] != "SRU_Horde"]
+    check("monsters other than grubs whose killer in 1190 is the one in 1137", sum(champions.get(m["raw"][9:13]) == m["killer"] for m in named), len(named))
     # The creation packet holds the name three times, and an id below 0x4000 is a byte shorter.
     long = [m["made"][1] == 78 + 3 * len(m["name"]) - (m["unit"] & 0xFFFFFF < 0x4000) for _, m in every_one if "Dragon" in m["name"]]
     check("dragons whose creation packet has the length of their name", sum(long), len(long))
@@ -338,6 +412,31 @@ def main():
         check(f"players whose team lost this many {name}", sum(lost(f, 100 + 100 * (s > 4), where) == stat(g, field)[s] for g, f in zip(games, falls) for s in range(10)), 10 * n)
     check("inhibitors whose turret had fallen", sum(d.get(at[(*INHIBITORS[u][:2], "inhibitor")], 1e9) <= t for d, f in zip(down, barracks) for t, u, _ in f), sum(map(len, barracks)))
     check("keyframes that agree an inhibitor stands or fell, learned from other replays", *states(STATE, barracks, INHIBITORS, bytes, 295))
+    # Super minions walk in a lane while the enemy inhibitor there is down. Each first
+    # walks from near an inhibitor of its own team, which gives team and lane.
+    supers, wrong, top = 0, 0, Counter()
+    for g, f in zip(games, barracks):
+        born = {u: t for t, u, raw in g["live"][MINION] if 0x47 in (raw[-5:-4] if raw[-5] in (0x40, 0x07, 0x5d, 0x47) else raw[-6:-5])}
+        first = {}
+        if born:
+            for t, raw in g["moves"]:
+                if t < min(born.values()) or t > max(born.values()) + 5:
+                    continue
+                found = moving.readings(raw, steps)
+                for unit, _, points in found[0][1] if len(found) == 1 else ():
+                    if points and unit in born:
+                        first.setdefault(unit, points[0])
+        for u, (x, z) in first.items():
+            home = min(INHIBITORS, key=lambda i: hypot(x - INHIBITORS[i][2], z - INHIBITORS[i][3]))
+            team, lane = INHIBITORS[home][:2]
+            down = [o for t, o, _ in f if INHIBITORS[o][:2] == (300 - team, lane) and 0 < born[u] - t < 300]
+            supers, wrong = supers + 1, wrong + (not down)
+            if any(o == 0x12d and 0 < born[u] - t < 300 for t, o, _ in f) and team == 200:
+                top[lane] += 1
+        print("  super minions and those with a first walk:", len(born), len(first)) if len(born) != len(first) else None
+    check("super minions in a lane whose inhibitor is down", supers - wrong, supers)
+    print("red super minions while blue top is down, by lane:", dict(top))
+    check("replays where blue top fell and super minions came top", top["top"] > 0, True)
     twice = [b - a for f in barracks for u in INHIBITORS for a, b in zip([t for t, x, _ in f if x == u], [t for t, x, _ in f if x == u][1:])]
     check("inhibitors that fell again, after 5 minutes or more", sum(x >= 300 for x in twice), len(twice))
     check("nexus without a killer only after a surrender", sum((len(f[0][2]) == 1) == (stat(g, "GAME_ENDED_IN_SURRENDER")[0] == 1) for g, f in zip(games, halls)), n)
@@ -354,7 +453,7 @@ def main():
     check("killers named by a table learned from other replays that the scoreboard allows", fair, seen)
     slots = [(p, t, u, table[raw[-2]]) for p, f in zip(paths, barracks) for t, u, raw in f if raw[-1] == 0x25 and raw[-2] in table]
     check("killers of the other team, within 1,500 units", sum((s > 4) == (INHIBITORS[u][0] == 100) and hypot(*(a - b for a, b in zip(spot(p[s], t), INHIBITORS[u][-2:]))) < 1500 for p, t, u, s in slots), len(slots))
-    # The sixth, blue top, fell once and to no champion. It is the one place left.
+    # The sixth, blue top, fell once and to no champion. The super minions above show its lane.
     check("inhibitors with a named killer, who stood nearest to their place", *best_place(slots, INHIBITORS))
     credited = sum(sum(stat(g, "BARRACKS_KILLED")) + sum(stat(g, "HQ_KILLED")) for g in games)
     print("buildings with a credited kill:", credited, "named:", sum(raw[-1] == 0x25 and len(raw) > 1 and raw[-2] in table for f in broken for *_, raw in f))
@@ -365,6 +464,9 @@ def main():
         order = lambda o: (o["timeMs"], o["kind"], str(o["lane"]))
         with ThreadPoolExecutor(3) as pool:
             reports = list(pool.map(run, every))
+        credited = lambda g: sum(sum(stat(g, f)) for f in (*STATS, "TURRETS_KILLED", "BARRACKS_KILLED", "HQ_KILLED"))
+        check("unnamedKills equal to credited less named", sum(r["unnamedKills"] == (credited(g) - sum(o["killer"] is not None for o in timeline(g, table)) if g["base"] == BASE else 0)
+              for r, g in zip(reports, every)), len(every))
         same = [r["timeline"] == "ok" and sorted(r["objectives"], key=order) == sorted(timeline(g, table), key=order) if g["base"] == BASE else r["timeline"] == "unverified" for r, g in zip(reports, every)]
         check("rofl.exe objectives equal to these", sum(same), len(every))
     sys.exit(bool(bad))

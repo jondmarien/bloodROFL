@@ -4,8 +4,29 @@ namespace replay
 // types and the building ids were proved: docs/research/16.24-objectives.md
 // Never extend this to another build without the same evidence.
 
-// A block about an objective. `class` and `name` hide the type of an epic monster.
-// `alone` is set if it names itself in place of a killer.
+// Ids in packet 1190: plain byte for each hidden one, as far as known. 0 is unknown,
+// except for e0. No rule was found that gives the rest.
+priv const IDS: [u8; 256] = [
+    0x52, 0x00, 0xf9, 0x00, 0x6f, 0x92, 0x00, 0xb8, 0x00, 0x00, 0xdb, 0x00, 0x26, 0x5d, 0x21, 0xee,
+    0x00, 0x00, 0x79, 0xed, 0x9f, 0x00, 0x4f, 0xa8, 0x00, 0x00, 0x00, 0x00, 0x58, 0x00, 0x00, 0x00,
+    0xca, 0x00, 0x47, 0x3d, 0x24, 0xe2, 0x00, 0x00, 0x8c, 0x62, 0x00, 0x00, 0x00, 0x56, 0x00, 0x00,
+    0x00, 0x00, 0xa0, 0x00, 0xbc, 0x00, 0xe9, 0x00, 0x7c, 0xd0, 0xc4, 0x00, 0x05, 0x00, 0x2a, 0x00,
+    0x41, 0x00, 0xcc, 0x00, 0x00, 0xb0, 0xc7, 0x00, 0x96, 0x59, 0x85, 0x04, 0x00, 0xa9, 0x00, 0x00,
+    0x00, 0x87, 0x00, 0x00, 0x00, 0x00, 0x2d, 0x00, 0x9d, 0x76, 0x00, 0x00, 0x00, 0x4d, 0xda, 0x00,
+    0x72, 0x65, 0x12, 0x00, 0x00, 0x57, 0xf7, 0xbd, 0x40, 0x00, 0x00, 0xc3, 0x00, 0x48, 0x00, 0x23,
+    0x55, 0x61, 0xdd, 0x00, 0x00, 0x00, 0x35, 0x00, 0x00, 0x00, 0x00, 0xe4, 0x00, 0x00, 0x00, 0x00,
+    0x53, 0x00, 0x94, 0xbe, 0x5b, 0x3c, 0x00, 0x00, 0x7a, 0x00, 0x00, 0xd1, 0x18, 0xf4, 0x9e, 0x00,
+    0x83, 0x00, 0x00, 0xbf, 0x00, 0x00, 0x00, 0xe5, 0x51, 0x00, 0xce, 0x78, 0x99, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x84, 0x00, 0x27, 0x00, 0x00, 0x3b, 0xe6, 0x00, 0xe8, 0x00, 0x00, 0x0d,
+    0x00, 0x10, 0x00, 0x5e, 0x60, 0x8d, 0x0c, 0x5a, 0x00, 0xcd, 0xb4, 0x7b, 0x00, 0x00, 0x63, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x45, 0xf0, 0x54, 0x68, 0x00, 0xa2, 0xfe, 0x00, 0x00, 0x00, 0xb2, 0x77,
+    0x07, 0x42, 0x00, 0x00, 0xfa, 0xac, 0xa4, 0x43, 0x22, 0x98, 0x37, 0x00, 0x00, 0x00, 0x00, 0x44,
+    0x00, 0x29, 0x00, 0x49, 0xaf, 0xf5, 0x4a, 0x00, 0x20, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0xd2, 0x31, 0x00, 0x00, 0x6d, 0x00, 0x1f, 0x00, 0x00, 0xc9, 0x00, 0x00, 0x9b, 0x00, 0xd9,
+]
+
+// A block about an objective. For an epic monster, `class` and `name` hide its type,
+// `unit` its id and `killer` that of its killer, or its own if there is none.
 @derive(Copy)
 priv struct Note {
     time: f64
@@ -15,7 +36,8 @@ priv struct Note {
     high: u8
     class: u8 = 0
     name: u32 = 0
-    alone: bool = false
+    unit: u32 = 0
+    killer: u32 = 0
 }
 
 // Most notes in one replay: 7,196, nearly all of them deaths of minions. Most
@@ -41,7 +63,8 @@ priv fn keep_note(mut notes: Vec<Note>, time: f64, packet: u16, param: u32, payl
     if packet == 1190 {
         note.class = payload[20]
         note.name = std.bytes.load_u32_be(payload, 21)
-        note.alone = std.bytes.load_u32_le(payload, 9) == std.bytes.load_u32_le(payload, 117)
+        note.killer = std.bytes.load_u32_be(payload, 9)
+        note.unit = std.bytes.load_u32_be(payload, 117)
     }
     notes.push(note)
 }
@@ -64,6 +87,7 @@ priv struct ObjectiveReport {
     format: u64 = 2
     version: str
     timeline: str = "unverified"
+    unnamedKills: u64 = 0
     players: Option<Vec<Placer>> = .None
     objectives: Option<Vec<Objective>> = .None
 }
@@ -148,41 +172,87 @@ priv fn slot_of(n: Note, base: u32) -> Option<u64> {
     killer_slot(Mark { time: n.time, packet: n.packet, param: n.param, low: n.low, high: n.high }, base)
 }
 
-// An epic monster is the one neutral unit that dies in the millisecond of its
-// announcement. Its death names the killer, and 759 the team that took a dragon.
+// Byte k of an id, the high one first.
+priv fn id_byte(id: u32, k: u64) -> u64 {
+    let shift: [u64; 4] = [16777216, 65536, 256, 1]
+    id.to_u64() / shift[k] % 256
+}
+
+priv fn known(hidden: u64) -> bool { IDS[hidden] != 0 || hidden == 0xe0 }
+
+// Whether a hidden id can be this unit. A byte the table lacks must not stand for
+// a value that the table gives to another one.
+priv fn same_unit(hidden: u32, unit: u32) -> bool {
+    for k in 0..4 {
+        let h = id_byte(hidden, k)
+        let plain = id_byte(unit, k)
+        if known(h) {
+            if IDS[h].to_u64() != plain { return false }
+            continue
+        }
+        for other in 0..256 {
+            if IDS[other].to_u64() == plain && (plain != 0 || other == 0xe0) { return false }
+        }
+    }
+    true
+}
+
+// The champion behind a hidden id. The table has the bytes of all ten.
+priv fn champion(hidden: u32, base: u32) -> Option<u64> {
+    let id: u32 = 0
+    for k in 0..4 {
+        let h = id_byte(hidden, k)
+        if !known(h) { return .None }
+        id = id * 256 + IDS[h].to_u32()
+    }
+    if id >= base && id - base < 10 { .Some((id - base).to_u64()) } else { .None }
+}
+
+// 1190 announces an epic monster and names its killer, except for a grub, which
+// names itself. The death of the unit in 1137 must agree. Other camps can die in the
+// same tick. If their ids cannot be told apart, a grub keeps its killer only if
+// all of them have the same one. 759 names the team that took a dragon.
 priv fn epic(notes: Vec<Note>, made: Set<u32>, at: u64, base: u32, people: Vec<Fighter>) -> Objective fails { Fault } {
     let n = notes[at]
     let now = to_ms(n.time)
     let (kind, element) = monster(n)?
     let dead: u64 = 0
+    let mixed = false
     let killer: Option<u64> = .None
     let team: Option<u64> = .None
-    let told = false
     let i = at
     while i > 0 && to_ms(notes[i - 1].time) == now { i -= 1 }
     while i < notes.len() && to_ms(notes[i].time) == now {
         let other = notes[i]
-        if other.packet == 1137 && made.contains(other.param) {
+        if other.packet == 1137 && made.contains(other.param) && same_unit(n.unit, other.param) {
+            let slot = slot_of(other, base)
+            if dead > 0 && slot != killer { mixed = true }
             dead += 1
-            killer = slot_of(other, base)
+            killer = slot
         }
-        if other.packet == 759 && (other.high == 0xf7 || other.high == 0x5e) {
-            told = true
-            team = .Some(if other.high == 0xf7 { 100 } else { 200 })
-        }
+        if other.packet == 759 && other.high == 0xf7 { team = .Some(100) }
+        if other.packet == 759 && other.high == 0x5e { team = .Some(200) }
         i += 1
     }
-    if dead != 1 { fail problem(.Conflict, "objective-unit") }
+    if dead == 0 { fail problem(.Conflict, "objective-unit") }
+    let alone = n.killer == n.unit
+    if kind != "voidGrub" {
+        let said = champion(n.killer, base)
+        if !mixed && said != killer { fail problem(.Conflict, "objective-killer") }
+        killer = said
+    } else if mixed {
+        killer = .None
+        alone = false
+    }
     let dragon = n.class == 0xe0
-    if dragon && !told { fail problem(.Conflict, "objective-team") }
+    if dragon && team is .None { fail problem(.Conflict, "objective-team") }
     if !dragon { team = .None }
     if killer is .Some(k) {
         if team is .Some(t) { if t != people[k].team { fail problem(.Conflict, "objective-team") } }
         team = .Some(people[k].team)
     }
-    Objective { timeMs: now, kind, element, team, killer, taken: !n.alone || killer is .Some(_) }
+    Objective { timeMs: now, kind, element, team, killer, taken: !alone || killer is .Some(_) }
 }
-
 priv fn fallen(n: Note, owner: u64, kind: str, killer: Option<u64>, people: Vec<Fighter>) -> Objective fails { Fault } {
     if killer is .Some(k) { if people[k].team == owner { fail problem(.Conflict, "objective-team") } }
     Objective { timeMs: to_ms(n.time), kind: kind.clone(), team: .Some(300 - owner), killer }
@@ -222,8 +292,9 @@ priv fn counts_as(kind: str, wanted: str) -> bool {
 }
 
 // What the scoreboard must say about one kind: how many each player is credited
-// with and, for buildings, how many the team of each player lost.
-priv fn tally(rows: Vec<Metadata>, people: Vec<Fighter>, all: Vec<Objective>, kind: str, credit: str, lost: str) fails { Fault } {
+// with and, for buildings, how many the team of each player lost. Returns the kills
+// that are credited but not named.
+priv fn tally(rows: Vec<Metadata>, people: Vec<Fighter>, all: Vec<Objective>, kind: str, credit: str, lost: str) -> u64 fails { Fault } {
     let taken: u64 = 0
     let named: Vec<u64> = Vec.filled(10, 0)
     for o in all {
@@ -243,9 +314,13 @@ priv fn tally(rows: Vec<Metadata>, people: Vec<Fighter>, all: Vec<Objective>, ki
     }
     // A building can fall to minions. Every monster taken is credited to someone.
     if if lost.is_empty() { credited != taken } else { credited > taken } { fail problem(.Conflict, "objective-count") }
+    let unnamed: u64 = 0
     for i in 0..10 {
-        if named[i] > number(rows[i], credit)? { fail problem(.Conflict, "objective-credit") }
+        let kills = number(rows[i], credit)?
+        if named[i] > kills { fail problem(.Conflict, "objective-credit") }
+        unnamed += kills - named[i]
     }
+    unnamed
 }
 
 priv fn objectives(path: str) -> ObjectiveReport needs { Win } fails { Fault } {
@@ -263,14 +338,15 @@ priv fn objectives(path: str) -> ObjectiveReport needs { Win } fails { Fault } {
     }
     let surrender = number(rows[0], "GAME_ENDED_IN_SURRENDER")? != 0
     let all = objective_list(s.events.notes, base, s.people, surrender)?
-    tally(rows, s.people, all, "dragon", "DRAGON_KILLS", "")?
-    tally(rows, s.people, all, "baron", "BARON_KILLS", "")?
-    tally(rows, s.people, all, "riftHerald", "RIFT_HERALD_KILLS", "")?
-    tally(rows, s.people, all, "voidGrub", "HORDE_KILLS", "")?
-    tally(rows, s.people, all, "turret", "TURRETS_KILLED", "FRIENDLY_TURRET_LOST")?
-    tally(rows, s.people, all, "inhibitor", "BARRACKS_KILLED", "FRIENDLY_DAMPEN_LOST")?
-    tally(rows, s.people, all, "nexus", "HQ_KILLED", "FRIENDLY_HQ_LOST")?
+    let unnamed: u64 = 0
+    unnamed += tally(rows, s.people, all, "dragon", "DRAGON_KILLS", "")?
+    unnamed += tally(rows, s.people, all, "baron", "BARON_KILLS", "")?
+    unnamed += tally(rows, s.people, all, "riftHerald", "RIFT_HERALD_KILLS", "")?
+    unnamed += tally(rows, s.people, all, "voidGrub", "HORDE_KILLS", "")?
+    unnamed += tally(rows, s.people, all, "turret", "TURRETS_KILLED", "FRIENDLY_TURRET_LOST")?
+    unnamed += tally(rows, s.people, all, "inhibitor", "BARRACKS_KILLED", "FRIENDLY_DAMPEN_LOST")?
+    unnamed += tally(rows, s.people, all, "nexus", "HQ_KILLED", "FRIENDLY_HQ_LOST")?
     let players: Vec<Placer> = []
     for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
-    ObjectiveReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), objectives: .Some(move all) }
+    ObjectiveReport { version: s.version.clone(), timeline: "ok", unnamedKills: unnamed, players: .Some(move players), objectives: .Some(move all) }
 }
