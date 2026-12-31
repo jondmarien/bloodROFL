@@ -217,10 +217,11 @@ class Feed(unittest.TestCase):
 
     # Each death is (seconds, victim, killer) with None for no champion.
     def data(self, deaths, base=0x40000151, version=VERSION, stream=1, tail=None, kills=None, dead=None, count=10,
-             sights=(), moves=(), spawns=(), pings=(), extra=None):
+             sights=(), moves=(), spawns=(), pings=(), channels=(), extra=None):
         events = [(time, 666, 0, payload) for time, payload in moves]
         events += [(time, 1248, 0x40000500, payload) for time, payload in spawns]
         events += [(time, 1004, 0, payload) for time, payload in pings]
+        events += [(time, packet, base + slot, payload) for time, slot, packet, payload in channels]
         for time, victim, killer in deaths:
             end = tail or (b"\x5e\x1a" if killer is None else KILLERS[base][killer:killer+1]
                            + (b"\x10" if base == 0x40000151 else b""))
@@ -305,7 +306,8 @@ class TestDeaths(Feed):
                      ["vision"], ["vision", self.file, "x"], ["vision", self.file],
                      ["positions"], ["positions", self.file, "x"], ["positions", self.file],
                      ["wards"], ["wards", self.file, "x"], ["wards", self.file],
-                     ["pings"], ["pings", self.file, "x"], ["pings", self.file]):
+                     ["pings"], ["pings", self.file, "x"], ["pings", self.file],
+                     ["recalls"], ["recalls", self.file, "x"], ["recalls", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
 
@@ -602,6 +604,60 @@ class TestPings(Feed):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d))):
             report = self.call(deaths, pings=[(10, ping(0, "PUSH"))], **fields)
             self.assertEqual((report["timeline"], report["players"], report["pings"]), ("unverified", None, None))
+
+
+def begin(time, slot):
+    return time, slot, 937, b"\x01\x02\xd0"
+
+
+def finish_recall(time, slot):
+    return time, slot, 398, b"\x01" * 13 + b"\x6b"
+
+
+class TestRecalls(Feed):
+    COMMAND = "recalls"
+    HOME = [(400, 420), (14340, 14390)]
+
+    def recalls(self, *channels, arrive=(), **fields):
+        """`arrive` holds (seconds, slot, place) of champion updates."""
+        feed = [(time, moves(entry(0x40000151 + slot, 300, place))) for time, slot, place in arrive]
+        return self.call(self.FEED, channels=channels, moves=feed, **fields)
+
+    def test_feed(self):
+        report = self.recalls(begin(10, 0), finish_recall(18, 0), begin(19, 7), begin(20.5, 7), finish_recall(24.52, 7), begin(30, 3), begin(94, 9),
+                              arrive=[(1, 0, (5000, 5000)), (18.02, 0, self.HOME[0]), (24.55, 7, self.HOME[1]), (33, 3, (9000, 9000))])
+        self.assertEqual([(p["slot"], p["champion"], p["team"]) for p in report["players"]],
+                         [(i, f"Hero{i}", 100 if i < 5 else 200) for i in range(10)])
+        self.assertEqual((report["timeline"], report["recalls"]), ("ok", [
+            dict(slot=0, startedMs=10000, finishedMs=18000), dict(slot=7, startedMs=19000, finishedMs=None),
+            dict(slot=7, startedMs=20500, finishedMs=24520), dict(slot=3, startedMs=30000, finishedMs=None),
+            dict(slot=9, startedMs=94000, finishedMs=None)]))
+
+    def test_other_blocks(self):
+        rows = [(5, 1, 937, b""), (6, 1, 937, b"\xd0\x01"), (7, 1, 398, b""), (8, 1, 398, b"\x6b\x01"), (9, 40, 937, b"\xd0"), (10, 40, 398, b"\x6b")]
+        self.assertEqual(self.recalls(*rows)["recalls"], [])
+
+    def test_without_a_later_update(self):
+        self.assertEqual(self.recalls(begin(80, 2), finish_recall(88, 2))["recalls"], [dict(slot=2, startedMs=80000, finishedMs=88000)])
+
+    def test_conflicts(self):
+        def refuse(stage, *args, **fields):
+            result = self.recalls(*args, **fields)
+            self.assertIsInstance(result, bytes)
+            self.assertIn(b"Conflict stage=" + stage, result)
+        # A finished recall ends at the own fountain, not at the other one or on the way.
+        for place in (self.HOME[1], (3000, 3000)):
+            refuse(b"recall-place", begin(10, 0), finish_recall(18, 0), arrive=[(18.02, 0, place)])
+        # One finish without a start happens in real replays. More means the bytes are wrong.
+        loose = [finish_recall(20, 1), finish_recall(30, 1), finish_recall(40, 1)]
+        self.assertEqual(self.recalls(*loose[:2])["recalls"], [])
+        refuse(b"recall-start", *loose)
+        refuse(b"recall-start", begin(10, 1), finish_recall(17, 1), *loose[1:])
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d))):
+            report = self.call(deaths, channels=[begin(10, 0)], **fields)
+            self.assertEqual((report["timeline"], report["players"], report["recalls"]), ("unverified", None, None))
 
 
 class TestLinkage(unittest.TestCase):

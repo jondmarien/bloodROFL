@@ -1,0 +1,96 @@
+namespace replay
+
+// Recalls on 16.24. Packet 937 starts one and packet 398 ends it. How both were
+// proved: docs/research/16.24-recalls.md
+// Never extend this to another build without the same evidence.
+
+// Most starts and finishes seen in one replay: 267.
+priv const MAX_CHANNELS: u64 = 16384
+
+@derive(Copy)
+priv struct Channel {
+    time: f64
+    unit: u32
+    done: bool
+}
+
+priv fn keep_channel(mut channels: Vec<Channel>, packet: u16, param: u32, payload: [u8], time: f64) fails { Fault } {
+    if payload.len() == 0 || roster_base(param) is .None { return }
+    let last = payload[payload.len() - 1]
+    let done = packet == 398
+    if last != (if done { 0x6b } else { 0xd0 }) { return }
+    if channels.len() >= MAX_CHANNELS { fail problem(.Limit, "recalls") }
+    channels.push(Channel { time, unit: param, done })
+}
+
+@derive(std.Json, Copy)
+priv struct Recall {
+    slot: u64
+    startedMs: u64
+    finishedMs: Option<u64>
+}
+
+@derive(std.Json)
+priv struct RecallReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Placer>> = .None
+    recalls: Option<Vec<Recall>> = .None
+}
+
+// Channels last eight seconds, or four with the gift of Baron. Real ones are at most 32 ms off.
+priv fn whole_channel(seconds: f64) -> bool {
+    std.f64.abs(seconds - 8.0) <= 0.1 || std.f64.abs(seconds - 4.0) <= 0.1
+}
+
+// A finished recall puts the champion on its own fountain. Its next update shows that.
+priv fn check_home(all: Vec<Leg>, c: Channel, slot: u64) fails { Fault } {
+    let blue = slot < 5
+    for leg in all {
+        if leg.unit != c.unit || leg.time < c.time - 0.01 { continue }
+        let x = leg.points[0].x - (if blue { 400.0 } else { 14340.0 })
+        let z = leg.points[0].z - (if blue { 420.0 } else { 14390.0 })
+        if x * x + z * z >= 1440000.0 { fail problem(.Conflict, "recall-place") }
+        return
+    }
+}
+
+priv fn recall_list(s: Study, base: u32) -> Vec<Recall> fails { Fault } {
+    let out: Vec<Recall> = []
+    let last: Vec<Option<u64>> = Vec.filled(10, .None)
+    let since: Vec<f64> = Vec.filled(10, 0.0)
+    let loose: u64 = 0
+    for c in s.events.channels {
+        if c.unit < base || c.unit - base > 9 { continue }
+        let slot = (c.unit - base).to_u64()
+        if !c.done {
+            last[slot] = .Some(out.len())
+            since[slot] = c.time
+            out.push(Recall { slot, startedMs: to_ms(c.time), finishedMs: .None })
+            continue
+        }
+        if last[slot] is .Some(i) {
+            if whole_channel(c.time - since[slot]) {
+                check_home(s.events.legs, c, slot)?
+                out[i].finishedMs = .Some(to_ms(c.time))
+                continue
+            }
+        }
+        loose += 1
+    }
+    // Policy: one of nine replays studied has a single such finish, the rest none.
+    if loose > 2 { fail problem(.Conflict, "recall-start") }
+    move out
+}
+
+priv fn recalls(path: str) -> RecallReport needs { Win } fails { Fault } {
+    let s = study(path, Events { want_marks: true, want_legs: true, want_channels: true })?
+    let base = s.base ?? 0
+    if base != 0x40000151 { return RecallReport { version: s.version.clone() } }
+    let all = recall_list(s, base)?
+    let players: Vec<Placer> = []
+    for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
+    RecallReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), recalls: .Some(move all) }
+}

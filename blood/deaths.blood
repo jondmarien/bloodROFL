@@ -24,10 +24,12 @@ priv struct Events {
     want_legs: bool = false
     want_spawns: bool = false
     want_pings: bool = false
+    want_channels: bool = false
     marks: Vec<Mark> = []
     legs: Vec<Leg> = []
     spawns: Vec<Spawn> = []
     calls: Vec<Call> = []
+    channels: Vec<Channel> = []
 }
 
 priv fn keep_mark(mut marks: Vec<Mark>, time: f64, packet: u16, param: u32, payload: [u8]) {
@@ -162,6 +164,7 @@ priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } 
     if Win.zstd_version() != 10507 { fail problem(.Unsupported, "zstd") }
     let events = Events {
         want_marks: true, want_legs: wanted.want_legs, want_spawns: wanted.want_spawns, want_pings: wanted.want_pings,
+        want_channels: wanted.want_channels,
     }
     let _ = walk(h, f, m, adapter(f.version)?, mut events)?
     if events.marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }
