@@ -55,21 +55,28 @@ priv fn plain_slot(b: u8) -> u8 {
     0xd4 - b
 }
 
-// Four header bytes, the source and the target as 7-bit varints without their top
-// 0x40, fields that are skipped, and the amount as the last four bytes.
-priv fn keep_hit(mut hits: Vec<Hit>, payload: [u8], time: f64, target: u32, at: u64) fails { Fault } {
-    let n = payload.len()
+// The unit that hits, after four header bytes, as a 7-bit varint without its top
+// 0x40. Also gives the position after it.
+priv fn hit_source(payload: [u8], at: u64) -> (u32, u64) fails { Fault } {
     let source: u32 = 0
     let shift: u32 = 0
     let pos: u64 = 4
     loop {
-        if pos >= n || shift > 21 { fail at_byte(.Unsupported, "damage", at) }
+        if pos >= payload.len() || shift > 21 { fail at_byte(.Unsupported, "damage", at) }
         let b = plain_source(payload[pos])
         source = source | ((b & 127).to_u32() << shift)
         shift += 7
         pos += 1
         if b < 128 { break }
     }
+    (0x40000000 + source, pos)
+}
+
+// The source, the target in the same form, fields that are skipped, and the amount
+// as the last four bytes.
+priv fn keep_hit(mut hits: Vec<Hit>, payload: [u8], time: f64, target: u32, at: u64) fails { Fault } {
+    let n = payload.len()
+    let (source, pos) = hit_source(payload, at)?
     let rest = target & 0xffffff
     loop {
         let more: u8 = if rest > 127 { 128 } else { 0 }
@@ -96,7 +103,7 @@ priv fn keep_hit(mut hits: Vec<Hit>, payload: [u8], time: f64, target: u32, at: 
         fail at_byte(.Unsupported, "damage-amount", at)
     }
     if hits.len() >= MAX_HITS { fail problem(.Limit, "damage") }
-    hits.push(Hit { time, source: 0x40000000 + source, target, kind, amount })
+    hits.push(Hit { time, source, target, kind, amount })
 }
 
 // Ends of the only spot that every cast has: two fixed bytes, a direction of four

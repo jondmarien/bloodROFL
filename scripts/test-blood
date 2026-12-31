@@ -826,8 +826,13 @@ def building(time, low, slot, short=False):
     return [(time, 969, UNITS + low, b"\x2e" if short else b"xyz" + (b"\x01\xab" if slot is None else bytes([BREAKERS[slot], 0x25])))]
 
 
-def event(timeMs, kind, team, killer, element=None, lane=None, tier=None, taken=True):
-    return dict(timeMs=timeMs, kind=kind, element=element, lane=lane, tier=tier, team=team, killer=killer, taken=taken)
+def struck(time, low, *sources):
+    """Hits on a building."""
+    return [(time, 1268, UNITS + low, b"head" + varint(s & 0xffffff).translate(SOURCE)) for s in sources]
+
+
+def event(timeMs, kind, team, killer, element=None, lane=None, tier=None, taken=True, lastHit=None):
+    return dict(timeMs=timeMs, kind=kind, element=element, lane=lane, tier=tier, team=team, killer=killer, lastHit=lastHit, taken=taken)
 
 
 class TestObjectives(Feed):
@@ -978,6 +983,24 @@ class TestObjectives(Feed):
         self.assertEqual(self.objectives([building(1000, 0x134, None)], want)["unnamedKills"], 0)
         report = self.objectives([[(1000, 969, UNITS + 0x141, b"xyz\x77\x25")]], [event(1000000, "inhibitor", 100, None, lane="top")], BARRACKS_KILLED={1: 1})
         self.assertEqual((report["objectives"][0]["killer"], report["unnamedKills"]), (None, 1))
+
+    def test_last_hit(self):
+        minion, hero = UNITS + 0x2345, 0x40000151
+        born = [(1, 1225, minion, b"minion")]
+        want = [event(900000, "turret", 100, 0, lane="bot", tier="outer", lastHit="minion"), event(910000, "turret", 200, None, lane="top", tier="outer"),
+                event(920000, "turret", 100, None, lane="mid", tier="outer"), event(1000000, "inhibitor", 200, 5, lane="mid", lastHit="champion"),
+                event(1100000, "inhibitor", 200, None, lane="bot", lastHit="minion"), event(1200000, "inhibitor", 100, 2, lane="top", lastHit="champion")]
+        blocks = [born, struck(900, 0x147, hero, minion), turret(900, 0x147, 0),
+                  struck(910, 0x12f, 0x40009999), turret(910, 0x12f, None),  # A unit of another sort.
+                  struck(919, 0x143, minion), turret(920, 0x143, None),  # Too early to be the last.
+                  struck(1000, 0x134, minion, hero + 5), building(1000, 0x134, 5),
+                  struck(1100, 0x140, minion), building(1100, 0x140, None),
+                  # A killer byte that is not known, but the last hit names the champion.
+                  struck(1200, 0x141, hero + 2), [(1200, 969, UNITS + 0x141, b"xyz\x77\x25")]]
+        report = self.objectives(blocks, want)
+        self.assertEqual((report["objectives"], report["unnamedKills"]), (want, 0))
+        self.refuse(b"objective-team", [struck(1000, 0x134, hero), building(1000, 0x134, None)], [event(1000000, "inhibitor", 200, None)])
+        self.refuse(b"damage", [[(1000, 1268, UNITS + 0x134, b"head")], building(1000, 0x134, None)], [event(1000000, "inhibitor", 200, None)])
 
     def test_limit(self):
         self.refuse(b"objectives", [turret(900, 0x147, None) * 300], [])

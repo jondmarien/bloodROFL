@@ -26,7 +26,7 @@ import positions_16_24 as moving
 import rofl_16_24 as rofl
 
 BASE = 0x40000151
-EPIC, DIES, DRAGON, CREATED, TURRET, FELL, BUILDING, MINION = 1190, 1137, 759, 627, 1015, 55, 969, 1225
+EPIC, DIES, DRAGON, CREATED, TURRET, FELL, BUILDING, MINION, HIT = 1190, 1137, 759, 627, 1015, 55, 969, 1225, 1268
 NAMED, STATE = 52, 388  # keyframes: a turret with its name, a value of each unit
 SLOTS = bytes.fromhex("b3b0b2b9bbb8bab5b7b4")  # from the death study, followed by 10
 
@@ -68,6 +68,8 @@ INHIBITORS = {
     0x141: (200, "top", 11261, 13676), 0x132: (200, "mid", 11598, 11667), 0x142: (200, "bot", 13604, 11316),
 }
 NEXUS = {0x14f: 100, 0x14b: 200}
+# Plain byte of the source id in 1268, from the combat study.
+SOURCE = bytes((lambda v: ((v & 0x55) << 1 | v >> 1 & 0x55) ^ 0x27)((h ^ 0x0c) - 9 & 255) for h in range(256))
 
 
 def sdbm(name):
@@ -106,9 +108,9 @@ def load(path):
         if rec.tag not in (1, 2):
             continue
         body = rofl.inflate(rec)
-        wanted, out = ((EPIC, DIES, DRAGON, CREATED, TURRET, FELL, BUILDING, MINION), game["live"]) if rec.tag == 1 else ((NAMED, STATE), game["key"])
+        wanted, out = ((EPIC, DIES, DRAGON, CREATED, TURRET, FELL, BUILDING, MINION, HIT), game["live"]) if rec.tag == 1 else ((NAMED, STATE), game["key"])
         for b in rofl.blocks(body):
-            if b.packet in wanted:
+            if b.packet in wanted and (b.packet != HIT or any(b.param - 0x40000000 in w for w in (PLACES, INHIBITORS, NEXUS))):
                 out[b.packet].append((b.time, b.param, body[b.start:b.start + b.length]))
     return game
 
@@ -119,6 +121,21 @@ def ms(time):
 
 def killer(raw):
     return SLOTS.index(raw[-2]) if raw[-1] == 0x10 and raw[-2] in SLOTS else None
+
+
+def last_hit(game, time, unit):
+    """Who hit a building last, if in the millisecond it fell: champion, minion, other or None, and the slot."""
+    hits = [raw for t, u, raw in game["live"][HIT] if u == unit and ms(t) == ms(time)]
+    if not hits:
+        return None, None
+    source = 0x40000000
+    for k, b in enumerate(hits[-1][4:].translate(SOURCE)):
+        source += (b & 127) << 7 * k
+        if b < 128:
+            break
+    if 0 <= source - BASE < 10:
+        return "champion", source - BASE
+    return "minion" if any(u == source for _, u, _ in game["live"][MINION]) else "other", None
 
 
 def monsters(game):
@@ -180,17 +197,23 @@ def timeline(game, table):
     for m in game["monsters"]:
         name = m["name"].removeprefix("SRU_")
         kind = {"Baron": "baron", "RiftHerald": "riftHerald", "Horde": "voidGrub", "Dragon_Elder": "elderDragon"}.get(name, "dragon")
-        out.append(dict(timeMs=ms(m["time"]), kind=kind, element=name[7:] if kind == "dragon" else None, lane=None, tier=None,
+        out.append(dict(timeMs=ms(m["time"]), kind=kind, element=name[7:] if kind == "dragon" else None, lane=None, tier=None, lastHit=None,
                         team=dragons.get(ms(m["time"])) or side(m["killer"]), killer=m["killer"], taken=not (m["alone"] and m["killer"] is None)))
+    known = lambda by: by if by in ("champion", "minion") else None
     for time, unit, raw in game["live"][TURRET]:
         if (at := PLACES.get(unit - 0x40000000)):
-            out.append(dict(timeMs=ms(time), kind="turret", element=None, lane=at[1], tier=at[2], team=300 - at[0], killer=killer(raw), taken=True))
+            by, champion = last_hit(game, time, unit)
+            slot = killer(raw)
+            out.append(dict(timeMs=ms(time), kind="turret", element=None, lane=at[1], tier=at[2], team=300 - at[0],
+                            killer=champion if slot is None else slot, lastHit=known(by), taken=True))
     for time, unit, raw in game["live"][BUILDING]:
         low = unit - 0x40000000
         slot = table.get(raw[-2]) if len(raw) > 1 and raw[-1] == 0x25 else None
+        by, champion = last_hit(game, time, unit)
+        slot = champion if slot is None else slot
         owner, lane = INHIBITORS[low][:2] if low in INHIBITORS else (NEXUS[low], None)
         out.append(dict(timeMs=ms(time), kind="inhibitor" if lane else "nexus", element=None, lane=lane, tier=None,
-                        team=300 - owner, killer=slot, taken=bool(lane) or not surrendered))
+                        team=300 - owner, killer=slot, lastHit=known(by), taken=bool(lane) or not surrendered))
     return out
 
 
@@ -457,6 +480,17 @@ def main():
     check("inhibitors with a named killer, who stood nearest to their place", *best_place(slots, INHIBITORS))
     credited = sum(sum(stat(g, "BARRACKS_KILLED")) + sum(stat(g, "HQ_KILLED")) for g in games)
     print("buildings with a credited kill:", credited, "named:", sum(raw[-1] == 0x25 and len(raw) > 1 and raw[-2] in table for f in broken for *_, raw in f))
+
+    print("\nLast hits")
+    # The names above come from 1015 and 969 alone, so 1268 is a second witness.
+    fell = [[("turret", *f) for f in ts] + [("inhibitor" if u in INHIBITORS else "nexus", t, u, table.get(raw[-2]) if len(raw) > 1 and raw[-1] == 0x25 else None)
+            for t, u, raw in bs] for ts, bs in zip(turrets, broken)]
+    last = [(kind, slot, *last_hit(g, t, u + 0x40000000)) for g, falls in zip(games, fell) for kind, t, u, slot in falls]
+    for row, k in sorted(Counter((kind, "named" if slot is not None else "unnamed", f"last hit by {by}") for kind, slot, by, _ in last).items()):
+        print(f"  {k:3}", *row)
+    check("falls that a champion hit last and that name this champion", *(lambda c: (sum(x[1] == x[3] for x in c), len(c)))([x for x in last if x[2] == "champion"]))
+    check("falls that were hit but name nobody, with a lane minion last", *(lambda c: (sum(x[2] == "minion" for x in c), len(c)))([x for x in last if x[1] is None and x[2]]))
+    check("falls without a hit in that millisecond that are the nexus of a surrender", *(lambda c: (sum(x[0] == "nexus" for x in c), len(c)))([x for x in last if not x[2]]))
 
     if args.exe:
         def run(g):

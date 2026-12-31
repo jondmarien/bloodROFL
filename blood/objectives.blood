@@ -25,7 +25,7 @@ priv const IDS: [u8; 256] = [
     0x01, 0xd2, 0x31, 0x00, 0x00, 0x6d, 0x00, 0x1f, 0x00, 0x00, 0xc9, 0x00, 0x00, 0x9b, 0x00, 0xd9,
 ]
 
-// A block about an objective. For an epic monster, `class` and `name` hide its type,
+// A block about an objective, or a hit on a building by `killer`. For an epic monster, `class` and `name` hide its type,
 // `unit` its id and `killer` that of its killer, or its own if there is none.
 @derive(Copy)
 priv struct Note {
@@ -40,14 +40,15 @@ priv struct Note {
     killer: u32 = 0
 }
 
-// Most notes in one replay: 7,196, nearly all of them deaths of minions. Most
-// objectives: 37.
+// Most notes in one replay: 14,295, nearly all of them about minions or hits on
+// buildings. Most objectives: 37.
 priv const MAX_NOTES: u64 = 65536
 priv const MAX_OBJECTIVES: u64 = 256
 
 priv fn keep_note(mut notes: Vec<Note>, time: f64, packet: u16, param: u32, payload: [u8], at: u64) fails { Fault } {
     match packet {
-        627 | 759 | 969 | 1015 | 1137 | 1190 => {},
+        627 | 759 | 969 | 1015 | 1137 | 1190 | 1225 => {},
+        1268 if turret(param) is .Some(_) || building(param) is .Some(_) => {},
         _ => return,
     }
     let n = payload.len()
@@ -66,6 +67,10 @@ priv fn keep_note(mut notes: Vec<Note>, time: f64, packet: u16, param: u32, payl
         note.killer = std.bytes.load_u32_be(payload, 9)
         note.unit = std.bytes.load_u32_be(payload, 117)
     }
+    if packet == 1268 {
+        let (source, _) = hit_source(payload, at)?
+        note.killer = source
+    }
     notes.push(note)
 }
 
@@ -78,6 +83,7 @@ priv struct Objective {
     tier: Option<str> = .None
     team: Option<u64> = .None
     killer: Option<u64> = .None
+    lastHit: Option<str> = .None
     taken: bool = true
 }
 
@@ -139,17 +145,17 @@ priv fn turret(param: u32) -> Option<(u64, str, str)> {
 }
 
 // Owner and lane of an inhibitor, or no lane for the nexus.
-priv fn building(param: u32) -> (u64, Option<str>) fails { Fault } {
+priv fn building(param: u32) -> Option<(u64, Option<str>)> {
     match param {
-        0x4000012d => (100, .Some("top")),
-        0x40000134 => (100, .Some("mid")),
-        0x40000140 => (100, .Some("bot")),
-        0x40000141 => (200, .Some("top")),
-        0x40000132 => (200, .Some("mid")),
-        0x40000142 => (200, .Some("bot")),
-        0x4000014f => (100, .None),
-        0x4000014b => (200, .None),
-        _ => fail problem(.Unsupported, "objective-building"),
+        0x4000012d => .Some((100, .Some("top"))),
+        0x40000134 => .Some((100, .Some("mid"))),
+        0x40000140 => .Some((100, .Some("bot"))),
+        0x40000141 => .Some((200, .Some("top"))),
+        0x40000132 => .Some((200, .Some("mid"))),
+        0x40000142 => .Some((200, .Some("bot"))),
+        0x4000014f => .Some((100, .None)),
+        0x4000014b => .Some((200, .None)),
+        _ => .None,
     }
 }
 
@@ -253,15 +259,37 @@ priv fn epic(notes: Vec<Note>, made: Set<u32>, at: u64, base: u32, people: Vec<F
     }
     Objective { timeMs: now, kind, element, team, killer, taken: !alone || killer is .Some(_) }
 }
-priv fn fallen(n: Note, owner: u64, kind: str, killer: Option<u64>, people: Vec<Fighter>) -> Objective fails { Fault } {
-    if killer is .Some(k) { if people[k].team == owner { fail problem(.Conflict, "objective-team") } }
-    Objective { timeMs: to_ms(n.time), kind: kind.clone(), team: .Some(300 - owner), killer }
+
+// Who hit a building last, if that was at the time it fell: a champion with its slot,
+// a lane minion, or neither.
+priv fn last_hit(notes: Vec<Note>, at: u64, minions: Set<u32>, base: u32) -> (Option<str>, Option<u64>) {
+    let i = at
+    while i > 0 && to_ms(notes[i - 1].time) == to_ms(notes[at].time) {
+        i -= 1
+        let hit = notes[i]
+        if hit.packet != 1268 || hit.param != notes[at].param { continue }
+        if hit.killer >= base && hit.killer - base < 10 { return (.Some("champion"), .Some((hit.killer - base).to_u64())) }
+        return (if minions.contains(hit.killer) { .Some("minion") } else { .None }, .None)
+    }
+    (.None, .None)
+}
+
+// The scoreboard can credit a champion with a building that a minion hit last, so
+// `killer` and `lastHit` are two facts. The packet names the killer; if it does not, a
+// champion that hit last is the killer.
+priv fn fallen(n: Note, owner: u64, kind: str, killer: Option<u64>, move last: (Option<str>, Option<u64>), people: Vec<Fighter>) -> Objective fails { Fault } {
+    let (lastHit, champion) = move last
+    let by = if killer is .Some(_) { killer } else { champion }
+    if by is .Some(k) { if people[k].team == owner { fail problem(.Conflict, "objective-team") } }
+    Objective { timeMs: to_ms(n.time), kind: kind.clone(), team: .Some(300 - owner), killer: by, lastHit }
 }
 
 priv fn objective_list(notes: Vec<Note>, base: u32, people: Vec<Fighter>, surrender: bool) -> Vec<Objective> fails { Fault } {
     let made: Set<u32> = Set.new()
+    let minions: Set<u32> = Set.new()
     for n in notes {
         if n.packet == 627 { made.insert(n.param) }
+        if n.packet == 1225 { minions.insert(n.param) }
     }
     let all: Vec<Objective> = []
     for i in 0..notes.len() {
@@ -269,15 +297,15 @@ priv fn objective_list(notes: Vec<Note>, base: u32, people: Vec<Fighter>, surren
         if all.len() >= MAX_OBJECTIVES { fail problem(.Limit, "objectives") }
         if n.packet == 1190 { all.push(epic(notes, made, i, base, people)?) }
         if n.packet == 1015 && turret(n.param) is .Some((owner, lane, tier)) {
-            let o = fallen(n, owner, "turret", slot_of(n, base), people)?
+            let o = fallen(n, owner, "turret", slot_of(n, base), last_hit(notes, i, minions, base), people)?
             o.lane = .Some(lane)
             o.tier = .Some(tier)
             all.push(move o)
         }
         if n.packet == 969 {
-            let (owner, lane) = building(n.param)?
+            let .Some((owner, lane)) = building(n.param) else { fail problem(.Unsupported, "objective-building") }
             let nexus = lane is .None
-            let o = fallen(n, owner, if nexus { "nexus" } else { "inhibitor" }, breaker(n), people)?
+            let o = fallen(n, owner, if nexus { "nexus" } else { "inhibitor" }, breaker(n), last_hit(notes, i, minions, base), people)?
             o.lane = move lane
             o.taken = !(nexus && surrender)
             all.push(move o)
