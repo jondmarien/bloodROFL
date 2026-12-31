@@ -6,6 +6,7 @@
 
 One small Windows program that turns `.rofl` files into scoreboards, match totals and tidy filenames. No game client, no network, no Python or Rust at run time.
 
+[![Release v0.1.0](https://img.shields.io/badge/release-v0.1.0-8b5cf6)](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.1.0)
 [![Blood 0.0.28](https://img.shields.io/badge/lang-Blood_0.0.28-b91c1c)](https://github.com/anomalyco/blood)
 [![Windows x64](https://img.shields.io/badge/runs_on-Windows_x64-0078d4)](#-quick-start)
 [![Zstandard 1.5.7](https://img.shields.io/badge/zstd-1.5.7-4a5568)](THIRD-PARTY-NOTICES.md)
@@ -72,10 +73,15 @@ The result is a single line of JSON. This one comes from a made-up replay, wrapp
 
 ## 🚀 Quick start
 
-There is no published download yet, so you build it once from source.
+### Download
 
-1. Clone this repository and install the [prerequisites](docs/BLOOD-PLAN.md#native-prerequisites): PowerShell 7, the Visual Studio C++ build tools with a Windows SDK, Rust, LLVM 22.1.8 and Blood 0.0.28.
-2. Follow the [build steps](docs/BLOOD-USAGE.md#build). Rust is only used there, to produce the static Zstandard library. The setup script keeps build files in one folder on an `E:` or `F:` drive and refuses other drives.
+1. Get `rofl-blood-windows-x64.zip` from the [v0.1.0 release](https://github.com/jondmarien/ROFL-X-Blood/releases/tag/v0.1.0) and extract it.
+2. Compare `rofl.exe` with the included `SHA256SUMS.txt`:
+
+```powershell
+Get-FileHash .\rofl.exe
+```
+
 3. Copy some replays into a separate folder and try it:
 
 ```powershell
@@ -83,6 +89,15 @@ There is no published download yet, so you build it once from source.
 .\rofl.exe batch '.\Replay copies' --player 'Example#TEST' --format csv
 .\rofl.exe rename '.\Replay copies' --player 'Example#TEST' --dry-run
 ```
+
+> **The program is not code signed. Run it at your own risk.** Windows may show a warning. The checksum shows that the file was not damaged, not that it is safe. If you would rather not run an unsigned program, build it from source.
+
+### Build from source
+
+1. Clone this repository and install the [prerequisites](docs/BLOOD-PLAN.md#native-prerequisites): PowerShell 7, the Visual Studio C++ build tools with a Windows SDK, Rust, LLVM 22.1.8 and Blood 0.0.28.
+2. Follow the [build steps](docs/BLOOD-USAGE.md#build). Rust is only used there, to produce the static Zstandard library. The setup script keeps build files in one folder on an `E:` or `F:` drive and refuses other drives.
+
+### Before you start
 
 Player names are case-sensitive. Except for `inspect` and `transport`, each filename needs a match ID such as `QA-1`. Running the program needs the Microsoft Visual C++ 2015–2022 x64 runtime.
 
@@ -140,7 +155,7 @@ Every output was checked for correctness and no sample was dropped, including on
 - **No events.** No kill feed, positions, wards or timelines from the Blood reader.
 - **Structure, not content.** These replays carry no checksum, so changed payload bytes can go unnoticed.
 - **Long 16.24 games.** `transport` refuses them from about 67 minutes of play. The clock rule was only studied in shorter games.
-- **Windows x64 only.**
+- **Windows x64 only,** and the released program is unsigned.
 
 It will also never read a running game, unpack Riot's client or work around anti-cheat. It only reads replay files you already have.
 
