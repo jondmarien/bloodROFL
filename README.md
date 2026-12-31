@@ -6,7 +6,7 @@
 
 One small Windows program that turns `.rofl` files into scoreboards, match totals and tidy filenames. No game client, no network, no Python or Rust at run time.
 
-[![Release v0.4.0](https://img.shields.io/badge/release-v0.4.0-8b5cf6)](https://github.com/jondmarien/bloodROFL/releases/tag/v0.4.0)
+[![Release v0.5.0](https://img.shields.io/badge/release-v0.5.0-8b5cf6)](https://github.com/jondmarien/bloodROFL/releases/tag/v0.5.0)
 [![Blood 0.0.28](https://img.shields.io/badge/lang-Blood_0.0.28-b91c1c)](https://github.com/anomalyco/blood)
 [![Windows x64](https://img.shields.io/badge/runs_on-Windows_x64-0078d4)](#-quick-start)
 [![Zstandard 1.5.7](https://img.shields.io/badge/zstd-1.5.7-4a5568)](THIRD-PARTY-NOTICES.md)
@@ -111,7 +111,7 @@ A place can be out of date after a recall, teleport or dash, until the champion 
 
 ### Download
 
-1. Get `rofl-blood-windows-x64.zip` from the [v0.4.0 release](https://github.com/jondmarien/bloodROFL/releases/tag/v0.4.0) and extract it.
+1. Get `rofl-blood-windows-x64.zip` from the [v0.5.0 release](https://github.com/jondmarien/bloodROFL/releases/tag/v0.5.0) and extract it.
 2. Compare `rofl.exe` with the included `SHA256SUMS.txt`:
 
 ```powershell
@@ -177,17 +177,17 @@ The [format research](docs/research/legacy-builds.md) and [16.24 notes](docs/res
 
 ## ⚡ Speed
 
-Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.4.0, and [every release is timed again](docs/benchmarks/releases.md):
+Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.5.0, and [every release is timed again](docs/benchmarks/releases.md):
 
 | Workload | Rust median | Blood median | Rust ÷ Blood | p95, Rust / Blood |
 |---|---:|---:|---:|---:|
-| One scoreboard | 9.51 ms | 9.65 ms | **0.99×** | 27.66 / 14.92 ms |
-| Seven scoreboards | 16.32 ms | 13.26 ms | **1.23×** | 18.97 / 16.33 ms |
-| Parsing only, seven footers in memory | 6.37 ms | 2.11 ms | **3.02×** | 8.19 / 2.62 ms |
-| Transport, batch A | 460.99 ms | 356.15 ms | **1.29×** | 503.99 / 379.07 ms |
-| Transport, batch B | 465.03 ms | 370.60 ms | **1.25×** | 529.33 / 406.40 ms |
+| One scoreboard | 10.47 ms | 8.42 ms | **1.24×** | 30.50 / 9.66 ms |
+| Seven scoreboards | 16.48 ms | 11.17 ms | **1.48×** | 32.01 / 12.57 ms |
+| Parsing only, seven footers in memory | 6.47 ms | 2.06 ms | **3.15×** | 9.00 / 2.17 ms |
+| Transport, batch A | 439.87 ms | 347.55 ms | **1.27×** | 480.33 / 391.69 ms |
+| Transport, batch B | 458.02 ms | 366.65 ms | **1.25×** | 512.45 / 428.30 ms |
 
-One scoreboard is close to a tie, because most of the time is starting the program. When all releases and Rust take turns, Blood leads by 7 to 9% there, and no release is slower than the one before beyond the noise. On a 16.24 replay `deaths` and `vision` take about 84 ms and `positions` 112 ms, with no Rust counterpart to compare.
+Sessions vary, and this one suited Blood on the scoreboard rows. When all programs take turns, Blood leads by 7 to 10% on one scoreboard and by about 40% on seven, and no release is slower than the one before beyond the noise. On a 16.24 replay `deaths`, `vision` and `wards` take under 90 ms and `positions` 124 ms, with no Rust counterpart to compare.
 
 Every output was checked for correctness and no sample was dropped, including unexplained stalls of up to 2.4 seconds on both sides. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
 ## 🚧 Limits
