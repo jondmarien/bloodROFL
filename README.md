@@ -4,9 +4,9 @@
 
 ### Read League of Legends replays offline, _in native Blood._
 
-One small Windows program that turns `.rofl` files into scoreboards, timelines and tidy filenames. No game client, no network, no Python or Rust at run time.
+Two small Windows programs: one turns `.rofl` files into scoreboards, timelines and tidy filenames, the other plays them on a map. No game client, no network, no Python or Rust at run time.
 
-[![Release v0.6.1](https://img.shields.io/badge/release-v0.6.1-8b5cf6)](https://github.com/jondmarien/bloodROFL/releases/tag/v0.6.1)
+[![Release v0.7.0](https://img.shields.io/badge/release-v0.7.0-8b5cf6)](https://github.com/jondmarien/bloodROFL/releases/tag/v0.7.0)
 [![Blood 0.0.28](https://img.shields.io/badge/lang-Blood_0.0.28-b91c1c)](https://github.com/anomalyco/blood)
 [![Windows x64](https://img.shields.io/badge/runs_on-Windows_x64-0078d4)](#-quick-start)
 [![Zstandard 1.5.7](https://img.shields.io/badge/zstd-1.5.7-4a5568)](THIRD-PARTY-NOTICES.md)
@@ -14,7 +14,7 @@ One small Windows program that turns `.rofl` files into scoreboards, timelines a
 [![Rust reference](https://img.shields.io/badge/reference-Rust_crate-dea584?logo=rust&logoColor=black)](docs/RUST.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[Commands](#-commands) · [Quick start](#-quick-start) · [What it supports](#-what-it-supports) · [How it works](#-how-it-works) · [Speed](#-speed) · [Limits](#-limits) · [Docs](#-docs) · [Credits](#-credits)
+[Commands](#-commands) · [Match viewer](#-match-viewer) · [Quick start](#-quick-start) · [What it supports](#-what-it-supports) · [How it works](#-how-it-works) · [Speed](#-speed) · [Limits](#-limits) · [Docs](#-docs) · [Credits](#-credits)
 
 </div>
 
@@ -32,6 +32,7 @@ League saves a replay of every match you download, but Riot does not document th
 - 💥 **Fights.** Every hit on a champion, their health at each change, and the spells they cast.
 - 💰 **Economy.** Levels, gold and CS per minute, and every item bought, sold or swapped.
 - 🗺️ **Map.** Champion positions, enemy vision, wards, pings, recalls, minion waves and jungle monsters.
+- 🎬 **Match viewer.** Plays a 16.24 replay on a drawn map, with teams, events and the gold lead. [How to use it](#-match-viewer).
 - 🔍 **Integrity check.** Walks every record, compressed frame and block of 13 exact game builds.
 - 🔒 **Private by default.** Output leaves out player names, account IDs and full filenames. Only the match ID is kept.
 
@@ -112,21 +113,43 @@ The timelines number the players 0 to 9 in scoreboard order, with champion and t
 
 A `null` means that the field does not apply, that no champion is named, or that the reader is not sure. The [usage guide](docs/BLOOD-USAGE.md#timelines-of-1624) explains every command and field.
 
-## 🗺️ Match viewer (in development)
+## 🎬 Match viewer
 
 ![The match viewer 17:53 into a match. The map shows champions with health rings, minions, turrets and wards, lines where Teemo and Kindred aim a spell, and a cyan ring around Nilah, who is recalling. Beside it are both teams with their scores, the items of Yunara, and the list of kills and objectives, and below it the gold graph.](docs/images/match-viewer.png)
 
-`viewer/` is a separate Windows program that plays a 16.24 replay on a drawn map, without the game and without its art: champions with names, health and shields, minion waves, monsters, buildings and wards. A line shows where a spell was aimed, and a ring fills up while a champion recalls. Beside the map are both teams with level, score and CS, the items of the champion you click, a list of every kill and objective that you can click to jump there, and a graph of the gold lead. Space plays and pauses, the arrow keys jump ten seconds, and the slider goes anywhere. It is not part of a release yet, so [build it from source](docs/BLOOD-USAGE.md#match-viewer).
+`rofl-viewer.exe` plays a 16.24 replay on a drawn map, without the game and without its art: champions with names, health and shields, minion waves, monsters, buildings and wards. A line shows where a spell was aimed, and a ring fills up while a champion recalls. Beside the map are both teams with level, score and CS, the items of the champion you click, a list of every kill and objective that you can click to jump there, and a graph of the gold lead.
+
+It is in the [release ZIP](#download) since v0.7.0. To open a replay, do one of these:
+
+- Double-click `rofl-viewer.exe`, press **Open replay** and choose a `.rofl` file.
+- Drag a `.rofl` file onto `rofl-viewer.exe`.
+- Start it from PowerShell. `--at` starts at a time in the match, in seconds:
+
+```powershell
+.\rofl-viewer.exe '.\Replay copies\QA-1.rofl' --at 900
+```
+
+| To | Do this |
+|---|---|
+| Play or pause | Space |
+| Jump ten seconds | Left or right arrow |
+| Go to any time | Drag the slider, or click the gold graph |
+| Play faster | Click `1x`. Each click doubles the speed, up to 16x, and then it starts again |
+| Go to a kill or an objective | Click it in the list. It starts ten seconds before |
+| See the items and gold of a champion | Click it in the team list |
+| Open another replay | Ctrl+O |
+
+Make the window large: the list needs a width of 1,150 and the graph a height of 700. A console window opens beside the viewer when you double-click it. Leave it open, because closing it ends the viewer. It needs Windows 10 or later with Direct3D 12, and shows 16.24 replays of the normal game mode only. For any other file it says why it cannot show it. The [guide](docs/BLOOD-USAGE.md#match-viewer) explains what you see, and how to build the viewer yourself.
 
 ## 🚀 Quick start
 
 ### Download
 
-1. Get `rofl-blood-windows-x64.zip` from the [v0.6.1 release](https://github.com/jondmarien/bloodROFL/releases/tag/v0.6.1) and extract it.
-2. Compare `rofl.exe` with the included `SHA256SUMS.txt`:
+1. Get `rofl-blood-windows-x64.zip` from the [v0.7.0 release](https://github.com/jondmarien/bloodROFL/releases/tag/v0.7.0) and extract it. It has `rofl.exe` for the commands and `rofl-viewer.exe`, the [match viewer](#-match-viewer).
+2. Compare both programs with the included `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\rofl.exe
+Get-FileHash .\rofl.exe, .\rofl-viewer.exe
 ```
 
 3. Copy some replays into a separate folder and try it:
@@ -135,18 +158,20 @@ Get-FileHash .\rofl.exe
 .\rofl.exe inspect '.\Replay copies\QA-1.rofl'
 .\rofl.exe batch '.\Replay copies' --player 'Example#TEST' --format csv
 .\rofl.exe rename '.\Replay copies' --player 'Example#TEST' --dry-run
+.\rofl-viewer.exe '.\Replay copies\QA-1.rofl'
 ```
 
-> **The program is not code signed. Run it at your own risk.** Windows may show a warning. The checksum shows that the file was not damaged, not that it is safe. If you would rather not run an unsigned program, build it from source.
+> **The programs are not code signed. Run them at your own risk.** Windows may show a warning. The checksums show that the files were not damaged, not that they are safe. If you would rather not run unsigned programs, build them from source.
 
 ### Build from source
 
 1. Clone this repository and install the [prerequisites](docs/BLOOD-PLAN.md#native-prerequisites): PowerShell 7, the Visual Studio C++ build tools with a Windows SDK, Rust, LLVM 22.1.8 and Blood 0.0.28.
 2. Follow the [build steps](docs/BLOOD-USAGE.md#build). Rust is only used there, to produce the static Zstandard library. The setup script keeps build files in one folder on an `E:` or `F:` drive and refuses other drives.
+3. For the match viewer, run [its build script](docs/BLOOD-USAGE.md#build-the-viewer).
 
 ### Before you start
 
-Player names are case-sensitive. Only `summary`, `batch` and `rename` need the filename to contain a match ID such as `QA-1`. Running the program needs the Microsoft Visual C++ 2015–2022 x64 runtime.
+Player names are case-sensitive. Only `summary`, `batch` and `rename` need the filename to contain a match ID such as `QA-1`. Running the programs needs the Microsoft Visual C++ 2015–2022 x64 runtime.
 
 > **Rename copies, not originals.** `--apply` never overwrites a file, but it can stop partway through a folder, and the files already renamed stay renamed.
 
@@ -205,19 +230,19 @@ The [format research](docs/research/legacy-builds.md) and [16.24 notes](docs/res
 
 ## ⚡ Speed
 
-Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.6.1, and [every release is timed again](docs/benchmarks/releases.md):
+Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.7.0, and [every release is timed again](docs/benchmarks/releases.md):
 
 | Workload | Rust median | Blood median | Rust ÷ Blood | p95, Rust / Blood |
 |---|---:|---:|---:|---:|
-| One scoreboard | 10.80 ms | 9.95 ms | **1.08×** | 13.26 / 11.18 ms |
-| Seven scoreboards | 18.43 ms | 13.14 ms | **1.40×** | 24.34 / 15.15 ms |
-| Parsing only, seven footers in memory | 6.88 ms | 2.12 ms | **3.24×** | 8.21 / 2.25 ms |
-| Transport, batch A | 500.03 ms | 382.36 ms | **1.31×** | 563.46 / 498.24 ms |
-| Transport, batch B | 510.36 ms | 394.81 ms | **1.29×** | 661.65 / 491.42 ms |
+| One scoreboard | 8.94 ms | 8.77 ms | **1.02×** | 10.50 / 11.10 ms |
+| Seven scoreboards | 15.56 ms | 11.25 ms | **1.38×** | 20.03 / 13.08 ms |
+| Parsing only, seven footers in memory | 6.35 ms | 2.04 ms | **3.12×** | 7.08 / 2.26 ms |
+| Transport, batch A | 445.87 ms | 340.33 ms | **1.31×** | 494.77 / 363.20 ms |
+| Transport, batch B | 474.89 ms | 356.89 ms | **1.33×** | 548.89 / 389.62 ms |
 
-Sessions vary, and the PC was a little busy in this one. When all programs take turns, Blood leads by 6 to 10% on one scoreboard and by 35 to 45% on seven, and no release is slower than the one before beyond the noise. A timeline takes about 90 to 125 ms on a 16.24 replay and all 14 together 162 ms, with no Rust counterpart to compare.
+Sessions vary, and one scoreboard was close to a tie in this one, with a slower p95 for Blood. When all programs take turns, Blood leads by 6 to 10% on one scoreboard and by 35 to 45% on seven, and no release is slower than the one before beyond the noise. A timeline takes about 84 to 116 ms on a 16.24 replay, all 14 together 156 ms and `paths` 197 ms, with no Rust counterpart to compare.
 
-Every output was checked for correctness and no sample was dropped, including unexplained stalls of up to 2.6 seconds for Rust and 0.6 for Blood. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
+Every output was checked for correctness and no sample was dropped. This session had no stalls. Earlier ones had unexplained ones of up to 4.7 seconds for Blood and 2.6 for Rust. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
 
 ## 🚧 Limits
 
@@ -226,7 +251,7 @@ Every output was checked for correctness and no sample was dropped, including un
 - **Most packets are not decoded.** The [survey](docs/research/16.24-packets.md) lists all 283 types with what is proved, likely or unknown. Buffs, attack animations and skill points are among the open ones.
 - **Structure, not content.** These replays carry no checksum, so changed payload bytes can go unnoticed.
 - **Long 16.24 games.** `transport` and the timelines refuse them from about 67 minutes of play. The clock rule was only studied in shorter games.
-- **Windows x64 only,** and the released program is unsigned.
+- **Windows x64 only,** and the released programs are unsigned.
 
 It will also never read a running game, unpack Riot's client or work around anti-cheat. It only reads replay files you already have.
 
