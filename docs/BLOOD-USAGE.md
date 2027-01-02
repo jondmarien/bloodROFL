@@ -422,15 +422,16 @@ exit 1 and no output. [The study](research/16.24-buffs.md) has the evidence.
 
 | Field | Meaning |
 |---|---|
-| `launchedMs`, `endedMs` | Game times. The end is a hit, the end of its way, or the last touch if no end was seen |
+| `launchedMs`, `endedMs` | Game times. The end is a hit, the end of its way, or the last touch if no end was seen. One that follows a target ends where it stops |
 | `slot` | The champion that fired it |
 | `kind` | `spell` for one with a packet of its own, `attack` for a basic attack, `cast` for one that is made from the cast |
 | `from`, `to` | `[x, z]` in map units. `to` is the end of the range for a `spell`, the place of the target for an `attack` and the aimed place for a `cast`. A missile can stop before it |
-| `speed` | The stored speed in map units per second. `null` if there is none, as for every `attack` and `cast`. Some missiles speed up or turn on the way |
+| `speed` | The stored speed in map units per second. `null` if there is none, as for every `attack` and `cast`. It is the speed at the launch: some missiles speed up, slow down or turn on the way |
+| `target` | The slot of the champion it is meant for. `null` if that is another unit or nobody, and for every `cast` |
 
 Two missiles of one spell that fly the same way at once are listed once. Left out are missiles that would fly less than
 50 units or longer than 12 seconds, those without any end, attacks of a champion that has not moved since its death,
-and the 0.8% of spell missiles that cannot be read. A replay with other champion ids is `unverified`.
+and the 0.2% of spell missiles that cannot be read, none of which was fired by a champion in the replays studied. A replay with other champion ids is `unverified`.
 
 If a launch lacks the packet that comes with each, or more than a tenth of the spell missiles cannot be read, the
 command gives exit 1, `Conflict` and no output. [The study](research/16.24-missiles.md) has the evidence.

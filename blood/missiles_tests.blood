@@ -32,7 +32,7 @@ test "a few missiles may not read, but not a tenth" {
 
 test "missiles tell their kind, and an attack starts where the champion is" {
     let s = shooting()
-    s.events.missiles.push(bolt(1.0, FIRST + 7, 500.0))
+    s.events.missiles.push(Missile { goal: FIRST + 3, ..bolt(1.0, FIRST + 7, 500.0) })
     s.events.missiles.push(bolt(1.5, 900, 500.0))
     s.events.legs.push(Leg { time: 2.0, unit: FIRST + 1, speed: 100.0, points: [Point { x: 3000.0, z: 3000.0 }, Point { x: 4000.0, z: 3000.0 }] })
     for (packet, time) in [(1131u16, 5.0f64), (411, 5.5), (95, 5.5), (503, 5.9), (1131, 7.0), (411, 7.2), (95, 7.2), (503, 7.5)] {
@@ -45,8 +45,8 @@ test "missiles tell their kind, and an attack starts where the champion is" {
     let report = missiles(s)?
     let .Some(all) = report.missiles else { assert false }
     assert report.timeline == "ok" && all.len() == 3
-    assert all[0].kind == "spell" && all[0].slot == 7 && all[0].launchedMs == 1000 && all[0].endedMs == 3000 && all[0].from[0] == 1000.0 && all[0].to[0] == 2000.0 && all[0].speed == .Some(500.0)
-    assert all[1].kind == "attack" && all[1].slot == 1 && all[1].launchedMs == 5500 && all[1].endedMs == 5900 && all[1].from[0] == 3350.0 && all[1].to[1] == 3400.0 && all[1].speed is .None
+    assert all[0].kind == "spell" && all[0].slot == 7 && all[0].launchedMs == 1000 && all[0].endedMs == 3000 && all[0].from[0] == 1000.0 && all[0].to[0] == 2000.0 && all[0].speed == .Some(500.0) && all[0].target == .Some(3)
+    assert all[1].kind == "attack" && all[1].slot == 1 && all[1].launchedMs == 5500 && all[1].endedMs == 5900 && all[1].from[0] == 3350.0 && all[1].to[1] == 3400.0 && all[1].speed is .None && all[1].target is .None
     assert all[2].kind == "cast" && all[2].slot == 2 && all[2].endedMs == 8750 && all[2].to[1] == 801.0
     s.base = .Some(0x4000003d)
     assert missiles(s)?.timeline == "unverified"

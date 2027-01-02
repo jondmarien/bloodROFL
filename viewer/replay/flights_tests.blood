@@ -60,6 +60,99 @@ test "spells, attacks and casts give flights, and only what can be seen to fly l
     assert late.len() == 1 && late[0].until == 1.5
 }
 
+priv fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.01 }
+
+priv fn walker(unit: u32, steps: Vec<Step>) -> Actor {
+    Actor { unit, kind: "champion", name: "Ahri", team: 100, gone: 100.0, steps: steps.clone() }
+}
+
+priv fn crowd(first: Vec<Step>) -> Vec<Actor> {
+    let out: Vec<Actor> = [walker(100, first)]
+    for i in 1u32..10 { out.push(walker(100 + i, [Step { time: 0.0, speed: 0.0, points: [Point { x: 1000.0, z: 1000.0 }] }])) }
+    move out
+}
+
+test "a missile with a gain keeps to its limits, and arrives when that says" {
+    // From 100 to 300 in a second, 200 far, and then at 300.
+    let m = Missile { gain: 200.0, most: 300.0, ..line(1.0, 50, 100.0) }
+    assert close(lasts(m, 200.0) ?? 0.0, 1.0) && close(lasts(m, 1000.0) ?? 0.0, 1.0 + 800.0 / 300.0) && close(lasts(m, 72.0) ?? 0.0, 0.4849)
+    let slower = Missile { gain: 0.0 - 200.0, least: 50.0, ..line(1.0, 50, 250.0) }
+    assert close(lasts(slower, 150.0) ?? 0.0, 1.0) && close(lasts(slower, 1000.0) ?? 0.0, 1.0 + 850.0 / 50.0)
+    slower.least = 0.0
+    assert lasts(slower, 1000.0) is .None && lasts(line(1.0, 50, 0.0), 10.0) is .None && close(lasts(line(1.0, 50, 500.0), 1000.0) ?? 0.0, 2.0)
+    let aimed: Vec<Aim> = []
+    let all = flights([m], [Spark { time: 9.0, packet: 503, unit: 50 }], [], 100, crowd([]), mut aimed)
+    assert all.len() == 1 && close(all[0].until, 2.0 + 800.0 / 300.0)
+    assert close(all[0].at(1.5).x, 1075.0) && close(all[0].at(2.0).x, 1200.0) && close(all[0].at(3.0).x, 1500.0) && all[0].at(0.0).x == 1000.0 && close(all[0].at(9.0).x, 2000.0)
+}
+
+test "a gain that cannot be read is a steady one that arrives in time" {
+    let aimed: Vec<Aim> = []
+    let all = flights([Missile { bent: true, ..line(1.0, 50, 100.0) }], [Spark { time: 3.0, packet: 503, unit: 50 }], [], 100, crowd([]), mut aimed)
+    assert all.len() == 1 && all[0].way.is_empty() && all[0].gain == 400.0 && all[0].at(2.0).x == 1300.0 && all[0].at(3.0).x == 2000.0
+}
+
+test "a missile goes after its target, but not after one that is elsewhere" {
+    let aimed: Vec<Aim> = []
+    // The target walks away from the end, across the way of the missile.
+    let runs: Vec<Step> = [Step { time: 0.0, speed: 0.0, points: [Point { x: 2000.0, z: 1000.0 }] }, Step { time: 1.0, speed: 500.0, points: [Point { x: 2000.0, z: 1000.0 }, Point { x: 2000.0, z: 3000.0 }] }]
+    let m = Missile { goal: 100, ..line(1.0, 50, 1000.0) }
+    let stop: Vec<Spark> = [Spark { time: 2.34, packet: 503, unit: 50 }]
+    let all = flights([m], stop, [], 100, crowd(runs), mut aimed)
+    assert all.len() == 1 && all[0].until == 2.34 && all[0].goal == 100
+    let p = all[0].at(1.5)
+    assert p.z > 1050.0 && p.z < 1150.0 && close(apart(all[0].at(1.5), all[0].at(1.51)), 10.0)
+    // It bends, and it is there when it stops.
+    assert apart(all[0].at(2.34), Point { x: 2000.0, z: 1670.0 }) < 10.0 && apart(all[0].at(2.24), Point { x: 2000.0, z: 1620.0 }) > 40.0
+    // Nobody knows where a turret is, and this one only happened to be meant for somebody far away.
+    for other in [900u32, 103] {
+        let even = flights([Missile { goal: other, ..line(1.0, 50, 1000.0) }], stop, [], 100, crowd(runs), mut aimed)
+        assert even.len() == 1 && even[0].way.is_empty() && even[0].at(1.5).z == 1000.0
+    }
+    // Half a second for any way: it is there then, however far the target got.
+    let quick = flights([Missile { goal: 100, to: Point { x: 2000.0, z: 1000.0 }, ..line(1.0, 50, 2000.0) }, Missile { goal: 100, from: Point { x: 999.5, z: 1000.0 }, ..line(1.0, 51, 2001.0) }], [], [], 100, crowd(runs), mut aimed)
+    assert quick.len() == 2 && quick[0].until == 1.5
+    let half = Missile { goal: 100, from: Point { x: 999.75, z: 1000.0 }, ..line(1.0, 50, 2000.5) }
+    assert close(steady(half, 1000.25) ?? 0.0, 0.5) && steady(line(1.0, 50, 2000.0), 1000.0) is .None && steady(half, 930.0) is .None
+    let late = flights([half], [Spark { time: 1.5, packet: 503, unit: 50 }], [], 100, crowd(runs), mut aimed)
+    assert apart(late[0].at(1.5), Point { x: 2000.0, z: 1250.0 }) < 0.1
+    // Without a speed it is there when it stops.
+    let slow = flights([Missile { goal: 100, ..line(1.0, 50, 0.0) }], stop, [], 100, crowd(runs), mut aimed)
+    assert slow[0].speed == 0.0 && apart(slow[0].at(2.34), Point { x: 2000.0, z: 1670.0 }) < 10.0
+}
+
+test "a change of speed on the way counts from its moment and its place" {
+    let aimed: Vec<Aim> = []
+    let sparks: Vec<Spark> = [
+        // Another missile, one before this launch, and the one that counts.
+        Spark { time: 1.2, packet: 531, unit: 51, change: 5000.0 }, Spark { time: 0.5, packet: 531, unit: 50, change: 5000.0 },
+        Spark { time: 1.505, packet: 531, unit: 50, change: 0.0 - 900.0, spot: Point { x: 1600.0, z: 1000.0 } },
+        Spark { time: 1.6, packet: 1021, unit: 50 },
+    ]
+    let all = flights([line(1.0, 50, 1000.0)], sparks, [], 100, crowd([]), mut aimed)
+    assert all.len() == 1 && close(all[0].at(1.45).x, 1450.0) && close(all[0].at(2.505).x, 1700.0)
+    // It only touched something at 1.6 and goes on to its end.
+    assert all[0].until > 5.48 && all[0].until < 5.53
+    sparks.push(Spark { time: 3.0, packet: 503, unit: 50 })
+    assert flights([line(1.0, 50, 1000.0)], sparks, [], 100, crowd([]), mut aimed)[0].until == 3.0
+}
+
+test "attacks go after their target at the speed that most of them have" {
+    let aimed: Vec<Aim> = []
+    let sparks: Vec<Spark> = []
+    // Six at 1,000 per second, and one that ends too soon for it.
+    for i in 0u32..7 {
+        let t = 1.0 + 2.0 * i.to_f64()
+        sparks.push(Spark { time: t - 0.2, packet: 1131, unit: 60 + i, by: 101, spot: Point { x: 1400.0, z: 1000.0 }, goal: 100 })
+        sparks.push(Spark { time: t, packet: 95, unit: 60 + i, by: 101 })
+        sparks.push(Spark { time: t + (if i < 6 { 0.41 } else { 0.3 }), packet: 503, unit: 60 + i })
+    }
+    let all = flights([], sparks, [], 100, crowd([Step { time: 0.0, speed: 0.0, points: [Point { x: 1400.0, z: 1000.0 }] }]), mut aimed)
+    assert all.len() == 7 && all[0].speed == 0.0 && close(all[0].at(1.2).x, 1200.0) && close(all[0].at(1.405).x, 1400.0)
+    assert close(all[6].at(13.15).x, 1200.0)
+    assert usual_speed([(400.0, 0.41), (400.0, 0.41)]) is .None
+}
+
 // The hidden byte of a plain one.
 priv fn back(table: [u8], plain: u8) -> u8 {
     for code in 0u64..256 { if table[code] == plain { return code.to_u8() } }
@@ -77,35 +170,81 @@ priv fn table_of(f: fn(u8) -> u8) -> Vec<u8> {
     move out
 }
 
-test "a missile tells who fired it, from where, how far and how fast" {
+// Flags, the place, the cast block from 24 on, the start twice from 80, the least speed, the end, the gain
+// and the most speed if wanted, the tail and the speed.
+priv fn shot(gains: bool) -> Vec<u8> {
     let ends = table_of(plain_end)
-    // Flags, the place, the cast block from 24 on, the start twice from 80, one float, the end, the tail and the speed.
-    let p: Vec<u8> = Vec.filled(132, 0)
+    let p: Vec<u8> = Vec.filled(if gains { 136 } else { 128 }, 0)
+    p[0] = if gains { 0 } else { 0x06 }
+    p[1] = 0x01
+    p[4] = if gains { 0 } else { 0x18 }
+    p[6] = 0x40
     put(mut p, 12, 1000.5, PLACE_BYTES, true)
     put(mut p, 16, 2000.5, PLACE_BYTES, true)
     p[37] = back(CASTER_BYTES, 0xd2)
     p[38] = back(CASTER_BYTES, 0x02)
     put(mut p, 39, 7000.0, TARGET_BYTES, true)
     put(mut p, 47, 6000.0, TARGET_BYTES, true)
+    let goals = table_of(plain_goal)
+    for (i, b) in [(60u64, 0x39u8), (61, 0x43), (62, back(goals.view_of(), 0xd5)), (63, back(goals.view_of(), 0x02)), (64, 0xb1), (65, 0x70), (66, 0xb1), (67, 0xb1)] { p[i] = b }
     put(mut p, 80, 1000.5, FIRST_BYTES, true)
     put(mut p, 84, 50.0, FIRST_BYTES, true)
     put(mut p, 88, 2000.5, FIRST_BYTES, true)
     put(mut p, 92, 1000.5, SECOND_BYTES, false)
     put(mut p, 96, 2000.5, SECOND_BYTES, false)
     put(mut p, 100, 150.0, SECOND_BYTES, false)
+    put(mut p, 104, 250.0, table_of(plain_least).view_of(), false)
     put(mut p, 108, 1900.5, ends.view_of(), true)
     put(mut p, 112, 50.0, ends.view_of(), true)
     put(mut p, 116, 2000.5, ends.view_of(), true)
-    p[120] = 0x8e
-    p[121] = 0x8e
-    p[122] = 0x92
-    p[123] = 0x92
-    put(mut p, 124, 1200.0, SPEED_BYTES, true)
+    let tail: u64 = if gains { 128 } else { 120 }
+    if gains {
+        // 800 per second.
+        for (i, b) in [(120u64, 0x77u8), (121, 0x77), (122, 0xed), (123, 0x2b)] { p[i] = b }
+        put(mut p, 124, 2600.0, table_of(plain_most).view_of(), true)
+    }
+    for (i, b) in [(0u64, 0x8eu8), (1, 0x8e), (2, 0x92), (3, 0x92)] { p[tail + i] = b }
+    put(mut p, tail + 4, 1200.0, SPEED_BYTES, true)
+    move p
+}
+
+test "a missile tells who fired it, from where, how far, how fast and for whom" {
+    let p = shot(false)
     let .Some(m) = read_missile(p.view_of(), 3.0, 77) else { assert false }
     assert m.by == 0x40000152 && m.from.x == 1000.5 && m.from.z == 2000.5 && m.to.x == 1900.5 && m.to.z == 2000.5
     assert m.aim.x == 6000.0 && m.aim.z == 7000.0 && m.speed == 1200.0 && !m.bent && m.unit == 77
-    // Cut off anywhere, it is left out or has no speed, and nothing breaks.
-    for n in 0..p.len() { if read_missile(p[..n], 3.0, 77) is .Some(c) { assert n >= 124 && (n >= 128 || c.speed == 0.0) } }
+    assert m.goal == 0x40000155 && m.gain == 0.0 && m.least == 250.0 && m.most == NO_LIMIT
+    let g = shot(true)
+    let .Some(k) = read_missile(g.view_of(), 3.0, 77) else { assert false }
+    assert k.to.x == 1900.5 && k.speed == 1200.0 && k.gain == 800.0 && k.least == 250.0 && k.most == 2600.0 && !k.bent
+    // A byte that was never seen: there is a gain, but not how much.
+    g[122] = 0x01
+    let .Some(b) = read_missile(g.view_of(), 3.0, 77) else { assert false }
+    assert b.bent && b.gain == 0.0 && b.most == 2600.0
+    // Cut off anywhere, it is left out, and nothing breaks.
+    for n in 0..p.len() { assert read_missile(p[..n], 3.0, 77) is .None }
+    // Without the mark before it there is no target.
+    p[60] = 0x38
+    assert (read_missile(p.view_of(), 3.0, 77) ?? line(0.0, 0, 0.0)).goal == 0
+}
+
+test "a change of speed is read, but not the longer form nor that of Brand" {
+    let spots = table_of(plain_turned)
+    let p: Vec<u8> = Vec.filled(23, 0)
+    for (i, b) in [(7u64, 0x67u8), (8, 0x35), (9, 0x4b), (10, 0x4b)] { p[i] = b }
+    put(mut p, 11, 3000.5, spots.view_of(), false)
+    put(mut p, 15, 50.0, spots.view_of(), false)
+    put(mut p, 19, 4000.5, spots.view_of(), false)
+    let .Some(s) = read_change(p.view_of(), 2.0, 9) else { assert false }
+    assert s.packet == 531 && s.unit == 9 && s.change == 10.0 && s.placed && s.spot.x == 3000.5 && s.spot.z == 4000.5
+    let .Some(bare) = read_change(p[4..], 2.0, 9) else { assert false }
+    assert bare.change == 0.0 && bare.spot.x == 3000.5
+    for i in 11u64..23 { p[i] = if (i - 11) % 4 < 2 { 0x55 } else { 0x53 } }
+    assert !(read_change(p.view_of(), 2.0, 9) ?? s).placed
+    for (i, b) in [(7u64, 0x02u8), (8, 0xc9), (9, 0xae)] { p[i] = b }
+    assert read_change(p.view_of(), 2.0, 9) is .None
+    p[7] = 0x01
+    for n in 0..p.len() { if n != 19 { assert read_change(p[..n], 2.0, 9) is .None } }
 }
 
 test "ids in the small packets end where they should" {
@@ -115,8 +254,26 @@ test "ids in the small packets end where they should" {
     assert read_attack(short.view_of(), 1.0, 1131, 5) is .None && named_missiles(short.view_of(), 3).0 == 0
 }
 
+test "the target of an attack ends where its packet says" {
+    let goals = table_of(plain_goal)
+    let p: Vec<u8> = Vec.filled(31, back(goals.view_of(), 0))
+    p[4] = back(ATTACK_BYTES, 0xd1)
+    p[5] = back(ATTACK_BYTES, 0x02)
+    let spots = table_of(plain_spot)
+    put(mut p, 6, 3000.5, spots.view_of(), true)
+    put(mut p, 10, 50.0, spots.view_of(), true)
+    put(mut p, 14, 4000.5, spots.view_of(), true)
+    p[21] = back(goals.view_of(), 0xd5)
+    p[22] = back(goals.view_of(), 0x02)
+    p[29] = back(goals.view_of(), 0xd6)
+    p[30] = back(goals.view_of(), 0x02)
+    let .Some(long) = read_attack(p.view_of(), 1.0, 1131, 5) else { assert false }
+    let .Some(short) = read_attack(p.view_of(), 1.0, 1266, 5) else { assert false }
+    assert long.goal == 0x40000155 && short.goal == 0x40000156 && long.spot.x == 3000.5 && long.unit == 0x40000151
+}
+
 test "the tables of missiles are one to one" {
-    let sums: Vec<Vec<u8>> = [table_of(plain_end), table_of(plain_launched), table_of(plain_spot)]
+    let sums: Vec<Vec<u8>> = [table_of(plain_end), table_of(plain_launched), table_of(plain_spot), table_of(plain_goal), table_of(plain_most), table_of(plain_least), table_of(plain_turned)]
     for table in [PLACE_BYTES, FIRST_BYTES, SECOND_BYTES, SPEED_BYTES] {
         let all: Vec<u8> = []
         for b in table { all.push(b) }
