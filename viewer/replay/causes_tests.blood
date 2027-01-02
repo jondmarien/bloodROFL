@@ -28,7 +28,7 @@ test "items and runes that share an effect are told by what the champion has" {
     assert cause_of(none, one, 0, struck(0xf86f3d33, 22, 256), [], [8126]) == (8u64, "Cheap Shot")
     assert cause_of(none, one, 0, struck(0xf86f3d33, 22, 256), [], [8143]) == (8u64, "Sudden Impact")
     // With both, or neither, it stays open.
-    assert cause_of(none, one, 0, struck(0xf86f3d33, 22, 256), [], [8126, 8143]) == (8u64, "Runes")
+    assert cause_of(none, one, 0, struck(0xf86f3d33, 22, 256), [], [8126, 8143]) == (8u64, "Unnamed")
 }
 
 test "the runes come from the scoreboard" {

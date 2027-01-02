@@ -4,7 +4,7 @@ namespace replay
 // are public, which were made up and fit, and how that was tested: docs/research/16.24-effects.md
 
 // The letter on the key. Spells come first and by their number.
-priv const LETTERS: [str; 10] = ["Q", "W", "E", "R", "P", "A", "S", "I", "Ru", "?"]
+priv const LETTERS: [str; 10] = ["Q", "W", "E", "R", "P", "A", "S", "I", "Rune", "?"]
 priv const PASSIVE_KEY: u64 = 4
 priv const ATTACK_KEY: u64 = 5
 priv const SUMMONER_KEY: u64 = 6
@@ -187,7 +187,7 @@ priv fn rune_cause(h: Hit, runes: Vec<u64>) -> str {
         let cheap = has(runes, 8126)
         if cheap != has(runes, 8143) { return if cheap { "Cheap Shot" } else { "Sudden Impact" } }
     }
-    "Runes"
+    "Unnamed"
 }
 
 // The key and the name of what a champion hit with. `items` is what it carried then and `runes` what it chose.
