@@ -1,6 +1,7 @@
 # Benchmarks by release
 
-**The full series runs again for every release, before it is published.**
+**Every release is timed against the one before it, before it is published.** Up to v0.7.0 the full series ran each
+time, with Rust and all releases. It now runs only on request.
 
 ## Did a release get slower?
 
@@ -122,18 +123,22 @@ All of it is one PC within a day, so differences of a few percent mean little.
 
 ## For the next release
 
-1. Commit the release source. Build `rofl.exe`, `rofl-bench.exe` and
-   `transport-bench.exe` from that commit, as in [usage](../BLOOD-USAGE.md#verify).
-2. Close other work. Run both series with the
-   [recorded commands](after/README.md#raw-data-and-reproduction) into a new
-   `docs/benchmarks/vX.Y.Z` folder. Never run them in parallel with anything. If a run
-   was disturbed, repeat it once, keep both and say so.
-3. Time the programs and the shipping commands against the earlier releases, in turns:
+1. Commit the release source. Build `rofl.exe` and `rofl-bench.exe` from that commit, as in
+   [usage](../BLOOD-USAGE.md#verify).
+2. Close other work, and never run this in parallel with anything. Time both programs against those of
+   the last release only, in turns, into a new `docs/benchmarks/vX.Y.Z` folder:
 
    ```powershell
-   python -B scripts/bench/turns.py "$results\turns.jsonl" $corpus "rust=$rust" "v0.3.0=$oldBench" "v0.4.0=$newBench"
-   python -B scripts/bench/commands.py "$results\commands.jsonl" $corpus "v0.3.0=$old" "v0.4.0=$new"
+   python -B scripts/bench/commands.py "$results\commands.jsonl" $corpus "v0.7.0=$old" "v0.8.0=$new"
+   python -B scripts/bench/turns.py "$results\turns.jsonl" $corpus "v0.7.0=$oldBench" "v0.8.0=$newBench"
    ```
 
-4. Add a column to this page and update the README. Only then publish. The
+   It takes about five minutes. If a run was disturbed, repeat it once, keep both and say so.
+3. Add the release to this page and update the README. Only then publish. The
    published `rofl.exe` must have the hash that was timed.
+
+### The full series, on request
+
+It times Rust and every release, and takes about 15 minutes. Build `transport-bench.exe` too. Run both
+series with the [recorded commands](after/README.md#raw-data-and-reproduction), then the two scripts
+above with more programs: `"rust=$rust"` for `turns.py`, and one `vX.Y.Z=` for each release.
