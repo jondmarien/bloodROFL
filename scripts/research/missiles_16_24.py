@@ -218,11 +218,12 @@ def parse(tables, raw):
     tail = len(raw) - size - 4
     e = tail - 12 - 4 * after
     s = e - 24 - 4 * before
-    if s < 24 or raw[tail:tail + 4] != TAIL:
+    if s < block(raw) + 27 or raw[tail:tail + 4] != TAIL:
         return None
     x, _, z = struct.unpack("<fff", raw[e:e + 12].translate(END))
     ax, _, az = number(raw[s:s + 12], tables["first"], "<fff")
-    if not all(abs(v) < 60000 for v in (x, z, ax, az)):
+    px, pz, _ = number(raw[12:24], tables["place"], "<fff")
+    if not all(abs(v) < 60000 for v in (x, z, ax, az, px, pz)):
         return None
     m = dict(start=(ax, az), end=(x, z), after=after, gain=0.0, least=0.0, most=inf)
     at = e + 12
@@ -233,8 +234,7 @@ def parse(tables, raw):
         m["most"] = struct.unpack("<f", raw[at:at + 4].translate(MOST))[0]
     if selector(raw, 17) != 2:
         m["least"] = struct.unpack(">f", raw[e - 4 * before:e - 4 * before + 4].translate(LEAST))[0]
-    x, z, _ = number(raw[12:24], tables["place"], "<fff")
-    m.update(place=(x, z), line=raw[3] >> 7, code=raw[tail + 4:tail + 8], by=read_id(raw, block(raw) + 13, tables["caster"])[0], goal=goal(raw))
+    m.update(place=(px, pz), line=raw[3] >> 7, code=raw[tail + 4:tail + 8], by=read_id(raw, block(raw) + 13, tables["caster"])[0], goal=goal(raw))
     m["length"] = dist(m["place"], m["end"])
     m["speed"] = m["velocity"] = None
     if len(m["code"]) == 4 and all(h in tables.get("speed", ()) for h in m["code"]):
@@ -346,25 +346,63 @@ def spot_of(game, unit, t):
     return aim.where(path, t) if path else None
 
 
+PACE, LONGEST = 60, 12  # Steps a second, and the longest flight in seconds. What flies longer has an end that was missed.
+
+
+def pursuit(m, t, follow=None, turns=(), until=None):
+    """The places of a missile, 60 a second, until a time. `follow` gives the place of its target at a time.
+    With `until` it arrives then, whatever the target does. Else its speed tells. Also gives when it arrived.
+    blood/flights.blood has the same."""
+    now, here, to, v, met = m["time"], m["place"], m["end"], m["speed"], None
+    out, turns = [here], [x for x in turns if m["time"] - 0.01 <= x[0] <= t]
+    while m["time"] + (len(out) - 1) / PACE < t and (len(out) - 1) / PACE < LONGEST:
+        grid = m["time"] + len(out) / PACE
+        while now < grid:
+            then = turns[0][0] if turns and now < turns[0][0] < grid else grid
+            to = follow and follow(then) or to
+            left, step = apart(here, to), then - now
+            if until is not None:
+                way = left * min(1, step / max(step, until - now))
+            else:
+                w = min(max(v + m["gain"] * step, min(v, m["least"])), max(v, m["most"]))
+                way, v = (v + w) / 2 * step, w
+            if left <= way:
+                here, met = to, then if met is None else met
+            else:
+                here = tuple(a + (b - a) * (way / left) for a, b in zip(here, to))
+            now = then
+            while turns and turns[0][0] <= now:
+                _, more, place = turns.pop(0)
+                v, here = v + more, place or here
+        out.append(here)
+    return out, met
+
+
+def apart(a, b):
+    return sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)
+
+
 def fly(m, t, follow=None, turns=(), until=None):
-    """Where a missile is, in steps of a 60th of a second. `follow` gives the place of its target at a time.
-    With `until` it arrives then, whatever the target does, and its speed follows from that."""
-    now, here, v, turns = m["time"], m["place"], m["speed"], [x for x in turns if m["time"] - 0.01 <= x[0] <= t]
-    while now < t - 1e-9:
-        then = min([t, now + 1 / 60, *(x[0] for x in turns if x[0] > now)])
-        to = follow and follow(then) or m["end"]
-        left, step = dist(here, to), then - now
-        if until:
-            way = left * min(1, step / max(step, until - now))
-        else:
-            w = min(max(v + m["gain"] * step, min(v, m["least"])), max(v, m["most"]))
-            way, v = (v + w) / 2 * step, w
-        here = to if left <= way else tuple(a + (b - a) * way / left for a, b in zip(here, to))
-        now = then
-        while turns and turns[0][0] <= now:
-            _, more, place = turns.pop(0)
-            v, here = v + more, place or here
-    return here
+    """Where a missile is, between the two nearest steps."""
+    way, _ = pursuit(m, t, follow, turns, until)
+    past = max(0, (t - m["time"]) * PACE)
+    i = int(past)
+    return tuple(a + (b - a) * (past - i) for a, b in zip(way[i], way[i + 1])) if i + 1 < len(way) else way[-1]
+
+
+def lasts(m, whole):
+    """How long a missile takes to its end if nothing stops it, or None."""
+    v, gain = m["speed"], m["gain"]
+    if not v or v <= 0:
+        return None
+    if not gain:
+        return whole / v
+    last = max(v, m["most"]) if gain > 0 else min(v, m["least"])
+    time = (last - v) / gain
+    gone = (v + last) / 2 * time
+    if gone >= whole:
+        return (sqrt(v * v + 2 * gain * whole) - v) / gain
+    return time + (whole - gone) / last if last > 0 else None
 
 
 def turn(raw):
@@ -442,10 +480,10 @@ def test(tables, game):
         follow = partial(spot_of, game, m["goal"]) if m["goal"] and (spot := spot_of(game, m["goal"], m["time"])) and dist(spot, m["end"]) < 100 else None
         m["follow"] = follow
         if m["line"] and slow and m["gain"] and not m["touch"] and not follow and m["length"] > 250 and m["stop"] and m["id"] not in turns:
-            drawn = fly(m, m["stop"], turns=())
+            _, met = pursuit(m, m["stop"])
             n["flights with a gain"] += 1
-            n["flights with a gain that are at the end at the stop"] += dist(drawn, m["end"]) < 1
-            n["the same a tenth of a second before"] += dist(fly(m, m["stop"] - 0.1), m["end"]) < 1
+            n["flights with a gain that are at the end at the stop"] += met is not None and met <= m["stop"] + 1 / PACE
+            n["the same a tenth of a second before"] += met is not None and met <= m["stop"] - 0.1
         if follow and slow and m["gain"] == 0 and not turns[m["id"]] and m["stop"] and m["length"] > 250 and (there := follow(m["stop"])):
             kind = ("with" if m["line"] else "without") + " a velocity"
             far[f"{kind}, missile to its target at the stop, drawn as before"].append(dist(where(m, m["stop"], slow), there))
@@ -640,7 +678,7 @@ def test(tables, game):
 # --- rofl.exe --------------------------------------------------------------------
 
 
-LONGEST, SHORTEST = 12, 50  # Seconds and map units. What flies longer has an end that was missed.
+SHORTEST = 50  # Map units.
 
 
 def drawn(tables, steps, game, moves):
@@ -654,35 +692,42 @@ def drawn(tables, steps, game, moves):
         turns[read_id(raw, 1, NEWID)[0]].append((tick(t), 2, t, p))
     made = []
     for t, p, raw in live[MISSILE]:
-        # rofl.exe still tries all ways, so it leaves out what ends or starts far off the map.
-        if len(tried(tables, raw)) == 1 and (m := parse(tables, raw)):
+        if m := parse(tables, raw):
             at = block(raw) + 15
             made.append(dict(m, time=t, id=p, aim=aim.place(raw[at:at + 12], tables["aim"][1])))
             turns[p].append((tick(t), 2, t, None))
     for rows in turns.values():
         rows.sort(key=lambda r: r[:2])
-    apart = lambda a, b: sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)
+    changes = defaultdict(list)
+    for t, p, raw in live[TURN]:
+        if x := turn(raw):
+            changes[p].append((t, *x))
 
-    def ending(unit, time):
-        """The stop, or the last touch before the id is used again."""
+    def ends(unit, time):
+        """The stop, or else the last touch before the id is used again."""
         touched = None
         for _, what, t, _ in turns[unit]:
             if t >= time:
                 if what == 0:
-                    return t
+                    return t, None
                 if what == 2 and t > time + 0.001:
                     break
                 if what == 1:
                     touched = t
-        return touched
+        return None, touched
+
+    def ending(unit, time):
+        stop, touched = ends(unit, time)
+        return touched if stop is None else stop
 
     def launched(unit, by, time):
         return next((t for _, what, t, p in turns.get(unit, ()) if what == 2 and p == by and time - 0.01 <= t < time + 1.5), None)
 
-    def add(slot, kind, start, end, a, b, speed=None):
+    def add(slot, kind, start, end, a, b, speed=None, unit=None):
         if start is not None and end is not None and 0 < end - start <= LONGEST and apart(a, b) >= SHORTEST:
             out.append((tick(start), dict(launchedMs=floor(start * 1000 + 0.5), endedMs=floor(end * 1000 + 0.5), slot=slot, kind=kind,
-                                          **{"from": [tenth(v) for v in a], "to": [tenth(v) for v in b]}, speed=speed and tenth(speed))))
+                                          **{"from": [tenth(v) for v in a], "to": [tenth(v) for v in b]}, speed=speed and tenth(speed),
+                                          target=unit - base if unit and 0 <= unit - base < 10 else None)))
             return True
     tenth = lambda v: floor(v * 10 + 0.5) / 10
     mine, seen, ids = defaultdict(list), set(), {m["id"] for m in made}
@@ -694,11 +739,20 @@ def drawn(tables, steps, game, moves):
             continue
         seen.add(same)
         speed = m["speed"] if m["speed"] and 1 < m["speed"] < 20000 else None
-        end = ending(m["id"], m["time"])
-        if speed and (end is None or not m["after"]):
-            arrives = m["time"] + apart(m["place"], m["end"]) / speed
-            end = arrives if end is None else min(end, arrives)
-        add(slot, "spell", m["time"], end, m["place"], m["end"], speed)
+        m = dict(m, speed=speed or 0.0)
+        bent, m["gain"] = m["gain"] is None, m["gain"] or 0.0
+        stop, touched = ends(m["id"], m["time"])
+        end, takes = touched if stop is None else stop, lasts(m, apart(m["place"], m["end"]))
+        arrives = None if takes is None else m["time"] + takes
+        faster = [x for x in changes[m["id"]] if m["time"] - 0.01 <= x[0] <= (m["time"] + LONGEST if stop is None else stop)]
+        if (m["goal"] or bent) and end is not None:  # A target can run away or come closer, so only its end tells.
+            pass
+        elif faster and stop is None:
+            met = pursuit(m, m["time"] + LONGEST, turns=faster)[1]
+            end = max(end or m["time"], met or arrives or m["time"])
+        elif not faster:
+            end = min((x for x in (end, arrives) if x is not None), default=None)
+        add(slot, "spell", m["time"], end, m["place"], m["end"], speed, m["goal"])
     paths, dead = defaultdict(list), defaultdict(list)
     for t, raw in moves["moves"]:
         (_, units), = moving.readings(raw, steps)
@@ -713,10 +767,10 @@ def drawn(tables, steps, game, moves):
         i = bisect_right(paths[unit], time, key=lambda u: u[0])
         if i and not any(paths[unit][i - 1][0] < t <= time for t in dead[unit]):
             return moving.walk(paths[unit][i - 1], time)
-    for t, p, raw in sorted((r for k in ATTACKS[:2] for r in live[k]), key=lambda r: r[0]):
+    for t, p, raw, packet in sorted(((*r, k) for k in ATTACKS[:2] for r in live[k]), key=lambda r: r[0]):
         u, target = victim(raw, tables["attack id"])
         if 0 <= p - base < 10 and u and u not in ids and (go := launched(u, p, t)) is not None and (here := spot(p, go)):
-            add(p - base, "attack", go, ending(u, go), here, target)
+            add(p - base, "attack", go, ending(u, go), here, target, unit=aimed_at(packet, raw))
     for t, p, raw in live[combat.CAST]:
         at = combat.ANCHOR.search(raw, 28)
         if not at or raw[0] == 0xec or not 0 <= p - base < 10:  # The release of a charged spell is no cast.
