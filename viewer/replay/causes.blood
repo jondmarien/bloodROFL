@@ -3,8 +3,8 @@ namespace replay
 // What caused a hit: the spell, attack, item or rune behind the effect of the damage packet. Which names
 // are public, which were made up and fit, and how that was tested: docs/research/16.24-effects.md
 
-// The letter on the key. Spells come first and by their number.
-priv const LETTERS: [str; 10] = ["Q", "W", "E", "R", "P", "A", "S", "I", "Rune", "?"]
+// What the key says. Spells come first and by their number.
+priv const LETTERS: [str; 10] = ["Q", "W", "E", "R", "P", "Attack", "Summoner", "Item", "Rune", "?"]
 priv const PASSIVE_KEY: u64 = 4
 priv const ATTACK_KEY: u64 = 5
 priv const SUMMONER_KEY: u64 = 6
@@ -177,7 +177,7 @@ priv fn item_cause(h: Hit, items: Vec<u64>) -> str {
         // All of these deal it, so it is told by what the champion carries.
         for o in [(3118u64, "Malignance"), (3068, "Sunfire Aegis"), (6664, "Hollow Radiance"), (6660, "Bami's Cinder")] { if has(items, o.0) { return o.1.clone() } }
     }
-    "Items"
+    "Unnamed"
 }
 
 priv fn rune_cause(h: Hit, runes: Vec<u64>) -> str {

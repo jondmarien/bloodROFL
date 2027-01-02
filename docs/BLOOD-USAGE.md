@@ -469,7 +469,7 @@ It uses the `ui` package of Blood, whose Windows UI Blood calls experimental.
 | Map | Champions with a green ring for health, a white part for shields, and a cyan ring while they recall. Missiles with a trail, attacks as small dots, and a line that fades for spells without a missile | During a fight **Whole map** and **Zoom to the fight** change the view. The small map shows where you are |
 | Teams | Level, kills / deaths / assists, CS, and health with shields such as `94% +348`, `recalling` or the time until the respawn. Tags say what is on the champion, and crowd control how long it takes in all | Click a champion for its items and gold |
 | Events | Every kill and objective, gray if still to come | Click one to go to ten seconds before it. The wheel holds the list until you click or seek |
-| Fight | After a click on a kill: the health of the victim with a dot for each hit by a champion, who did how much damage with what, who held it for how long, and what it dealt back. The letter is the key: `Q` `W` `E` `R`, `P` passive, `A` attacks, `S` summoner spell, `I` item | Click or drag on the health to go there. **Close** ends it |
+| Fight | After a click on a kill: the health of the victim with a dot for each hit by a champion, who did how much damage with what, who held it for how long, and what it dealt back. `Q` `W` `E` `R` are the spells, `P` is the passive and `Summoner` a summoner spell | Click or drag on the health to go there. **Close** ends it |
 | Graph | Gold earned by blue less that of red. Above the line blue leads | Click or drag to go there |
 | Bar | The time and the length of the match | Play and pause, jump ten seconds, drag the slider, open another replay. `1x` doubles the speed with each click, up to 16x, and then starts again |
 | Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay |
@@ -490,7 +490,7 @@ The events need a window at least 1,150 wide, and the graph one at least 700 hig
 - A fight goes back from the death for as long as champions hit the victim at least every ten seconds. The
   game gives assists for the same time. Damage is what the scoreboard counts, after armour and magic resistance.
 - The name beside damage comes from a number in the file. Many items share one number, and so do many runes. Where
-  nothing tells them apart, the panel says `Items`, or `Unnamed` beside `Rune`. `Unknown` is a number without a known name, about 2%
+  nothing tells them apart, the panel says `Unnamed` beside `Item` or `Rune`. `Unknown` is a number without a known name, about 2%
   of the damage between champions. A spell that a champion borrowed keeps the name that its owner gives it.
   [The study](research/16.24-effects.md) has the evidence.
 - Missiles are those of champions. They end where they hit something, where their range ends, or where

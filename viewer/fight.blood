@@ -7,7 +7,7 @@ const FIGHT: f32 = 274.0
 const CURVE: f32 = 44.0
 // Points of the health line that are told apart, so that a long fight fits on one canvas.
 const COLUMNS: f64 = 54.0
-const CAUSE: f32 = 116.0
+const CAUSE: f32 = 128.0
 
 fn orange() -> ui.Color { ui.Color.srgb(232, 161, 90, 1.0) }
 fn violet() -> ui.Color { ui.Color.srgb(150, 130, 255, 1.0) }
@@ -217,15 +217,16 @@ fn rule(mut v: ui.View<Msg>, key: str) {
     v.rect(key, ui.Box { h: .Fixed(1.0), style: line })
 }
 
-// The key of a spell looks like one. Attacks, items and the rest only have an outline. A rune is written out,
-// because R is a spell.
-fn key_width(key: str) -> f32 { if key == "Rune" { 34.0 } else { 20.0 } }
-
+// The key of a spell looks like one. The rest only has an outline, and is written out if it is not a letter.
 fn keycap(mut v: ui.View<Msg>, key: str) {
     let spell = key == "Q" || key == "W" || key == "E" || key == "R"
-    let cap = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(ui.Color.srgb(59, 66, 80, 1.0)), bg: if spell { .Some(ui.Color.srgb(43, 48, 58, 1.0)) } else { .None } })
+    let side: f32 = if key.len() > 1 { 5.0 } else { 0.0 }
+    let cap = v.style(ui.Style {
+        radius: 4.0, border_w: 1.0, border: .Some(ui.Color.srgb(59, 66, 80, 1.0)), bg: if spell { .Some(ui.Color.srgb(43, 48, 58, 1.0)) } else { .None },
+        pad: ui.Insets { left: side, top: 0.0, right: side, bottom: 0.0 },
+    })
     let letter = bold(mut v, 10.0, if spell { pale() } else { gray() })
-    v.row("key", ui.Box { w: .Fixed(key_width(key)), h: .Fixed(16.0), align: .Center, justify: .Center, style: cap }) { mut v => v.text("letter", key, letter) }
+    v.row("key", ui.Box { w: if key.len() > 1 { .Hug } else { .Fixed(20.0) }, h: .Fixed(16.0), align: .Center, justify: .Center, style: cap }) { mut v => v.text("letter", key, letter) }
 }
 
 fn breakdown(f: replay.Film, w: replay.Fight, at: f64, height: f32, mut v: ui.View<Msg>) {
@@ -280,7 +281,7 @@ fn breakdown(f: replay.Film, w: replay.Fight, at: f64, height: f32, mut v: ui.Vi
                             let cause = f.causes[p.cause]
                             v.row_at("part", k, ui.Box { gap: 7.0, h: .Fixed(16.0), align: .Center }) { mut v =>
                                 keycap(mut v, cause.key)
-                                v.text_box("name", if cause.key == "A" { "${cause.name}, ${p.hits} ${if p.hits == 1 { "hit" } else { "hits" }}" } else { brief(cause.name) }, .Fixed(CAUSE + 20.0 - key_width(cause.key)), .Hug, plain)
+                                v.text_box("name", if cause.key == "Attack" { "${p.hits} ${if p.hits == 1 { "hit" } else { "hits" }}" } else { brief(cause.name) }, .Fill, .Hug, plain)
                                 let wide = FIGHT - 20.0 - CAUSE - 38.0 - 21.0
                                 v.canvas("bar", ui.Size { w: wide, h: 6.0 }) { mut c, _ => bar(p.amount, most, wide, mut c) }
                                 v.text_box("amount", grouped(p.amount.sum()), .Fixed(38.0), .Hug, right)
@@ -288,7 +289,8 @@ fn breakdown(f: replay.Film, w: replay.Fight, at: f64, height: f32, mut v: ui.Vi
                         }
                         for k in 0..w.holds.len() {
                             let h = w.holds[k]
-                            if s.who != replay.Origin.Champion(h.by) { continue }
+                            // One that came with the death held nobody, and would read "0.0 s".
+                            if s.who != replay.Origin.Champion(h.by) || h.seconds < 0.05 { continue }
                             v.row_at("hold", k, ui.Box { gap: 7.0, h: .Fixed(16.0), align: .Center }) { mut v =>
                                 tag(mut v, 0, h.what, 0.0)
                                 v.text("time", "for ${tenths_of(h.seconds)} s", plain)

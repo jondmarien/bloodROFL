@@ -19,7 +19,7 @@ priv fn brawl() -> Show {
             hit(20.0, .Champion(1), 19, 800.0, 0), hit(25.0, .Champion(1), 20, 300.0, 1), hit(28.0, .Turret, 19, 400.0, 2),
             replay.Harm { time: 29.0, from: .Champion(7), slot: 1, kind: 22, amount: 55.0, cause: 1 }, hit(30.0, .Champion(1), 19, 2.0, 1),
         ],
-        causes: [replay.Cause { key: "Q", name: "Supreme Display of Talent" }, replay.Cause { key: "A", name: "Attack" }, replay.Cause { key: "?", name: "Unknown" }],
+        causes: [replay.Cause { key: "Q", name: "Supreme Display of Talent" }, replay.Cause { key: "Attack", name: "Attacks" }, replay.Cause { key: "?", name: "Unknown" }],
         events: [replay.Event { time: 30.0, kind: "kill", team: 100, who: .Some(1), victim: .Some(7) }],
     }
     let fight = fight_at(f, 7, 30.0)

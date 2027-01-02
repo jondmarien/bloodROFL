@@ -22,7 +22,7 @@ test "items and runes that share an effect are told by what the champion has" {
     let one: Vec<str> = ["Lux"]
     assert cause_of(none, one, 0, struck(0, 20, 0x3c), [], []) == (7u64, "Blackfire Torch")
     assert cause_of(none, one, 0, struck(0, 20, 256), [6653], []) == (7u64, "Liandry's Torment")
-    assert cause_of(none, one, 0, struck(0, 20, 256), [], []) == (7u64, "Items")
+    assert cause_of(none, one, 0, struck(0, 20, 256), [], []) == (7u64, "Unnamed")
     assert cause_of(none, one, 0, struck(0x6a4229fc, 20, 0x69), [3118], []) == (7u64, "Malignance")
     assert cause_of(none, one, 0, struck(0xf86f3d33, 20, 0x3c), [], []) == (8u64, "Deathfire Touch")
     assert cause_of(none, one, 0, struck(0xf86f3d33, 22, 256), [], [8126]) == (8u64, "Cheap Shot")
