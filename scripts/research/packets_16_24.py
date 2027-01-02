@@ -46,6 +46,12 @@ KNOWN = {
     252: ("Item slots swapped", "economy"), 937: ("Item used. Last byte `d0`: recall started", "economy"), 417: ("Inventory set", "economy"),
     1268: ("Damage", "combat"), 901: ("Spell cast", "combat"),
     693: ("Health and other changing values of units", "health"),
+    448: ("Missile of a spell", "missiles"), 95: ("Missile launched", "missiles"), 411: ("Missile launched, its id again", "missiles"),
+    503: ("Missile stops", "missiles"), 562: ("Missile ends", "missiles"), 1021: ("Missile touches a unit", "missiles"),
+    531: ("Missile gets a new place and speed", "missiles"),
+    1131: ("Basic attack", "missiles"), 1266: ("Basic attack", "missiles"), 680: ("Basic attack", "missiles"),
+    311: ("Buff added", "buffs"), 1127: ("Buff removed", "buffs"), 587: ("Buff gets a new end", "buffs"),
+    601: ("Buff gets a new end", "buffs"), 1259: ("Stacks of a buff", "buffs"),
     1004: ("Ping or other announcement", "pings"), 398: ("Several things. Last byte `6b`: recall finished", "recalls"),
 }
 EVENTS, KINDS = 1104, {0x72: "ASSISTS", 0x1a: "NUM_DEATHS", 0xa6: "CHAMPIONS_KILLED", 0x89: "DOUBLE_KILLS", 0x63: "TRIPLE_KILLS", 0x2c: "RIFT_HERALD_KILLS"}
