@@ -73,38 +73,49 @@ fn effect_ink(what: u64) -> ui.Color {
     }
 }
 
-// A word for what is on a champion.
-fn tag(mut v: ui.View<Msg>, ix: u64, what: u64) {
+// A word for what is on a champion, and how long it takes if that is known.
+fn tag(mut v: ui.View<Msg>, ix: u64, what: u64, seconds: f64) {
     let ink = effect_ink(what)
     let chip = v.style(ui.Style { radius: 4.0, bg: .Some(ink.with_alpha(0.07)), border_w: 1.0, border: .Some(ink.with_alpha(0.35)), pad: ui.Insets { left: 5.0, top: 0.0, right: 5.0, bottom: 0.0 } })
     let word = bold(mut v, 10.0, ink)
-    v.row_at("tag", ix, ui.Box { w: .Hug, h: .Fixed(16.0), align: .Center, style: chip }) { mut v => v.text("word", replay.EFFECTS[what].word, word) }
+    v.row_at("tag", ix, ui.Box { w: .Hug, h: .Fixed(16.0), align: .Center, style: chip }) { mut v => v.text("word", tag_text(what, seconds), word) }
 }
 
-// What is on a champion at the moment. What matters most comes first.
-fn tags_at(f: replay.Film, slot: u64, at: f64) -> Vec<u64> {
-    let out: Vec<u64> = []
+fn tag_text(what: u64, seconds: f64) -> str {
+    if seconds > 0.0 { "${replay.EFFECTS[what].word} ${tenths_of(seconds)} s" } else { replay.EFFECTS[what].word.clone() }
+}
+
+// What is on a champion at the moment. What matters most comes first. Crowd control has its whole
+// length, from the first of its kind that still runs until the last, and the rest has 0.
+fn tags_at(f: replay.Film, slot: u64, at: f64) -> Vec<(u64, f64)> {
+    let out: Vec<(u64, f64)> = []
+    let runs: Vec<(f64, f64)> = []
     if slot >= f.effects.len() { return move out }
     for e in f.effects[slot] {
         if e.from > at { break }
         if at >= e.until { continue }
-        let known = false
-        for w in out { if w == e.what { known = true } }
-        if !known { out.push(e.what) }
+        let k: u64 = 0
+        while k < out.len() && out[k].0 != e.what { k += 1 }
+        if k == out.len() {
+            out.push((e.what, 0.0))
+            runs.push((e.from, e.until))
+        }
+        runs[k] = (std.f64.min(runs[k].0, e.from), std.f64.max(runs[k].1, e.until))
+        if replay.EFFECTS[e.what].holds && runs[k].1 < replay.NEVER { out[k].1 = std.f64.max(0.1, runs[k].1 - runs[k].0) }
     }
-    out.sort_by { a, b => a.cmp(b) }
+    out.sort_by { a, b => a.0.cmp(b.0) }
     move out
 }
 
 // As many of them as fit between the name and the health. Letters are about seven wide in a name and six elsewhere.
-fn fitting(all: Vec<u64>, name: str, state: str) -> Vec<u64> {
+fn fitting(all: Vec<(u64, f64)>, name: str, state: str) -> Vec<(u64, f64)> {
     let room = (ROSTER - 24.0).to_u64()
     let used = name.len() * 8 + state.len() * 7
-    let out: Vec<u64> = []
-    for what in all {
-        used += replay.EFFECTS[what].word.len() * 6 + 17
+    let out: Vec<(u64, f64)> = []
+    for e in all {
+        used += tag_text(e.0, e.1).len() * 6 + 15
         if used > room { break }
-        out.push(what)
+        out.push(e)
     }
     move out
 }
@@ -276,7 +287,7 @@ fn breakdown(f: replay.Film, w: replay.Fight, at: f64, height: f32, mut v: ui.Vi
                             let h = w.holds[k]
                             if s.who != replay.Origin.Champion(h.by) { continue }
                             v.row_at("hold", k, ui.Box { gap: 7.0, h: .Fixed(16.0), align: .Center }) { mut v =>
-                                tag(mut v, 0, h.what)
+                                tag(mut v, 0, h.what, 0.0)
                                 v.text("time", "for ${tenths_of(h.seconds)} s", plain)
                             }
                         }

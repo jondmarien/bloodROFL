@@ -21,8 +21,9 @@ test "the clock pads seconds" {
 }
 
 test "the map has blue at the bottom left" {
-    let blue = spot(0.0, 0.0, 750.0)
-    let red = spot(15000.0, 15000.0, 750.0)
+    let all = Lens { eye: Eye {}, side: 750.0 }
+    let blue = spot(0.0, 0.0, all)
+    let red = spot(15000.0, 15000.0, all)
     assert blue.x == 0.0 && blue.y == 750.0 && red.x == 750.0 && red.y == 0.0
 }
 

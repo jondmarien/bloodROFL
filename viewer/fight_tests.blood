@@ -84,8 +84,11 @@ test "who held the victim is told, even without damage, and a friend is not" {
     assert w.holds.len() == 2 && w.holds[0].by == 1 && w.holds[0].seconds == 1.5 && w.holds[1].by == 2 && w.holds[1].seconds == 10.0
     assert w.taken.len() == 3 && w.taken[2].who == replay.Origin.Champion(2) && w.taken[2].amount.sum() == 0.0
     // On the card the worst comes first, each once, as far as there is room.
-    assert tags_at(f, 7, 20.5) == [1, slow] && tags_at(f, 7, 23.0) == [slow] && tags_at(f, 7, 19.0).is_empty()
-    assert fitting([1, slow], "Lux", "97%").len() == 2 && fitting([1, slow], "Renata Glasc", "100% +1200").len() == 1
+    let early = tags_at(f, 7, 20.5)
+    assert early.len() == 2 && early[0].0 == 1 && early[0].1 == 1.5 && early[1].0 == slow && early[1].1 == 79.0
+    assert tags_at(f, 7, 23.0).len() == 1 && tags_at(f, 7, 19.0).is_empty()
+    assert tag_text(1, 1.6) == "Stunned 1.6 s" && tag_text(18, 0.0) == "Baron"
+    assert fitting(early, "Lux", "97%").len() == 2 && fitting(early, "Renata Glasc", "100% +1200").len() == 0
     s.film = .Some(move f)
     let scene = ui.Scene.open<Msg>(64, 1400.0, 920.0)
     let sh = ui.FakeShell {}
@@ -101,10 +104,11 @@ test "a full sky fits on its canvas" {
         f.flights.push(replay.Flight { time: 10.0, until: 12.0, slot: i % 10, kind: if i % 3 == 0 { .Spell } else if i % 3 == 1 { .Guess } else { .Attack }, from: here, to: replay.Point { x: 9000.0, z: 9000.0 } })
     }
     let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 700.0, 700.0), 0)
-    shots(f, 11.0, 700.0, mut c)
+    let close = Lens { eye: Eye { x: 4000.0, z: 4000.0, span: 4000.0 }, side: 700.0 }
+    shots(f, 11.0, close, mut c)
     assert c.len() > 180 && c.dropped() == 0
     let d = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 700.0, 700.0), 0)
-    shots(f, 12.0, 700.0, mut d)
+    shots(f, 12.0, close, mut d)
     assert d.len() == 0
 }
 
