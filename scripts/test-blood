@@ -1926,8 +1926,8 @@ class TestMissiles(Feed):
         report = self.call(self.FEED, moves=self.MOVES, more=shoot(6, 6.25, 2, (3100.5, 3600)) + shoot(20, 20.5, 2, (3200, 2500)) + shoot(30, 30.5, 3, (3200, 2500)))
         self.assertEqual([(p["slot"], p["champion"], p["team"]) for p in report["players"]], [(i, f"Hero{i}", 100 if i < 5 else 200) for i in range(10)])
         self.assertEqual((report["schemaVersion"], report["format"], report["timeline"], report["missiles"]), (1, 2, "ok", [
-            {"launchedMs": 6000, "endedMs": 6250, "slot": 2, "kind": "attack", "from": [3100, 3000], "to": [3100.5, 3600], "speed": None},
-            {"launchedMs": 20000, "endedMs": 20500, "slot": 2, "kind": "attack", "from": [3200, 3000], "to": [3200, 2500], "speed": None}]))
+            {"launchedMs": 6000, "endedMs": 6250, "slot": 2, "kind": "attack", "from": [3100, 3000], "to": [3100.5, 3600], "speed": None, "target": None},
+            {"launchedMs": 20000, "endedMs": 20500, "slot": 2, "kind": "attack", "from": [3200, 3000], "to": [3200, 2500], "speed": None, "target": None}]))
 
     def test_refusals(self):
         self.assertIn(b"Conflict stage=missile-launch", self.call(self.FEED, moves=self.MOVES, more=shoot(6, 6.25, 2, (3100, 3600), size=False)))
