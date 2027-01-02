@@ -115,7 +115,7 @@ A `null` means that the field does not apply, that no champion is named, or that
 
 ## 🎬 Match viewer
 
-![The match viewer 17:53 into a match. The map shows champions with health rings, minions, turrets and wards, lines where Teemo and Kindred aim a spell, and a cyan ring around Nilah, who is recalling. Beside it are both teams with their scores, the items of Yunara, and the list of kills and objectives, and below it the gold graph.](docs/images/match-viewer.png)
+![The match viewer 12:47 into a match, close up on a fight. Lux is rooted for 1.6 seconds while a missile of Kai'Sa flies in. Beside the map are both teams with their scores and tags such as Ghost and Ignited, the list of kills and objectives, and what killed Lux: health falling over seven seconds, and the damage of every spell, attack, item and rune of Kai'Sa, Ryze and Milio. Below is the gold graph.](docs/images/match-viewer.png)
 
 `rofl-viewer.exe` plays a 16.24 replay on a drawn map, without the game and without its art: champions with names, health and shields, minion waves, monsters, buildings and wards. Missiles fly to where they really ended, a line shows where other spells were aimed, and a ring fills up while a champion recalls. Beside the map are both teams with level, score, CS, and tags such as `Stunned`, `Baron` or `Ignited`, the items of the champion you click, a list of every kill and objective that you can click to jump there, and a graph of the gold lead.
 

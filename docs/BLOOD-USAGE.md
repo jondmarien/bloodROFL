@@ -497,7 +497,8 @@ health. A click on a champion there opens the full list with its items. The smal
   nothing tells them apart, the panel says `Unnamed` beside `Item` or `Rune`. `Unknown` is a number without a known name, about 2%
   of the damage between champions. A spell that a champion borrowed keeps the name that its owner gives it.
   [The study](research/16.24-effects.md) has the evidence.
-- Missiles are those of champions. They end where they hit something, where their range ends, or where
+- Missiles are those of champions. They speed up, slow down and follow their target as the file says. They end where
+  they hit something, where their range ends, or where
   anything else stopped them. A hollow one is a spell whose speed is not in the file, so it flies evenly to where
   it was aimed. [The study](research/16.24-missiles.md) has the evidence and the errors.
 - Tags show crowd control by its type and the big buffs. The time of a tag is from its start to its real end. The list
