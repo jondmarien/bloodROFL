@@ -4,16 +4,18 @@ Five packets carry them: one adds, one removes, two give a new end and one count
 stacks. Six short byte tables were found in a wider search outside this script and stand
 below as formulas. The other two have no short formula. They are learned here from one
 half of the replays and tested on the other, and then the other way round. The strongest
-test is that of the keyframes, which state every running buff again. Prints totals only,
-never player names. Needs Python 3.14+, no packages. Findings: docs/research/16.24-buffs.md
+test is that of the keyframes, which state every running buff again. With --exe the buffs of
+champions are compared with rofl.exe buffs. Prints totals only, never player names. Needs
+Python 3.14+, no packages. Findings: docs/research/16.24-buffs.md
 
-    python -I scripts/research/buffs_16_24.py DIR [DIR ...] --expect 10 [--names FILE ...]
+    python -I scripts/research/buffs_16_24.py DIR [DIR ...] --expect 10 [--names DIR] [--exe rofl.exe]
 """
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 import json
+from math import floor
 from pathlib import Path
 import struct
 import sys
@@ -208,7 +210,7 @@ def load(path):
         return None
     if version not in BUILDS:
         return None
-    game = dict(events=[], frames=[], dead=[], casts=[], uses=[], epic=[], read=Counter(), lost=Counter(),
+    game = dict(path=path, events=[], frames=[], dead=[], casts=[], uses=[], epic=[], read=Counter(), lost=Counter(),
                 skins=[p.get("SKIN", "") for p in json.loads(meta["statsJson"])])
     died = defaultdict(set)
     for rec in rofl.records(data, start, end):
@@ -467,11 +469,24 @@ def meaning(game, done, left, names, spells):
     return count, [(s, b.name, b.kind, b.start, end, b.stacks) for s, b, end in buffs]
 
 
+# The types whose meaning a readable name confirms, in the words of rofl.exe.
+WORDS = {2: "helps", 3: "hurts", 4: "spellShield", 5: "stun", 7: "silence", 8: "taunt", 11: "slow", 12: "root", 13: "damageOverTime", 14: "heal", 15: "haste",
+         18: "invulnerable", 20: "nearSight", 23: "charm", 24: "poison", 26: "blind", 29: "flee", 30: "knockUp", 31: "knockBack", 32: "disarm"}
+
+
+def listed(game, done, left):
+    """The buffs on champions in the form of rofl.exe buffs."""
+    ms, source = lambda t: None if t is None else floor(t * 1000 + 0.5), lambda b: b.caster + 0x40000000 - game["base"]
+    return [dict(startedMs=ms(b.start), endedMs=ms(end), slot=s, type=b.kind, kind=WORDS.get(b.kind), nameHash=f"0x{b.name:07x}",
+                 caster=source(b) if 0 <= source(b) < 10 else None) for s, b, end in done + [(s, b, None) for s, b in left]]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("dirs", type=Path, nargs="+")
     parser.add_argument("--expect", type=int, required=True)
     parser.add_argument("--names", type=Path, help="folder with championFull.json, summoner.json, runesReforged.json and item.json of Data Dragon")
+    parser.add_argument("--exe", type=Path)
     parser.add_argument("--research", type=Path, help="folder of the other studies, if this file is elsewhere")
     args = parser.parse_args()
     bad = []
@@ -514,6 +529,14 @@ def main():
                 print(f"  names that end in {ending}: {len(fit)}, of these with type {kind}: {sum(k == kind for k in fit.values())}")
             for key, n in sorted(sum((c for c, _ in found), Counter()).items(), key=str):
                 print("  " + ", ".join(f"{TYPES.get(k, k)} ({k})" if key[0] == "types" and k != "types" else str(k) for k in key) + f": {n:,}")
+    if args.exe:
+        got = [rofl.ask(args.exe, "buffs", g["path"]) for g in games]
+        want = [listed(g, done, left) for g, (_, done, left) in zip(games, played)]
+        # Those that start at the same moment can come in any order.
+        order = lambda b: (b["startedMs"], json.dumps(b))
+        print(f"\nbuffs on champions to compare: {sum(map(len, want)):,}, never removed: {sum(b['endedMs'] is None for w in want for b in w):,}")
+        check("rofl.exe buffs equal to these", sum(r["timeline"] == "ok" and sorted(r["buffs"], key=order) == sorted(w, key=order) for r, w in zip(got, want)), len(games))
+        check("  in the order of their start", sum(r["buffs"] == sorted(r["buffs"], key=lambda b: b["startedMs"]) for r in got), len(games))
     sys.exit(bool(bad))
 
 

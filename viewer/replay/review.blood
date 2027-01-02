@@ -50,18 +50,6 @@ pub struct Ledger {
     bag: Option<Vec<Satchel>> = .None
 }
 
-// A spell of a champion, from where it was cast to where it was aimed. `spell` is the game's
-// number: 0 to 3 are Q, W, E and R, 4 and 5 the summoner spells, 6 to 11 items, 12 the trinket.
-@derive(Copy)
-pub struct Aim {
-    time: f64
-    slot: u64
-    spell: u64
-    from: Point
-    to: Point
-    // It has a flight, which shows more than a line.
-    flown: bool = false
-}
 
 // What the shields of a champion hold from then on. `share` is that of its maximum health.
 @derive(Copy)

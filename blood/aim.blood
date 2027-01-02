@@ -43,6 +43,18 @@ priv const TARGET_BYTES: [u8; 256] = [
     0x13, 0x1d, 0xf3, 0x87, 0x97, 0x9b, 0xd6, 0x5f, 0xd4, 0x23, 0x4f, 0xa5, 0xa9, 0xa8, 0x25, 0x9d,
 ]
 
+// A spell of a champion, from where it was cast to where it was aimed. `spell` is the game's
+// number: 0 to 3 are Q, W, E and R, 4 and 5 the summoner spells, 6 to 11 items, 12 the trinket.
+@derive(Copy)
+pub struct Aim {
+    time: f64
+    slot: u64
+    spell: u64
+    from: Point
+    to: Point
+    // It has a flight, which shows more than a line.
+    flown: bool = false
+}
 priv fn cast_float(payload: [u8], at: u64, table: [u8]) -> f64 {
     let bits: u32 = 0
     for k in 0u64..4 { bits = (bits << 8) | table[payload[at + 3 - k].to_u64()].to_u32() }

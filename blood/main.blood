@@ -55,6 +55,8 @@ priv fn wants(name: str) -> Option<Events> {
         "pings" => Events { want_pings: true },
         "paths" => Events { want_legs: true, want_units: true, want_paths: true },
         "recalls" => Events { want_legs: true, want_channels: true },
+        "buffs" => Events { want_boons: true },
+        "missiles" => Events { want_legs: true, want_casts: true, want_missiles: true },
         _ => return .None,
     })
 }
@@ -76,6 +78,8 @@ priv fn timeline(name: str, s: Study) -> str fails { Fault } {
         "pings" => std.json.encode(pings(s)?),
         "paths" => std.json.encode(paths(s)?),
         "recalls" => std.json.encode(recalls(s)?),
+        "buffs" => std.json.encode(buffs(s)?),
+        "missiles" => std.json.encode(missiles(s)?),
         _ => fail problem(.Usage, "command"),
     }
 }

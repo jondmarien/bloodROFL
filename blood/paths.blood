@@ -25,6 +25,22 @@ pub struct Actor {
     dead: Vec<(f64, f64)> = []
 }
 
+// Where an actor is, or none if it is not on the map.
+pub fn Actor.at(a: Actor, time: f64) -> Option<Point> {
+    if time < a.born || time >= a.gone { return .None }
+    for d in a.dead { if time >= d.0 && time < d.1 { return .None } }
+    let low: u64 = 0
+    let high = a.steps.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if a.steps[mid].time <= time { low = mid + 1 } else { high = mid }
+    }
+    if low == 0 { return .None }
+    let s = a.steps[low - 1]
+    // Before its first step after a death a champion is still shown where it died.
+    for d in a.dead { if d.1 <= time && s.time < d.0 { return .None } }
+    .Some(along(s.points, s.speed * (time - s.time)))
+}
 priv fn barrack_team(barrack: u8) -> u64 {
     if barrack == 0x23 || barrack == 0xf3 || barrack == 0xd9 { 100 } else { 200 }
 }
