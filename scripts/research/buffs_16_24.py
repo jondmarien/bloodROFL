@@ -3,12 +3,13 @@
 Five packets carry them: one adds, one removes, two give a new end and one counts
 stacks. Six short byte tables were found in a wider search outside this script and stand
 below as formulas. The other two have no short formula. They are learned here from one
-half of the replays and tested on the other, and then the other way round. The strongest
-test is that of the keyframes, which state every running buff again. With --exe the buffs of
+half of the replays and tested on the other, and then the other way round. So are the
+buffs of dragons and grubs. The strongest test is that of the keyframes, which state
+every running buff again. With --exe the buffs of
 champions are compared with rofl.exe buffs. Prints totals only, never player names. Needs
 Python 3.14+, no packages. Findings: docs/research/16.24-buffs.md
 
-    python -I scripts/research/buffs_16_24.py DIR [DIR ...] --expect 10 [--names DIR] [--exe rofl.exe]
+    python -I scripts/research/buffs_16_24.py DIR [DIR ...] --expect 10 [--names DIR] [--labels FILE] [--exe rofl.exe]
 """
 import argparse
 from collections import Counter, defaultdict
@@ -17,6 +18,7 @@ from functools import partial
 import json
 from math import floor
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -159,6 +161,7 @@ def prolonged(raw):
     """(slot, seconds). The time since the start, if it is there, and the caster are not read."""
     flags, i, end = int.from_bytes(raw[:2], "little"), 2, len(raw)
     lasts, slot = flags >> 12 & 7, -(flags >> 3 & 7)
+    i += flags >> 6 & 7 in (0, 1, 4, 5)  # one more byte. Not understood
     if lasts in (0, 2, 4, 6):
         lasts, i = struct.unpack(">f", raw[i:i + 4].translate(SHARED))[0], i + 4
     else:
@@ -167,7 +170,7 @@ def prolonged(raw):
         slot, end = raw[-1], end - 1
     if flags >> 9 & 7:
         end -= 4
-    if not 1 <= end - i <= 4:
+    if not 1 <= end - i <= 4 or not 0 <= lasts < 1e6:
         raise Bad
     return slot, lasts
 
@@ -210,8 +213,11 @@ def load(path):
         return None
     if version not in BUILDS:
         return None
+    players = json.loads(meta["statsJson"])
     game = dict(path=path, events=[], frames=[], dead=[], casts=[], uses=[], epic=[], read=Counter(), lost=Counter(),
-                skins=[p.get("SKIN", "") for p in json.loads(meta["statsJson"])])
+                skins=[p.get("SKIN", "") for p in players],
+                items=[{int(p.get(f"ITEM{k}") or 0) for k in range(7)} for p in players],
+                runes=[{int(p.get(f"PERK{k}") or 0) for k in range(6)} for p in players])
     died = defaultdict(set)
     for rec in rofl.records(data, start, end):
         if rec.tag not in (1, 2):
@@ -264,13 +270,16 @@ def merge(game):
     return out + [(t, "keyframe", None, f) for t, f in frames]
 
 
+NUMBERS = {elf(str(i)): i for i in range(1000, 10000)}  # items are buffs too, and have their number as the name
+
+
 # --- what the packets add up to ---------------------------------------------------
 
 class Buff:
-    __slots__ = "name", "kind", "caster", "start", "until", "stacks", "how"
+    __slots__ = "name", "kind", "caster", "start", "until", "stacks", "how", "seed"
 
     def __init__(self, t, name, kind, caster, lasts):
-        self.name, self.kind, self.caster, self.start, self.stacks, self.how = name, kind, caster, t, 0, "as added"
+        self.name, self.kind, self.caster, self.start, self.stacks, self.how, self.seed = name, kind, caster, t, 0, "as added", False
         self.until = lasts if lasts is None or isinstance(lasts, bytes) else t + lasts
 
 
@@ -316,8 +325,9 @@ def seconds(raw, table):
 
 
 def play(game, tables):
-    """Follow every buff by the events alone. Yields what ended, and counts what fits."""
-    now, count, done = {}, Counter(), []
+    """Follow every buff by the first keyframe and the events. Yields what ended, and counts what fits."""
+    now, count, done, first = {}, Counter(), [], True
+    last = next((t for t, packet, _, _ in reversed(game["events"]) if packet == "keyframe"), None)
     champion = lambda unit: 0 <= unit - game["base"] < 10
 
     def close(unit, b, t):
@@ -348,6 +358,19 @@ def play(game, tables):
                 b.stacks = e[2]
         else:
             stated = {(u, r[0]): r for u, r in e}
+            if first:  # no event adds what runs from the start. Hidden buffs, of type -3, stay out
+                first = False
+                for k, r in stated.items():
+                    if r[2] >= 0 and k not in now:
+                        run = struct.unpack("<f", r[4].translate(ELAPSED))[0] if r[4] else 0
+                        now[k] = Buff(t, r[1], r[2], r[3], seconds(r[5], tables["duration"]) if isinstance(r[5], bytes) else r[5])
+                        now[k].start, now[k].how, now[k].seed = t - run, "from the first keyframe", True
+                        count["from the first keyframe", "champions" if champion(k[0]) else "other units"] += 1
+            if t == last:
+                for s in range(10):
+                    held = {NUMBERS[r[1]] for (u, _), r in stated.items() if u - game["base"] == s and r[2] < 0 and r[1] in NUMBERS}
+                    count["hidden buffs named by a number, in the last keyframe", "an item that the scoreboard has too"] += len(held & game["items"][s])
+                    count["hidden buffs named by a number, in the last keyframe", "all"] += len(held)
             for k, b in now.items():
                 if champion(k[0]):
                     r = stated.get(k)
@@ -378,12 +401,12 @@ def play(game, tables):
 
 # The order of BuffType in the source of LeagueSandbox, a public server for an old version,
 # with one more type at 9, which moves the rest up by one. Their 18, sleep, is now 19 and
-# slows attacks here. Type 33 is not in that list.
+# slows attacks here. Type 33 is not in that list. Its one name is Grounded.
 TYPES = {0: "internal", 2: "helps", 3: "hurts", 4: "spell shield", 5: "stun", 6: "invisible", 7: "silence", 8: "taunt", 10: "polymorph", 11: "slow",
          12: "root", 13: "damage", 14: "heal", 15: "haste", 16: "spell immunity", 18: "invulnerable", 19: "attack speed slow", 20: "near sight", 23: "charm",
-         24: "poison", 25: "suppression", 26: "blind", 27: "counter", 28: "shred", 29: "flee", 30: "knock up", 31: "knock back", 32: "disarm", 33: "not known"}
-CONTROL = 5, 7, 8, 10, 11, 12, 20, 23, 25, 26, 29, 30, 31, 32
-ENDINGS = {"stun": 5, "silence": 7, "taunt": 8, "slow": 11, "snare": 12, "root": 12, "haste": 15, "charm": 23, "flee": 29, "knockup": 30, "disarm": 32}
+         24: "poison", 25: "suppression", 26: "blind", 27: "counter", 28: "shred", 29: "flee", 30: "knock up", 31: "knock back", 32: "disarm", 33: "grounded"}
+CONTROL = 5, 7, 8, 10, 11, 12, 20, 23, 25, 26, 29, 30, 31, 32, 33
+ENDINGS = {"stun": 5, "silence": 7, "taunt": 8, "slow": 11, "snare": 12, "root": 12, "haste": 15, "charm": 23, "flee": 29, "knockup": 30, "knockback": 31, "disarm": 32}
 SUFFIXES = """Buff Debuff Slow Stun Root Snare Charm Fear Silence Shield Mark Passive Tracker Counter Stack Stacks Haste MS MoveSpeed Speed AS AttackSpeed
     Knockup Missile Target Self Ally Enemy Cooldown CD Lockout Active Timer Ready Empowered Attack Recast Dash Cast Burn DoT Aura Heal Manager Taunt Pull Armor
     Damage Execute Stealth Invisible Invulnerable Channel Charge Charges Ammo Sleep Drowsy Bleed Reveal Immunity Enrage Wounds""".split()
@@ -391,6 +414,47 @@ GENERAL = """recall superrecall SRHomeguardSpeed ExaltedWithBaronNashor baronDeb
     CrestoftheAncientGolem SRX_DragonSoulBuffInfernal SRX_DragonSoulBuffInfernal_Cooldown PlantHealthSlow GrievousWound Stun Slow Silence Flee Taunt Disarm
     SummonerExhaustSlow SummonerExhaustDebuff SummonerHealCheck ItemSmiteSlow ItemCrystalFlask ItemCrystalFlaskCharge sheen itemstatikshankcharge
     zhonyasringshield willrevive bansheesveil kindredrnodeathbuff itemmagicshankcharge""".split()
+
+# Found outside this script, by guesses and by a search of words that looked only at the buffs of one champion, rune or item.
+# They were picked because they fit, so how many there are proves nothing. The tests below do.
+FOUND = """AkaliPWeapon AkaliEEndVFX AkaliQSpellPassive AkaliWStealthTracker AkshanPassiveMovementSpeed AkshanWHuntMark AkshanWHuntPassive AnniePassivePrimed AnnieRPen
+    AhriWSpeedBuff BrandPassiveSound BraumMark BraumMarkCounter BraumStunDebuff BraumMarkStunReduction BraumEShieldBuff CaitlynPassiveCount CaitlynWSight EkkoStacks
+    EkkoSlow EkkoStunMarker GarenEShred GnarWProc GnarTransform GnarStun GnarRKnockback GangplankRUpgrade1 GangplankRUpgrade3 GangplankRUpgradeTracker
+    GangplankESpellPassive GravesBasicAttackAmmo1 GravesBasicAttackAmmo2 JhinPassiveReload JhinRSight JhinPassiveAttackBuff JhinETrapSlow JaxRPassiveAttack KSanteWKnockback
+    KSanteRTransform KSanteWSpellPassive KSanteRCastRoot KSanteRSpellPassive KaisaPassiveMarker KarmaQMissileSlow KaynAssReady KaynPassiveAssMarker KaynREnemyMark
+    KaynRSpellPassive KindredHitTracker KindredQASBuff KindredQSpellPassive KindredWSpellPassive KindredESpellPassive KindredRSpellPassive KledDismountDash KledESpeedBuff
+    KledRShieldCounter KledRChargeShield LeblancQDetonate LeblancRQDetonate LockeEAttackReady LockeRSpellPassive LuluWTwo LuluEVision MaokaiQKnockback MelPassiveBonusAttack
+    MorganaPassiveHealVFX NaafiriRUntargetable NaafiriRVision NasusEArmorReduction NilahInCombat NilahWAllyBuff NilahQSpellPassive NocturneParanoiaTargeting
+    NocturneDuskbringerTrail NocturneParanoiaParticle NocturneParanoiaVO NocturneQSpellPassive NocturneWSpellPassive NocturneESpellPassive NunuPBloodBoil NunuEStackMarker
+    OrnnRRecastManager PantheonRArmorPen PoppyWZone PoppyEStunVO QuinnESecond QuinnWVision QuinnQSightReduction RenektonRageReady RengarRVision RengarRShred RengarQASBuff
+    RengarPassiveEmpoweredMS RivenKnockback SeraphineW2Warning ShacoBoxSnare ShacoBoxSlow ShenRTargetTracker ShenRChannelManager SionPassiveDelay SionPassiveZombie
+    SionWShieldStacks SionWSoundExplosion SionWSoundShield SionEArmorShred SionWSoundPassive SionWSoundHit SionPassiveSoundEnd SorakaQRegen TaliyahWMoveBuff
+    TaliyahOutOfCombat TaricRIndicator TaricPassiveAttackParticle TaricWAllyBuff TaricWSelfBuff TeemoWPassiveBuff TeemoPAttackSpeedBuff TeemoPStealthBuff
+    TeemoWPassiveCooldown UdyrQActivation UdyrWActivation UdyrEActivation UdyrRActivation UdyrQ2Activation UdyrE2Activation UdyrR2Activation UdyrPAttackReady
+    UdyrPRecastReady UdyrQRecastReady UdyrWRecastReady UdyrERecastReady UdyrRRecastReady UdyrEStunCheck UrgotEToss UrgotRSuppress UrgotRSpellPassive UrgotWOnHitManager
+    VarusPassiveBuffDisplay VayneHunt VayneTumbleBonus VayneSilveredDebuff ViegoEMist ViegoPassiveCasting ViegoPassiveTransform ViktorQReturn ViktorRGuide
+    ViktorPassiveCount ViktorWDebuffSlow ViktorRKillTracker VolibearPStackTracker XinZhaoRKnockback YasuoQ1 YasuoAnimationManager YasuoRArmorPen YoneRKnockback
+    YorickEFrenzy YunaraCombatTracker ZaahenPassiveRevive ZaahenQ2ReadyVFX ZaahenRSpellPassive 3084ProcTracker 6653StackCounter 3147StackCounter 4633StackCounter
+    6333BleedCounter 3078TrinityForce ItemDoransShieldPassive 3071BlackCleaverShred 3118VisualDebuff 8020VisualDebuff 4646DamageBuff 3147EnrageBuff 4633EnrageBuff LichBane
+    4628Marker ItemLostChapter 6665ResistBuff 2065ActiveMovespeed 3302_Buff 3302DarkBuff 2523_Buff 2517_Buff HextechGunbladeDebuff 2524_AuraBuff 3050_StormBuff
+    3050_EnemyBuff 3876CooldownDisplay 3073_Speed ItemSmiteCounter SummonerTeleportHaste BaronTarget NearSight Burning ItemImmolateDebuff CardmasterSlow Grounded
+    SRX_DragonBuffInfernal SRX_DragonBuffMountain SRX_DragonBuffOcean SRX_DragonBuffChemtech SRX_DragonBuffHextech SRX_DragonSoulBuffMountain SeraphinePassiveEchoStage2
+    CaitlynPassiveDriver LuxIlluminatingFraulein LuxLightBindingMis JhinESpottedDebuff NocturneUmbraBlades NocturneParanoiaTargetOrder ShenQBuffStrong ShenQBuffWeak
+    RivenTriCleaveSoundOne RivenTriCleaveSoundTwo RivenTriCleaveSoundThree RivenPassiveAABoost RivenWindslashReady KindredWCloneBuffVisible KindredLegendPassive
+    KarthusFallenOneCastSound KarthusDeathDefied KarthusDeathDefiedBuff PickACard_tracker BlueCardPreattack RedCardPreattack GoldCardPreattack CardMasterStackParticle
+    CardMasterStackHolder Destiny_marker YasuoDashScalar YasuoQ3Mis VayneTumbleFade VelkozResearchStack LeonaSunlight YoneEDeathMark LuluFaerieBurn LuluFaerieShield
+    ManaBarrier ManaBarrierIcon ManaBarrierCooldown RocketGrab2 VarusQLaunch VarusQLaunchSound GnarFuryHigh GnarTransformSoon GnarTransformTired GravesSmokeGrenadeBoom
+    GravesEGrit ZyraEHold TrinketSweeperLvl3 PlantSatchelKnockback ElixirOfSorcery ElixirOfWrath ElixirOfIron GlobalWallPush SionRSoundExplosion MelPassiveOverwhelm
+    RenektonSliceAndDiceDelay RenektonPredator VarusRSecondary KarmaQMissileMantraSlow OrnnVulnerableDebuff GangplankPassiveAttackDot BrandAblaze BrandAblazeDetonateMarker
+    RuptureLaunch KaynRHost EkkoQMis NocturneParanoiaTargetOrderVO VarusPassiveBuffDisplayMinion BraumEMSBoost YorickPassiveDeathReady YorickPassiveDeathCounter
+    RengarRSecondaryTarget PoppyEPushEnemy KarthusWallOfPainExtra KarthusFallenOneDamageSound AkaliEUI AkaliEMis GnarRKnockbackCC KarthusDeathDefiedRTimer
+    KSanteRKnockbackWall LeonaSolarBarrier2 ViegoWMis LuluRBoom DestinySpellPassive GravesSmokeGrenadeBoomSlow ZaahenPassiveReviveReady ZaahenPassiveReviveCooldown
+    AkshanWWallPassive NamiPassiveDebuffUlt 3084TargetCooldownBuff SmiteDamageTracker SmiteDamageTrackerStalker SmiteDamageTrackerAvatar EkkoRInvuln TaliyahEMineSlow
+    TaliyahEMineStun YorickRSpellPassive LuxIlluminationPassive LeonaSunlightPassive Carnivore KSanteQSpellPassive KSanteESpellPassive YasuoRSpellPassive""".split()
+RUNES = """Resolve/GraspOfTheUndying/GraspOfTheUndyingONH Precision/PresenceOfMind/PresenceOfMind_Lockout Resolve/SecondWind/SecondWindHealBuff
+    Precision/PressTheAttack/PressTheAttackSelfBuff Inspiration/FirstStrike/FirstStrikeAvailable Resolve/VeteranAftershock/VeteranAftershockDelay
+    Resolve/VeteranAftershock/VeteranAftershockCooldownBuff Sorcery/ArcaneComet/ArcaneCometSnipe Sorcery/ArcaneComet/ArcaneCometRechargeSnipe
+    Domination/TasteOfBlood/TasteOfBloodTemp""".split()
 
 
 def vocabulary(folder):
@@ -409,11 +473,88 @@ def vocabulary(folder):
     out, tried = {}, Counter()
     for source, names in (("general", GENERAL), ("spell", spells), ("summoner", [v["id"] for v in data("summoner.json")["data"].values()]), ("other spell", extra),
                           ("suffix", (w + s for w in sorted(set(words) | set(spells) | set(extra)) for s in [""] + SUFFIXES)),
-                          ("rune", (w + s + ".lua" for w in runes for s in [""] + SUFFIXES)), ("item", (w + s for w in items for s in [""] + SUFFIXES))):
+                          ("rune", (w + s + ".lua" for w in runes for s in [""] + SUFFIXES)), ("item", (w + s for w in items for s in [""] + SUFFIXES)),
+                          ("found", FOUND + [f"ASSETS/Perks/Styles/{r}.lua" for r in RUNES])):
         for name in names:
             tried[source] += 1
             out.setdefault(elf(name), (name, source))
     return out, tried, spells
+
+
+# --- dragons, grubs, the herald and the quests of the lanes -----------------------
+
+EYE, RIDE, WARM = 0x5394ab2, 0xf4a5fe4, 0x51f3d1c  # the Eye of the Herald, riding the Herald, an empowered recall
+QUESTS = {"top": (0x5ae24f4, 0x63d3e74), "jungle": (0x2a1eee4, 0xa9c4ee4), "mid": (0x9ae0264, 0x454fe74), "bot": (0x9ae1af4, 0x5ddfe74), "support": (0xf9e0ca4, 0x4b89b74)}
+SMITE = [elf("SmiteDamageTracker" + s) for s in ("", "Stalker", "Avatar")]
+PLAYERS = {"Fire": "Infernal", "Earth": "Mountain", "Water": "Ocean", "Hextech": "Hextech", "Chemtech": "Chemtech", "Air": "Cloud"}
+
+
+def moments(game):
+    """[(what, champions it should reach, {hash: champions that got it then})] and [(hash, champion, stacks then, how many it should be)]."""
+    out, stacks, base, taken_, all_ = [], [], game["base"], Counter(), 0
+    added_, counts = defaultdict(list), defaultdict(dict)
+    for t, packet, unit, e in game["events"]:
+        if packet in (ADD, COUNT) and 0 <= unit - base < 10:
+            if packet == ADD:
+                added_[taken.ms(t)].append((unit - base, e[1]))
+            else:
+                counts[taken.ms(t)][unit - base, e[1]] = e[2]
+    dragons = [(t, n.rsplit("_", 1)[1].capitalize(), own) for t, n, own in sorted(game["epic"]) if n and n.lower().startswith("sru_dragon") and "elder" not in n.lower()]
+    for t, n, own in sorted(game["epic"]):
+        n = (n or "").lower()
+        kind = n.rsplit("_", 1)[1].capitalize() if n.startswith("sru_dragon") and "elder" not in n else "grub" if n == "sru_horde" else None
+        if not kind:
+            continue
+        team, near = set(range(5 * own, 5 * own + 5)), defaultdict(set)
+        for ms in range(taken.ms(t) - 60, taken.ms(t) + 61):
+            for s, h in added_.get(ms, ()):
+                near[h].add(s)
+        taken_[own, kind] += 1
+        nth = taken_[own, kind]
+        if nth == 1:
+            out.append((f"first {kind}", team, near))
+        if kind == "grub" and nth == 3:
+            out.append(("third grub", team, near))
+        for ms in range(taken.ms(t) - 60, taken.ms(t) + 61):
+            stacks += [(h, kind, v, nth) for (s, h), v in counts.get(ms, {}).items() if s in team]
+        if kind != "grub":
+            all_ += 1
+            if all_ == 2 and len(dragons) > 2:
+                out.append((f"second dragon of a game, before {dragons[2][1]}", set(range(10)), near))
+            if sum(n for (o, k), n in taken_.items() if o == own and k != "grub") == 4:
+                out.append((f"soul {kind}", team, near))
+    return out, stacks
+
+
+def believed(seen):
+    """The name that reached just the right champions most often, by what happened."""
+    votes_ = defaultdict(Counter)
+    for what, who, near in seen:
+        votes_[what].update(h for h, got in near.items() if got == who)
+    return {what: c.most_common(1)[0][0] for what, c in votes_.items() if c}
+
+
+def epics(pool, games):
+    """Learn the buffs of dragons and grubs from one half of the replays and test them on the other."""
+    found = list(pool.map(moments, games))
+    halves = [believed([m for g in found[k::2] for m in g[0]]) for k in (1, 0)]
+    count = Counter()
+    for n, (seen, stacks) in enumerate(found):
+        known = halves[n % 2]
+        for what, who, near in seen:
+            if what in known:
+                count[what, "reached just the right champions"] += near.get(known[what]) == who
+            count[what, "tested" if what in known else "only in one half, not tested"] += 1
+        for h, kind, v, nth in stacks:
+            if h == known.get(f"first {kind}"):
+                count["stacks of " + kind, "as many as were taken" if v == nth else "another number"] += 1
+    print("\nBuffs of dragons and grubs, learned from the other half of the replays:")
+    for what in sorted({w for h in halves for w in h}):
+        a, b = (h.get(what) for h in halves)
+        name = {"first": "SRX_DragonBuff", "soul": "SRX_DragonSoulBuff"}.get(what.split()[0], "") + PLAYERS.get(what.split()[-1], "")
+        print(f"  {what}: {' and '.join(f'{h:07x}' for h in sorted({a, b} - {None}))}" + (f", {name} is {elf(name):07x}" if name.startswith("SRX_Dragon") else ""))
+    for key, n in sorted(count.items(), key=str):
+        print("  " + ", ".join(key) + f": {n}")
 
 
 def meaning(game, done, left, names, spells):
@@ -466,7 +607,38 @@ def meaning(game, done, left, names, spells):
     for name in ("BlessingoftheLizardElder", "CrestoftheAncientGolem"):
         for s, b, _ in called(name):
             count[name, "in the millisecond of a kill by this champion", s in game["died"].get(taken.ms(b.start), ())] += 1
-    return count, [(s, b.name, b.kind, b.start, end, b.stacks) for s, b, end in buffs]
+    for role, (runs, finished) in QUESTS.items():
+        ends = {(s, taken.ms(end)) for s, b, end in by[runs] if end}
+        count["quests", "running"] += len(by[runs])
+        count["quests", "done in the millisecond in which the running one ends"] += sum((s, taken.ms(b.start)) in ends for s, b, _ in by[finished])
+        count["quests", "done"] += len(by[finished])
+    for s, b, _ in by[RIDE]:
+        count["Herald", "ridden at most 30 s after an Eye of the own team was used"] += any(own(r) == own(s) and end and 0 <= b.start - end < 30 for r, _, end in by[EYE])
+        count["Herald", "ridden"] += 1
+    for s, b, _ in by[EYE]:
+        count["Herald", "Eyes picked up within 3 s of a Herald of the own team"] += any(n == "SRU_RiftHerald" and own(s) == team and 0 < b.start - t < 3 for t, n, team in game["epic"])
+        count["Herald", "Eyes picked up"] += 1
+    homeguard = {(s, taken.ms(b.start)) for s, b, _ in by[elf("SRHomeguardSpeed")]}
+    for s, b, end in by[WARM]:
+        count["Herald", "empowered recalls that end as the homeguard starts"] += bool(end) and (s, taken.ms(end)) in homeguard
+        count["Herald", "empowered recalls"] += 1
+    for h, damage in zip(SMITE, (600, 1000, 1400)):
+        count["Smite", f"stacks are {damage}"] += sum(b.stacks == damage for _, b, _ in by[h])
+        count["Smite", "junglers and levels"] += len(by[h])
+    keys = defaultdict(Counter)
+    for s, b, _ in buffs:
+        source = b.caster + 0x40000000 - base
+        if 0 <= source < 10 and b.name in names:
+            keys[b.name]["all"] += 1
+            keys[b.name].update({k for t, k in casts[source] if k in (0, 1, 2, 3) and -.05 < b.start - t < 1})
+    return count, [(s, b.name, b.kind, b.start, end, b.stacks) for s, b, end in buffs], dict(keys)
+
+
+def key_in(name, champions):
+    """0 to 3 for the key that a name like KaisaEStealth has behind the champion, or None."""
+    for c in champions:
+        if name.lower().startswith(c.lower()) and (m := re.match("([QWER])(?![a-z])", name[len(c):])):
+            return "QWER".index(m[1])
 
 
 # The types whose meaning a readable name confirms, in the words of rofl.exe.
@@ -475,10 +647,10 @@ WORDS = {2: "helps", 3: "hurts", 4: "spellShield", 5: "stun", 7: "silence", 8: "
 
 
 def listed(game, done, left):
-    """The buffs on champions in the form of rofl.exe buffs."""
+    """The buffs on champions in the form of rofl.exe buffs, which lists only those that an event adds."""
     ms, source = lambda t: None if t is None else floor(t * 1000 + 0.5), lambda b: b.caster + 0x40000000 - game["base"]
     return [dict(startedMs=ms(b.start), endedMs=ms(end), slot=s, type=b.kind, kind=WORDS.get(b.kind), nameHash=f"0x{b.name:07x}",
-                 caster=source(b) if 0 <= source(b) < 10 else None) for s, b, end in done + [(s, b, None) for s, b in left]]
+                 caster=source(b) if 0 <= source(b) < 10 else None) for s, b, end in done + [(s, b, None) for s, b in left] if not b.seed]
 
 
 def main():
@@ -487,6 +659,7 @@ def main():
     parser.add_argument("--expect", type=int, required=True)
     parser.add_argument("--names", type=Path, help="folder with championFull.json, summoner.json, runesReforged.json and item.json of Data Dragon")
     parser.add_argument("--exe", type=Path)
+    parser.add_argument("--labels", type=Path, help="labels.json to test, needs --names")
     parser.add_argument("--research", type=Path, help="folder of the other studies, if this file is elsewhere")
     args = parser.parse_args()
     bad = []
@@ -515,19 +688,38 @@ def main():
         print("\nEach replay with the tables of the other half:")
         for key, n in sorted(sum((c for c, _, _ in played), Counter()).items(), key=str):
             print("  " + ", ".join(map(str, key if isinstance(key, tuple) else (key,))) + f": {n:,}")
+        epics(pool, games)
         if args.names:
             names, tried, spells = vocabulary(args.names)
             found = list(pool.map(meaning, games, [d for _, d, _ in played], [l for _, _, l in played], [names] * len(games), [spells] * len(games)))
-            rows = [r for _, rs in found for r in rs]
+            rows = [r for _, rs, _ in found for r in rs]
             different = Counter(r[1] for r in rows)
             print(f"\n{len(rows):,} buffs on champions with {len(different):,} names, {sum(n in names for n in different):,} of them readable")
             for source, n in tried.items():
                 hits = [h for h in different if names.get(h, ("", ""))[1] == source]
                 print(f"  {source}: {n:,} names tried, {len(hits)} found, {len(different) * n / 2 ** 28:.1f} expected by chance")
+            champions = sorted(set(spells.values()), key=len, reverse=True)
+            keys = defaultdict(Counter)
+            for _, _, k in found:
+                for h, c in k.items():
+                    keys[h] += c
+            fit = defaultdict(Counter)
+            for h, c in keys.items():
+                key, n = key_in(names[h][0], champions), c.pop("all")
+                if key is not None and n >= 3 and c and 2 * max(c.values()) >= n:
+                    fit["found" if names[h][1] == "found" else "other"][c[key] == max(c.values())] += 1
+            for source, c in fit.items():
+                print(f"  {source} names with a key that come within 1 s of one key at least every second time: {sum(c.values())}, and it is the key in the name: {c[True]}")
+            if args.labels:
+                labels = json.loads(args.labels.read_text("utf-8"))
+                check("labels whose script name gives the hash", sum(elf(l["script"]) == int(l["hash"], 16) for l in labels if l["script"]), sum(bool(l["script"]) for l in labels))
+                check("labels with the count of these replays", sum(different[int(l["hash"], 16)] == l["count"] for l in labels), len(labels))
+                check("labels, each hash once", len({l["hash"] for l in labels}), len(labels))
+                print(f"  buffs on champions that have a label: {sum(different[int(l['hash'], 16)] for l in labels):,} of {len(rows):,}")
             for ending, kind in ENDINGS.items():
                 fit = {n: k for _, n, k, *_ in rows if n in names and names[n][0].lower().removesuffix(".lua").endswith(ending)}
                 print(f"  names that end in {ending}: {len(fit)}, of these with type {kind}: {sum(k == kind for k in fit.values())}")
-            for key, n in sorted(sum((c for c, _ in found), Counter()).items(), key=str):
+            for key, n in sorted(sum((c for c, _, _ in found), Counter()).items(), key=str):
                 print("  " + ", ".join(f"{TYPES.get(k, k)} ({k})" if key[0] == "types" and k != "types" else str(k) for k in key) + f": {n:,}")
     if args.exe:
         got = [rofl.ask(args.exe, "buffs", g["path"]) for g in games]

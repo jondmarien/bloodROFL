@@ -1,7 +1,7 @@
 namespace replay
 
 // What is on a champion that matters in a review: crowd control, the big buffs and a few spells.
-// Most buffs have no readable name, and those are not shown.
+// `worn` has the rest.
 
 // `what` is a place in EFFECTS. `by` is the champion that caused it.
 @derive(Copy)
@@ -64,6 +64,7 @@ priv fn effects(boons: Vec<Boon>, base: u32) -> Vec<Vec<Effect>> {
     // The place of a running buff by champion and slot.
     let running: Map<u32, u64> = Map.new()
     for b in boons {
+        if b.count is .Some(_) { continue }
         let .Some(slot) = champion_slot(b.unit, base) else { continue }
         let key = slot.to_u32() * 1024 + b.slot
         if running.lookup(key) is .Some(i) {

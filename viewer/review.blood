@@ -149,7 +149,7 @@ fn details(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
     let quiet = small(mut v, gray())
     let plain = small(mut v, pale())
     let .Some(i) = picked else {
-        v.text("hint", "Click a champion to see its items", quiet)
+        v.text("hint", "Click a champion to see its items and buffs", quiet)
         return
     }
     if i >= f.ledgers.len() { return }
@@ -160,17 +160,43 @@ fn details(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
         v.text("unknown", "The items of this champion are not known", quiet)
         return
     }
-    let shown: u64 = 0
+    let names: Vec<str> = []
     for item in bag {
         if item == .Some(0) { continue }
-        let name = if item is .Some(id) { item_name(id) ?? "Item $id" } else { "Unknown item" }
-        v.item_styled(shown, name, plain)
-        shown += 1
+        names.push(if item is .Some(id) { item_name(id) ?? "Item $id" } else { "Unknown item" })
     }
-    if shown == 0 { v.text("none", "No items yet", quiet) }
+    if names.is_empty() { v.text("none", "No items yet", quiet) }
+    // Two beside each other, which leaves room for the buffs.
+    for k in 0..(names.len() + 1) / 2 {
+        v.row_at("items", k, ui.Box { gap: 6.0 }) { mut v =>
+            v.text_box("one", brief(names[2 * k]), .Fill, .Hug, plain)
+            v.text_box("two", if 2 * k + 1 < names.len() { brief(names[2 * k + 1]) } else { "" }, .Fill, .Hug, plain)
+        }
+    }
 }
 
 // The first event to show. The list keeps the present in its lower part.
+// What is on it. A buff that stays has no time beside it.
+fn buffs(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
+    let .Some(i) = picked else { return }
+    if i >= f.worn.len() { return }
+    let on = replay.wearing(f.worn[i], at)
+    if on.is_empty() { return }
+    let quiet = small(mut v, gray())
+    let plain = small(mut v, pale())
+    v.rect("gap", ui.Box { h: .Fixed(6.0) })
+    v.text("title", "On ${f.actors[i].name} now", quiet)
+    for k in 0..on.len() {
+        let b = on[k]
+        let l = replay.LABELS[b.what]
+        v.row_at("buff", k, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.text_box("name", cut(l.text, 32), .Fill, .Hug, if l.rank == 6 { quiet } else { plain })
+            if b.stacks > 1 { v.text("stacks", "x${b.stacks}", plain) }
+            if b.until - at < 600.0 { v.text("left", "${(b.until - at).to_u64() + 1} s", quiet) }
+        }
+    }
+}
+
 fn first_event(count: u64, past: u64, rows: u64, held: Option<f64>) -> u64 {
     if count <= rows { return 0 }
     let ahead = rows * 2 / 3

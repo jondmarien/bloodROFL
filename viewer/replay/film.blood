@@ -45,6 +45,8 @@ pub struct Film {
     flights: Vec<Flight> = []
     // Crowd control and buffs by slot, by time.
     effects: Vec<Vec<Effect>> = []
+    // Everything with a label that is on a champion, the same way.
+    worn: Vec<Vec<Worn>> = []
     // Every hit on a champion, by time.
     hits: Vec<Harm> = []
     // What the hits point to.
@@ -207,7 +209,8 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
     let lead = lead_of(books)
     Film {
         version: s.version.clone(), seconds: end, actors: move cast, health: move vigor, shields: move shields,
-        aims: move aimed, flights: move shots, effects: if s.events.boons.is_empty() { [] } else { effects(s.events.boons, base) }, hits: move hits, causes: move causes, buildings: if without(refused, "objectives") && s.events.notes.is_empty() { [] } else { buildings(s.events.notes) }, wards: move stakes, events: events(kills, taken.objectives ?? []),
+        aims: move aimed, flights: move shots, effects: if s.events.boons.is_empty() { [] } else { effects(s.events.boons, base) },
+        worn: if s.events.boons.is_empty() { [] } else { worn(s.events.boons, base) }, hits: move hits, causes: move causes, buildings: if without(refused, "objectives") && s.events.notes.is_empty() { [] } else { buildings(s.events.notes) }, wards: move stakes, events: events(kills, taken.objectives ?? []),
         ledgers: move books, lead: move lead, recalls: move channels, refused: move refused,
     }
 }
@@ -230,7 +233,10 @@ priv fn ask(mut e: Events, part: str) {
         "recalls" => e.want_channels = true,
         "damage" => e.want_hits = true,
         "missiles" => e.want_missiles = true,
-        "buffs" => e.want_boons = true,
+        "buffs" => {
+            e.want_boons = true
+            e.want_stacks = true
+        }
         _ => e.want_casts = true,
     }
 }

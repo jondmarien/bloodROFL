@@ -62,7 +62,10 @@ fn draw(s: Show, mut v: ui.View<Msg>) {
                 }
                 v.scroll("side", ui.Box { w: .Fixed(ROSTER), h: .Fixed(side) }) { mut v =>
                     v.col("players", ui.Box { gap: 3.0 }) { mut v => roster(f, s.picked, s.at, mut v) }
-                    v.col("details", ui.Box { gap: 2.0, pad: ui.Insets { left: 6.0, top: 12.0, right: 6.0, bottom: 0.0 } }) { mut v => details(f, s.picked, s.at, mut v) }
+                    v.col("details", ui.Box { gap: 2.0, pad: ui.Insets { left: 6.0, top: 12.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+                                details(f, s.picked, s.at, mut v)
+                                buffs(f, s.picked, s.at, mut v)
+                            }
                 }
                 if fit.events {
                     v.col("record", ui.Box { w: .Fixed(EVENTS), h: .Fixed(side), gap: FIGHT_GAP }) { mut v =>

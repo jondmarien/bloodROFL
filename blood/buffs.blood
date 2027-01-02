@@ -1,6 +1,6 @@
 namespace replay
 
-// Buffs on 16.24: packet 311 adds one and 1127 removes it. How the fields and the tables were
+// Buffs on 16.24: packet 311 adds one, 1127 removes it and 1259 counts its stacks. How the fields and the tables were
 // found and tested: docs/research/16.24-buffs.md
 // Never extend this to another build without the same evidence.
 
@@ -19,6 +19,8 @@ priv struct Boon {
     added: bool
     kind: u8 = 0
     caster: u32 = 0
+    // Only if neither: the number of stacks from now on.
+    count: Option<u32> = .None
 }
 
 @overflow(wrap)
@@ -29,6 +31,9 @@ priv fn plain_caster(b: u8) -> u8 { rolled(swapped(b ^ 0x78) - 0x63, 2) - 0xef }
 
 @overflow(wrap)
 priv fn plain_removed_name(b: u8) -> u8 { rolled(b ^ 0xff, 3) - 0x17 }
+
+@overflow(wrap)
+priv fn plain_counted_name(b: u8) -> u8 { rolled(rolled(swapped(b ^ 0xb8), 4) - 0x38, 4) ^ 0x85 }
 
 @overflow(wrap)
 priv fn plain_kind(b: u8) -> u8 { 0xe8 - rolled(b, 3) }
@@ -107,9 +112,37 @@ priv fn read_end_of_boon(payload: [u8], time: f64, unit: u32) -> Option<Boon> {
     .Some(Boon { time, unit, slot: 256 + selector.to_u32(), name, added: false })
 }
 
+// The stacks, the slot and the name. Small numbers stand in the selectors.
+priv fn read_count(payload: [u8], time: f64, unit: u32) -> Option<Boon> {
+    if payload.len() < 3 { return .None }
+    let flags = payload[0].to_u64() | (payload[1].to_u64() << 8)
+    let at: u64 = 2
+    let told = (flags >> 7) & 7
+    let count: u32 = if told == 2 { 1 } else if told == 6 { 2 } else { 0 }
+    if told != 2 && told != 6 && told != 3 {
+        let .Some((n, next)) = grouped_number(payload, at, plain_kind) else { return .None }
+        count = n
+        at = next
+    }
+    let selector = (flags >> 4) & 7
+    let slot = 256 + selector.to_u32()
+    if slot_stored(selector) {
+        if at >= payload.len() { return .None }
+        slot = payload[at].to_u32()
+        at += 1
+    }
+    let .Some((name, end)) = grouped_number(payload, at, plain_counted_name) else { return .None }
+    if end != payload.len() { return .None }
+    .Some(Boon { time, unit, slot, name, added: false, count: .Some(count) })
+}
+
 // Every block of ten replays reads to its last byte, so one that does not means another layout.
 priv fn keep_boon(mut boons: Vec<Boon>, packet: u16, unit: u32, payload: [u8], time: f64, at: u64) fails { Fault } {
-    let found = if packet == 311 { read_boon(payload, time, unit) } else { read_end_of_boon(payload, time, unit) }
+    let found = match packet {
+        311 => read_boon(payload, time, unit),
+        1259 => read_count(payload, time, unit),
+        _ => read_end_of_boon(payload, time, unit),
+    }
     let .Some(b) = found else { fail at_byte(.Unsupported, "buff", at) }
     if boons.len() >= MAX_BOONS { fail problem(.Limit, "buffs") }
     boons.push(b)

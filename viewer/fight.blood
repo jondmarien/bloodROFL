@@ -126,7 +126,9 @@ fn share_text(x: f64, all: f64) -> str {
     if percent > 0.0 && percent < 0.5 { "<1%" } else { "${whole(percent)}%" }
 }
 
-fn brief(text: str) -> str { if text.len() > 19 { "${text[..text.floor_char_boundary(18)]}…" } else { text.clone() } }
+fn brief(text: str) -> str { cut(text, 19) }
+
+fn cut(text: str, most: u64) -> str { if text.len() > most { "${text[..text.floor_char_boundary(most - 1)]}…" } else { text.clone() } }
 
 fn origin_name(f: replay.Film, who: replay.Origin, victim: u64) -> str {
     match who {
