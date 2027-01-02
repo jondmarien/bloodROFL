@@ -56,7 +56,7 @@ priv struct Events {
     channels: Vec<Channel> = []
     missiles: Vec<Missile> = []
     sparks: Vec<Spark> = []
-    // Blocks of packet 448 that do not read in exactly one way.
+    // Blocks of packet 448 that do not read.
     lost_missiles: u64 = 0
     boons: Vec<Boon> = []
 }

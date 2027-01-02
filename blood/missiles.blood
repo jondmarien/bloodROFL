@@ -1,7 +1,7 @@
 namespace replay
 
 // Missiles on 16.24: packet 448 creates one for a spell, 95 launches one for an attack or a
-// cast, and 503 or 562 ends it. 411 comes with every launch. How the fields and the tables were found and tested:
+// cast, 531 changes its speed on the way, and 503 or 562 ends it. 411 comes with every launch. How the fields and the tables were found and tested:
 // docs/research/16.24-missiles.md
 // Never extend this to another build without the same evidence.
 
@@ -140,8 +140,21 @@ priv const CASTER_BYTES: [u8; 256] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 ]
 
-// A missile of packet 448. `aim` is where its cast was aimed. Without a stored speed it is 0, and
-// `bent` ones speed up or turn in a way that is not read.
+// Hidden and plain byte of the gain in speed and of a change in speed. Only those of spells that were
+// seen are known, and no sum was found for the rest.
+priv const GAIN_PAIRS: [(u8, u8); 18] = [
+    (0x77, 0x00), (0xed, 0x48), (0x2b, 0x44), (0xf2, 0x80), (0x7d, 0xed), (0x84, 0x40), (0x15, 0x9c), (0xd2, 0xc5), (0x9a, 0xe1),
+    (0xca, 0xfa), (0xcd, 0xa2), (0xa9, 0x45), (0x43, 0x96), (0xe8, 0x43), (0x66, 0xc4), (0xec, 0x7a), (0x8e, 0xc0), (0x32, 0x0f),
+]
+priv const CHANGE_PAIRS: [(u8, u8); 11] = [
+    (0x4b, 0x00), (0x67, 0x41), (0x35, 0x20), (0x3c, 0x42), (0x40, 0xc8), (0x6d, 0x43), (0xfb, 0xc4), (0xc9, 0xbb), (0xae, 0x80),
+    (0x02, 0x44), (0xe3, 0xfa),
+]
+
+priv const NO_LIMIT: f64 = 1.0e9
+
+// A missile of packet 448. `aim` is where its cast was aimed. Without a stored speed it is 0.
+// `bent` ones gain or lose speed, but by how much cannot be read.
 @derive(Copy)
 priv struct Missile {
     time: f64
@@ -151,7 +164,13 @@ priv struct Missile {
     to: Point
     aim: Point
     speed: f64
-    bent: bool
+    bent: bool = false
+    // Speed per second, until it is as slow or as fast as it gets.
+    gain: f64 = 0.0
+    least: f64 = 0.0
+    most: f64 = NO_LIMIT
+    // The unit it is meant for, or 0.
+    goal: u32 = 0
 }
 
 // A small packet about a missile. `unit` is the missile, and `by` who launches it, or 0.
@@ -161,7 +180,11 @@ priv struct Spark {
     packet: u16
     unit: u32
     by: u32 = 0
+    // Where the target of an attack stands, or where a missile is when its speed changes.
     spot: Point = Point { x: 0.0, z: 0.0 }
+    placed: bool = true
+    goal: u32 = 0
+    change: f64 = 0.0
 }
 
 @overflow(wrap)
@@ -171,6 +194,18 @@ priv fn plain_end(b: u8) -> u8 { rolled(rolled(b + 127, 1) + 159, 1) ^ 254 }
 priv fn plain_launched(b: u8) -> u8 { rolled(swapped(rolled(b ^ 255, 6)) ^ 56, 4) + 128 }
 
 priv fn plain_spot(b: u8) -> u8 { rolled(swapped(rolled(b, 6)), 7) }
+
+@overflow(wrap)
+priv fn plain_goal(b: u8) -> u8 { (rolled(b, 5) + 125) ^ 173 }
+
+@overflow(wrap)
+priv fn plain_most(b: u8) -> u8 { rolled(swapped(b + 88), 6) }
+
+@overflow(wrap)
+priv fn plain_least(b: u8) -> u8 { rolled(swapped(rolled(b + 85, 7) + 83), 3) }
+
+@overflow(wrap)
+priv fn plain_turned(b: u8) -> u8 { swapped((rolled(b, 5) + 35) ^ 121) + 7 }
 
 // An id of up to four groups of 7 bits, low group first, and how many bytes it took. 0 if it does not end.
 priv fn missile_id(plain: [u8]) -> (u32, u64) {
@@ -205,74 +240,116 @@ priv fn above_map(x: f64, z: f64, height: f64) -> bool {
     x > -5000.0 && x < 20000.0 && z > -5000.0 && z < 20000.0 && height > -400.0 && height < 700.0 && x.abs() > 1.0 && z.abs() > 1.0
 }
 
-priv fn end_float(payload: [u8], at: u64) -> f64 {
+// The end of a long range can be far off the map. NaN fails here too.
+priv fn near_map(p: Point) -> bool { p.x.abs() < 60000.0 && p.z.abs() < 60000.0 }
+
+priv fn summed(payload: [u8], at: u64, plain: fn(u8) -> u8, low: bool) -> f64 {
     let bits: u32 = 0
-    for i in 0u64..4 { bits = bits | (plain_end(payload[at + i]).to_u32() << (8 * i.to_u32())) }
+    for i in 0u64..4 { bits = bits | (plain(payload[at + i]).to_u32() << (8 * (if low { i } else { 3 - i }).to_u32())) }
     std.f32.from_bits(bits).to_f64()
 }
 
-priv fn spot_float(payload: [u8], at: u64) -> f64 {
+// None if a byte is not in the list.
+priv fn listed_float(payload: [u8], at: u64, pairs: [(u8, u8)], low: bool) -> Option<f64> {
     let bits: u32 = 0
-    for i in 0u64..4 { bits = bits | (plain_spot(payload[at + i]).to_u32() << (8 * i.to_u32())) }
-    std.f32.from_bits(bits).to_f64()
+    for i in 0u64..4 {
+        let plain: Option<u8> = .None
+        for p in pairs { if p.0 == payload[at + i] { plain = .Some(p.1) } }
+        let .Some(b) = plain else { return .None }
+        bits = bits | (b.to_u32() << (8 * (if low { i } else { 3 - i }).to_u32()))
+    }
+    .Some(std.f32.from_bits(bits).to_f64())
 }
 
-// The four fixed bytes behind the end.
-priv fn missile_tail(payload: [u8]) -> Option<u64> {
-    let i: u64 = 0
-    while i + 4 <= payload.len() {
-        if payload[i] == 0x8e && payload[i + 1] == 0x8e && payload[i + 2] == 0x92 && payload[i + 3] == 0x92 { return .Some(i) }
-        i += 1
+// A few bits of the flags in front, the lowest first. `size` is 8 for three of them.
+priv fn picked(payload: [u8], bit: u64, size: u64) -> u64 {
+    let two = payload[bit / 8].to_u64() + payload[bit / 8 + 1].to_u64() * 256
+    (two >> (bit % 8).to_u32()) % size
+}
+
+// Where the four fixed bytes behind the target stand in a cast block.
+priv fn behind_goal(payload: [u8]) -> Option<u64> {
+    for i in 28u64..payload.len() {
+        if i + 4 <= payload.len() && payload[i] == 0xb1 && payload[i + 1] == 0x70 && payload[i + 2] == 0xb1 && payload[i + 3] == 0xb1 { return .Some(i) }
     }
     .None
 }
 
-// Zero to four floats that are not read stand before the end and zero to three behind it. Only
-// one way may put the start, the start once more and the end on the map. 99.2% read in one way,
-// none in two. The rest is left out.
+// The id of a target ends right before `end`. In a cast block `39` and one byte more stand before it, if there is one.
+priv fn goal_before(payload: [u8], end: u64, in_block: bool) -> u32 {
+    if end == 0 || end > payload.len() { return 0 }
+    let at = end - 1
+    while at > 0 && plain_goal(payload[at - 1]) > 127 { at -= 1 }
+    if in_block && (at < 2 || payload[at - 2] != 0x39) { return 0 }
+    let plain: Vec<u8> = []
+    for b in payload[at..end] { plain.push(plain_goal(b)) }
+    let (unit, n) = missile_id(plain.view_of())
+    if n == end - at { unit } else { 0 }
+}
+
+// Selectors of three bits tell which fields stand before and behind the end, so the length is exact.
+// All but 26 of 40,313 read, and none of those was fired by a champion.
 priv fn read_missile(payload: [u8], time: f64, unit: u32) -> Option<Missile> {
-    if payload.len() < 48 { return .None }
-    let .Some(tail) = missile_tail(payload) else { return .None }
-    let ways: u64 = 0
-    let to = Point { x: 0.0, z: 0.0 }
-    let bent = false
-    for after in 0u64..4 {
-        if tail < 48 + 4 * after { break }
-        let e = tail - 12 - 4 * after
-        let x = end_float(payload, e)
-        let z = end_float(payload, e + 8)
-        if !above_map(x, z, end_float(payload, e + 4)) { continue }
-        for before in 0u64..5 {
-            if e < 36 + 4 * before { break }
-            let s = e - 24 - 4 * before
-            if !above_map(low_first(payload, s, FIRST_BYTES), low_first(payload, s + 8, FIRST_BYTES), low_first(payload, s + 4, FIRST_BYTES)) { continue }
-            if !above_map(high_first(payload, s + 12, SECOND_BYTES), high_first(payload, s + 16, SECOND_BYTES), high_first(payload, s + 20, SECOND_BYTES)) { continue }
-            ways += 1
-            to = Point { x, z }
-            bent = after > 0
-        }
-    }
+    let n = payload.len()
     // The cast block comes after a direction and a velocity, if there are any.
+    if n < 48 { return .None }
     let block: u64 = if payload[3] >= 128 { 48 } else { 24 }
-    if ways != 1 || payload.len() < block + 27 { return .None }
-    let speed = if payload.len() >= tail + 8 { low_first(payload, tail + 4, SPEED_BYTES) } else { 0.0 }
+    let gains: u64 = if picked(payload, 0, 8) != 6 { 4 } else { 0 }
+    let most: u64 = if picked(payload, 35, 8) != 3 { 4 } else { 0 }
+    let least: u64 = if picked(payload, 17, 8) != 2 { 4 } else { 0 }
+    // Not read: one that only units other than champions have, and three that may tell how far a way bows.
+    let others: u64 = (if picked(payload, 6, 8) != 4 { 4 } else { 0 }) + (if picked(payload, 51, 16) != 8 { 12 } else { 0 })
+    let sized: u64 = if picked(payload, 86, 8) != 7 { 4 } else { 0 }
+    if n < block + 27 + 24 + least + others + 12 + gains + most + 4 + sized { return .None }
+    let tail = n - 4 - sized
+    if payload[tail] != 0x8e || payload[tail + 1] != 0x8e || payload[tail + 2] != 0x92 || payload[tail + 3] != 0x92 { return .None }
+    let end = tail - most - gains - 12
+    let start = end - others - least - 24
+    let to = Point { x: summed(payload, end, plain_end, true), z: summed(payload, end + 8, plain_end, true) }
+    let from = Point { x: low_first(payload, 12, PLACE_BYTES), z: low_first(payload, 16, PLACE_BYTES) }
+    let first = Point { x: low_first(payload, start, FIRST_BYTES), z: low_first(payload, start + 8, FIRST_BYTES) }
+    if !near_map(to) || !near_map(from) || !near_map(first) { return .None }
+    let gain: Option<f64> = if gains > 0 { listed_float(payload, end + 12, GAIN_PAIRS, true) } else { .Some(0.0) }
+    let speed = if sized > 0 { low_first(payload, tail + 4, SPEED_BYTES) } else { 0.0 }
     .Some(Missile {
-        time, unit, by: id_at(payload, block + 13, CASTER_BYTES).0, to, bent,
-        from: Point { x: low_first(payload, 12, PLACE_BYTES), z: low_first(payload, 16, PLACE_BYTES) },
+        time, unit, by: id_at(payload, block + 13, CASTER_BYTES).0, to, from,
         // In the order z, height, x, as in a cast.
         aim: Point { x: low_first(payload, block + 23, TARGET_BYTES), z: low_first(payload, block + 15, TARGET_BYTES) },
         speed: if speed > 1.0 && speed < 20000.0 { speed } else { 0.0 },
+        bent: gain is .None, gain: gain ?? 0.0,
+        least: if least > 0 { summed(payload, start + 24, plain_least, false) } else { 0.0 },
+        most: if most > 0 { summed(payload, tail - 4, plain_most, true) } else { NO_LIMIT },
+        goal: if behind_goal(payload) is .Some(at) { goal_before(payload, at, true) } else { 0 },
     })
+}
+
+// A missile gets faster or slower at once. The longer form of other units is left out, and so is one
+// number that only missiles of Brand have: by the table it is too fast for when they arrive.
+priv fn read_change(payload: [u8], time: f64, unit: u32) -> Option<Spark> {
+    let n = payload.len()
+    if n != 19 && n != 23 { return .None }
+    let change: f64 = 0.0
+    if n == 23 {
+        if payload[7] == 0x02 && payload[8] == 0xc9 { return .None }
+        let .Some(c) = listed_float(payload, 7, CHANGE_PAIRS, false) else { return .None }
+        change = c
+    }
+    let spot = Point { x: summed(payload, n - 12, plain_turned, false), z: summed(payload, n - 4, plain_turned, false) }
+    .Some(Spark { time, packet: 531, unit, spot, placed: near_map(spot), change })
 }
 
 // An attack names its missile and where its target stands.
 priv fn read_attack(payload: [u8], time: f64, packet: u16, by: u32) -> Option<Spark> {
     let (unit, n) = id_at(payload, 4, ATTACK_BYTES)
     if unit == 0 || payload.len() < 16 + n { return .None }
-    let x = spot_float(payload, 4 + n)
-    let z = spot_float(payload, 12 + n)
-    if !above_map(x, z, spot_float(payload, 8 + n)) { return .None }
-    .Some(Spark { time, packet, unit, by, spot: Point { x, z } })
+    let x = summed(payload, 4 + n, plain_spot, true)
+    let z = summed(payload, 12 + n, plain_spot, true)
+    if !above_map(x, z, summed(payload, 8 + n, plain_spot, true)) { return .None }
+    let size = payload.len()
+    let goal = if behind_goal(payload) is .Some(at) { goal_before(payload, at, true) }
+        else if packet == 1266 { goal_before(payload, size, false) }
+        else { goal_before(payload, size - 8, false) }
+    .Some(Spark { time, packet, unit, by, spot: Point { x, z }, goal })
 }
 
 // The id of the missile that a cast makes ends three bytes before the direction, whose two fixed
@@ -299,6 +376,7 @@ priv fn keep_missile(mut events: Events, packet: u16, unit: u32, payload: [u8], 
             for i in 1..std.num.min(payload.len(), 5) { plain.push(plain_launched(payload[i])) }
             .Some(Spark { time, packet, unit: missile_id(plain.view_of()).0, by: unit })
         }
+        531 => read_change(payload, time, unit),
         1131 | 1266 if roster_base(unit) is .Some(_) => read_attack(payload, time, packet, unit),
         _ => .None,
     }
