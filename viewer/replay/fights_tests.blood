@@ -1,0 +1,55 @@
+namespace replay
+
+priv fn hurt(time: f64, from: Origin, slot: u64, amount: f64) -> Harm { Harm { time, from, slot, kind: 19, amount, cause: 1 } }
+
+test "a fight goes back while champions keep hitting, and holds who did what" {
+    let hits: Vec<Harm> = [
+        hurt(5.0, .Champion(6), 2, 50.0),
+        hurt(20.0, .Champion(6), 2, 100.0),
+        // Between hits of champions everything counts.
+        hurt(24.0, .Turret, 2, 150.0),
+        hurt(25.0, .Champion(2), 6, 80.0),
+        hurt(26.0, .Champion(2), 7, 90.0),
+        hurt(29.0, .Champion(7), 2, 200.0),
+        hurt(29.5, .Champion(6), 3, 999.0),
+        Harm { time: 30.05, from: .Champion(6), slot: 2, kind: 20, amount: 120.0, cause: 2 },
+        hurt(31.0, .Champion(6), 2, 777.0),
+    ]
+    let f = fight_of(hits, 2, 30.0, -1.0)
+    assert f.from == 20.0 && f.to == 30.0 && f.victim == 2
+    assert f.taken.len() == 3 && f.taken[0].who == Origin.Champion(6) && f.taken[0].amount.sum() == 220.0
+    let parts = f.taken[0].parts
+    assert parts.len() == 2 && parts[0].cause == 2 && parts[0].amount.magic == 120.0 && parts[0].amount.physical == 0.0
+    assert parts[1].cause == 1 && parts[1].hits == 1 && parts[1].amount.sum() == 100.0
+    assert f.taken[1].who == Origin.Champion(7) && f.taken[2].who == Origin.Turret && f.taken[2].amount.sum() == 150.0
+    assert f.dealt.len() == 2 && f.dealt[0].who == Origin.Champion(7) && f.dealt[0].amount.sum() == 90.0
+    assert f.marks.len() == 3 && f.marks[0] == 20.0 && f.marks[1] == 29.0
+}
+
+test "a fight does not reach past the death before it" {
+    let hits: Vec<Harm> = [hurt(18.0, .Champion(6), 2, 100.0), hurt(26.0, .Champion(6), 2, 10.0)]
+    assert fight_of(hits, 2, 30.0, 20.0).taken[0].amount.sum() == 10.0
+    assert fight_of(hits, 2, 30.0, 1.0).taken[0].amount.sum() == 110.0
+}
+
+test "one hit that kills is a fight with that champion" {
+    // The hit has the time of the death, or a little later. What a turret did before is not part of it.
+    for time in [30.0f64, 30.05] {
+        let hits: Vec<Harm> = [hurt(22.0, .Turret, 2, 300.0), hurt(time, .Champion(6), 2, 999.0)]
+        let f = fight_of(hits, 2, 30.0, -1.0)
+        assert f.from == 30.0 && f.taken.len() == 1 && f.taken[0].who == Origin.Champion(6) && f.marks.len() == 1
+    }
+}
+
+test "a death without a champion near shows what else did it" {
+    let hits: Vec<Harm> = [hurt(10.0, .Minion, 2, 7.0), hurt(28.0, .Minion, 2, 10.0), hurt(30.0, .Turret, 2, 300.0)]
+    let f = fight_of(hits, 2, 30.0, -1.0)
+    assert f.from == 28.0 && f.taken.len() == 2 && f.taken[0].who == Origin.Turret && f.dealt.is_empty() && f.marks.is_empty()
+    assert fight_of([], 2, 30.0, -1.0).taken.is_empty()
+}
+
+test "champions have the name that players know" {
+    assert title_of("Chogath") == "Cho'Gath" && title_of("MonkeyKing") == "Wukong" && title_of("FiddleSticks") == "Fiddlesticks"
+    assert title_of("Nobody") == "Nobody"
+    for i in 1..KITS.len() { assert KITS[i - 1].id.cmp(KITS[i].id) is .Less }
+}

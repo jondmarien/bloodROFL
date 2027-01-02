@@ -1,0 +1,78 @@
+namespace viewer
+
+priv fn walker(slot: u64, x: f64, z: f64) -> replay.Actor {
+    replay.Actor { unit: 1, kind: "champion", name: "Hero$slot", team: if slot < 5 { 100 } else { 200 }, slot, gone: 100.0, steps: [replay.Step { time: 0.0, speed: 0.0, points: [replay.Point { x, z }] }] }
+}
+
+priv fn brush(x: f64, z: f64) -> (replay.Film, replay.Fight) {
+    let actors: Vec<replay.Actor> = []
+    for i in 0u64..10 { actors.push(walker(i, 14000.0, 14000.0)) }
+    actors[7] = walker(7, x, z)
+    actors[7].dead = [(30.0, 45.0)]
+    actors[1] = walker(1, x + 800.0, z)
+    // It reached in from the other end of the map.
+    actors[2] = walker(2, x + 6000.0, z)
+    let f = replay.Film { version: "x", seconds: 100.0, actors: move actors, health: [], buildings: [], wards: [], refused: [] }
+    (move f, replay.Fight { victim: 7, from: 25.0, to: 30.0, taken: [replay.Share { who: .Champion(1) }, replay.Share { who: .Turret }, replay.Share { who: .Champion(2) }] })
+}
+
+test "the map shows everyone who was near, in the middle" {
+    let (f, w) = brush(6000.0, 7000.0)
+    let e = place_of(f, w)
+    assert e.span == 3200.0 && e.x == 6400.0 - 1600.0 && e.z == 7000.0 - 1600.0
+    // It does not look past the corner.
+    let (g, u) = brush(300.0, 200.0)
+    let corner = place_of(g, u)
+    assert corner.x == -200.0 && corner.z == -200.0
+    // Nobody is there to look at.
+    f.actors[7].steps = []
+    assert !near(place_of(f, w))
+}
+
+test "the map moves there while the fight goes on, and back" {
+    let (f, w) = brush(6000.0, 7000.0)
+    let s = Show { place: place_of(f, w), fight: .Some(move w), film: .Some(move f) }
+    for at in [20.0f64, 30.0, 33.9] {
+        s.at = at
+        assert near(wanted(s))
+    }
+    for at in [5.0f64, 34.5] {
+        s.at = at
+        assert !near(wanted(s))
+    }
+    s.at = 25.0
+    s.close = false
+    assert !near(wanted(s))
+    s.close = true
+    let e = Eye {}
+    let steps: u64 = 0
+    while !settled(e, wanted(s)) {
+        e = towards(e, wanted(s), 0.004)
+        steps += 1
+        assert steps < 400
+    }
+    // Gradual, and not late after a pause.
+    assert steps > 40 && e.span == 3200.0 && towards(Eye {}, wanted(s), 5.0).span == 3200.0
+}
+
+test "close up things are larger and what is outside is not drawn" {
+    let (f, w) = brush(6000.0, 7000.0)
+    let all = lens(Eye {}, 750.0, 750.0, 0.0)
+    let close = lens(place_of(f, w), 750.0, 750.0, 0.0)
+    assert grow(all) == 1.0 && grow(close) == 2.0
+    let middle = spot(6400.0, 7000.0, close)
+    // A wide canvas has the same map in its middle, and shows more on both sides.
+    let wide = spot(15000.0, 0.0, lens(Eye {}, 1000.0, 750.0, 0.0))
+    assert wide.x == 875.0 && wide.y == 750.0
+    // What lies over its right side moves the middle.
+    assert spot(15000.0, 0.0, lens(Eye {}, 1000.0, 750.0, 200.0)).x == 775.0
+    assert middle.x == 375.0 && middle.y == 375.0 && !seen(spot(14000.0, 14000.0, close), close)
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 750.0, 750.0), 0)
+    heroes(f, 26.0, close, mut c)
+    let d = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 750.0, 750.0), 0)
+    heroes(f, 26.0, all, mut d)
+    assert c.len() == 2 * 4 && d.len() == 10 * 4
+    let o = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, SMALL, SMALL), 0)
+    overview(f, 26.0, close, mut o)
+    assert o.len() > 20 && o.dropped() == 0
+}

@@ -1,0 +1,417 @@
+namespace replay
+
+// Missiles of champions as someone draws them: from where, to where, and where they are in between.
+
+// `Guess` is a spell whose own packet does not tell its speed. It is drawn to where it was aimed.
+@derive(Copy, Eq)
+pub enum FlightKind { Spell, Attack, Guess }
+
+pub struct Flight {
+    time: f64
+    // When it hit something, or ended.
+    until: f64
+    slot: u64
+    kind: FlightKind
+    from: Point
+    // The far end of its range, which it need not reach.
+    to: Point
+    // 0 if it is not known. Then it flies evenly until it ends.
+    speed: f64 = 0.0
+    gain: f64 = 0.0
+    // The unit it is meant for, or 0.
+    goal: u32 = 0
+    // Where it is `PACE` times a second, if it does not go straight at one speed. Worked out once, as it
+    // is asked for in every picture.
+    way: Vec<Point> = []
+}
+
+pub const PACE: f64 = 60.0
+
+// The median is 0.3 seconds and 1 of 100 takes longer than five. What seems to take longer than
+// this is an end that was missed.
+pub const LONGEST: f64 = 12.0
+
+priv fn apart(a: Point, b: Point) -> f64 {
+    let x = b.x - a.x
+    let z = b.z - a.z
+    std.f64.sqrt(x * x + z * z)
+}
+
+pub fn Flight.at(f: Flight, time: f64) -> Point {
+    if !f.way.is_empty() {
+        let past = std.f64.max(0.0, time - f.time) * PACE
+        let i = past.to_u64()
+        if i + 1 >= f.way.len() { return f.way[f.way.len() - 1] }
+        return between(f.way[i], f.way[i + 1], past - i.to_f64())
+    }
+    let whole = apart(f.from, f.to)
+    let past = time - f.time
+    let gone = if f.speed > 0.0 { f.speed * past + f.gain * past * past / 2.0 } else { whole * past / (f.until - f.time) }
+    let share = if whole > 0.0 { std.f64.max(0.0, std.f64.min(gone / whole, 1.0)) } else { 0.0 }
+    between(f.from, f.to, share)
+}
+
+priv fn between(a: Point, b: Point, share: f64) -> Point {
+    Point { x: a.x + (b.x - a.x) * share, z: a.z + (b.z - a.z) * share }
+}
+
+// Who a missile goes after: the place of an actor in the cast, and when the missile will be there if
+// that is known but not its speed.
+@derive(Copy)
+priv struct Chase {
+    who: Option<u64> = .None
+    arrives: Option<f64> = .None
+}
+
+// The way of a missile until a time. In each step it goes towards where its target is then, or to its
+// end. Also says when it got there.
+priv fn pursuit(m: Missile, until: f64, chase: Chase, cast: Vec<Actor>, changes: Vec<Spark>) -> (Vec<Point>, Option<f64>) {
+    let out: Vec<Point> = [m.from]
+    let here = m.from
+    let to = m.to
+    let speed = m.speed
+    let now = m.time
+    let met: Option<f64> = .None
+    let next: u64 = 0
+    while m.time + (out.len() - 1).to_f64() / PACE < until && (out.len() - 1).to_f64() / PACE < LONGEST {
+        let grid = m.time + out.len().to_f64() / PACE
+        while now < grid {
+            let then = if next < changes.len() && changes[next].time > now && changes[next].time < grid { changes[next].time } else { grid }
+            // A target that is gone is followed to where it was last.
+            if chase.who is .Some(i) { if cast[i].at(then) is .Some(p) { to = p } }
+            let left = apart(here, to)
+            let step = then - now
+            let gone: f64 = 0.0
+            if chase.arrives is .Some(t) {
+                gone = left * std.f64.min(1.0, step / std.f64.max(step, t - now))
+            } else {
+                let faster = std.f64.min(std.f64.max(speed + m.gain * step, std.f64.min(speed, m.least)), std.f64.max(speed, m.most))
+                gone = (speed + faster) / 2.0 * step
+                speed = faster
+            }
+            if left <= gone {
+                here = to
+                if met is .None { met = .Some(then) }
+            } else {
+                here = between(here, to, gone / left)
+            }
+            now = then
+            while next < changes.len() && changes[next].time <= now {
+                speed += changes[next].change
+                if changes[next].placed { here = changes[next].spot }
+                next += 1
+            }
+        }
+        out.push(here)
+    }
+    (move out, met)
+}
+
+// How long a missile takes to its end if nothing stops it. None without a speed, or if it gets too slow.
+priv fn lasts(m: Missile, whole: f64) -> Option<f64> {
+    if m.speed <= 0.0 { return .None }
+    if m.gain == 0.0 { return .Some(whole / m.speed) }
+    let last = if m.gain > 0.0 { std.f64.max(m.speed, m.most) } else { std.f64.min(m.speed, m.least) }
+    let time = (last - m.speed) / m.gain
+    let gone = (m.speed + last) / 2.0 * time
+    if gone >= whole { return .Some((std.f64.sqrt(m.speed * m.speed + 2.0 * m.gain * whole) - m.speed) / m.gain) }
+    if last > 0.0 { .Some(time + (whole - gone) / last) } else { .None }
+}
+
+// Some missiles need the same time for any way, such as half a second. Their speed is no whole number then.
+priv fn steady(m: Missile, whole: f64) -> Option<f64> {
+    if m.speed <= 0.0 { return .None }
+    let time = whole / m.speed
+    let near = std.f64.floor(time * 20.0 + 0.5) / 20.0
+    if std.f64.abs(time - near) < 0.002 && std.f64.abs(m.speed - std.f64.floor(m.speed + 0.5)) > 0.01 { .Some(near) } else { .None }
+}
+
+// The speed in steps of 50 at which most attacks of a champion arrive when they end. Each is how far
+// it flew and how long.
+priv fn usual_speed(shots: Vec<(f64, f64)>) -> Option<f64> {
+    let best: Option<f64> = .None
+    let score: f64 = 0.0
+    for k in 6u64..101 {
+        let speed = (k * 50).to_f64()
+        let count: f64 = 0.0
+        let sum: f64 = 0.0
+        for s in shots {
+            let late = s.1 - s.0 / speed
+            if s.1 > 0.15 && s.0 > 150.0 && late > -0.002 && late < 0.036 {
+                count += 1.0
+                sum += late
+            }
+        }
+        if count < 5.0 || count < 0.25 * shots.len().to_f64() { continue }
+        let worth = count * (1.0 - 3.0 * std.f64.abs(sum / count - 0.017))
+        if worth >= score {
+            score = worth
+            best = .Some(speed)
+        }
+    }
+    best
+}
+
+// What happens to a missile, by its id and then by time. Minions use the same few ids again and
+// again, so a missile is an id and the time of its launch.
+@derive(Copy)
+priv struct Turn {
+    unit: u32
+    time: f64
+    // 0 for an end, 1 for a touch and 2 for a launch.
+    what: u64
+    by: u32
+}
+
+priv fn order(t: Turn) -> u64 { (t.time * 10000.0).to_u64() * 4 + t.what }
+
+priv fn turns(missiles: Vec<Missile>, sparks: Vec<Spark>) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for m in missiles { out.push(Turn { unit: m.unit, time: m.time, what: 2, by: 0 }) }
+    for s in sparks {
+        if s.packet == 503 || s.packet == 562 { out.push(Turn { unit: s.unit, time: s.time, what: 0, by: 0 }) }
+        else if s.packet == 1021 { out.push(Turn { unit: s.unit, time: s.time, what: 1, by: 0 }) }
+        else if s.packet == 95 { out.push(Turn { unit: s.unit, time: s.time, what: 2, by: s.by }) }
+    }
+    out.sort_by { a, b => a.unit.cmp(b.unit).then(order(a).cmp(order(b))) }
+    move out
+}
+
+// The first turn of a missile from that time on.
+priv fn first_turn(all: Vec<Turn>, unit: u32, time: f64) -> u64 {
+    let low: u64 = 0
+    let high = all.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if all[mid].unit < unit || (all[mid].unit == unit && all[mid].time < time) { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+// When the missile that was launched at `time` ends, or last touches something, before its id is used again.
+priv fn ending(all: Vec<Turn>, unit: u32, time: f64) -> Option<f64> {
+    let (stop, touch) = ends(all, unit, time)
+    if stop is .Some(_) { stop } else { touch }
+}
+
+// Its stop, and if there is none its last touch.
+priv fn ends(all: Vec<Turn>, unit: u32, time: f64) -> (Option<f64>, Option<f64>) {
+    let touched: Option<f64> = .None
+    let i = first_turn(all, unit, time)
+    while i < all.len() && all[i].unit == unit {
+        let t = all[i]
+        if t.what == 0 { return (.Some(t.time), .None) }
+        if t.what == 1 { touched = .Some(t.time) }
+        if t.what == 2 && t.time > time + 0.001 { break }
+        i += 1
+    }
+    (.None, touched)
+}
+
+// The changes of speed of one missile. `all` is by unit and then by time.
+priv fn changes_of(all: Vec<Spark>, unit: u32, from: f64, until: f64) -> Vec<Spark> {
+    let out: Vec<Spark> = []
+    let low: u64 = 0
+    let high = all.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if all[mid].unit < unit || (all[mid].unit == unit && all[mid].time < from - 0.01) { low = mid + 1 } else { high = mid }
+    }
+    while low < all.len() && all[low].unit == unit && all[low].time <= until {
+        out.push(all[low])
+        low += 1
+    }
+    move out
+}
+
+// When `by` launches this missile after a cast or an attack at `time`.
+priv fn launched(all: Vec<Turn>, unit: u32, by: u32, time: f64) -> Option<f64> {
+    if unit == 0 { return .None }
+    let i = first_turn(all, unit, time - 0.01)
+    while i < all.len() && all[i].unit == unit && all[i].time < time + 1.5 {
+        if all[i].what == 2 && all[i].by == by { return .Some(all[i].time) }
+        i += 1
+    }
+    .None
+}
+
+priv fn add_flight(mut out: Vec<Flight>, f: Flight) {
+    if f.until > f.time && f.until - f.time <= LONGEST && apart(f.from, f.to) >= 50.0 { out.push(f.clone()) }
+}
+
+// The flights of champions by time. Aims that have one are marked, so that they need no line.
+priv fn flights(missiles: Vec<Missile>, sparks: Vec<Spark>, casts: Vec<Cast>, base: u32, cast: Vec<Actor>, mut aimed: Vec<Aim>) -> Vec<Flight> {
+    let all = turns(missiles, sparks)
+    let made: Map<u32, bool> = Map.new()
+    let index: Map<u32, u64> = Map.new()
+    for i in 0..cast.len() { index.insert(cast[i].unit, i) }
+    let changes: Vec<Spark> = []
+    for s in sparks { if s.packet == 531 { changes.push(s) } }
+    changes.sort_by { a, b => a.unit.cmp(b.unit).then((a.time * 10000.0).to_u64().cmp((b.time * 10000.0).to_u64())) }
+    let out: Vec<Flight> = []
+    // With the time until each ends.
+    let mine: Vec<Vec<(Missile, f64)>> = []
+    for _ in 0u64..10 { mine.push([]) }
+    for m in missiles {
+        made.insert(m.unit, true)
+        let .Some(slot) = champion_slot(m.by, base) else { continue }
+        // Many spells make two missiles at once that fly the same way.
+        let twin = false
+        let k = mine[slot].len()
+        while k > 0 && mine[slot][k - 1].0.time == m.time {
+            k -= 1
+            let o = mine[slot][k].0
+            if o.from.x == m.from.x && o.from.z == m.from.z && o.to.x == m.to.x && o.to.z == m.to.z { twin = true }
+        }
+        let whole = apart(m.from, m.to)
+        let (stop, touch) = ends(all, m.unit, m.time)
+        let until: Option<f64> = if stop is .Some(_) { stop } else { touch }
+        let moves = changes_of(changes, m.unit, m.time, stop ?? (m.time + LONGEST))
+        // It goes after its target if that stands at its end. If not, it only goes to its end.
+        let who: Option<u64> = .None
+        if index.lookup(m.goal) is .Some(i) { if cast[i].at(m.time) is .Some(p) { if apart(p, m.to) < 100.0 { who = .Some(i) } } }
+        let arrives: Option<f64> = if lasts(m, whole) is .Some(t) { .Some(m.time + t) } else { .None }
+        let end = m.time
+        if (m.goal != 0 || m.bent) && until is .Some(t) {
+            // A target can run away or come closer, so only its end tells.
+            end = t
+        } else if !moves.is_empty() && stop is .None {
+            end = std.f64.max(until ?? m.time, pursuit(m, m.time + LONGEST, Chase {}, cast, moves).1 ?? (arrives ?? m.time))
+        } else if !moves.is_empty() {
+            end = stop ?? m.time
+        } else if until is .Some(t) {
+            // What has arrived is not in the air any more, even if its end comes later.
+            end = std.f64.min(t, arrives ?? t)
+        } else if arrives is .Some(a) {
+            end = a
+        }
+        let took = end - m.time
+        mine[slot].push((m, took))
+        if twin || took <= 0.0 || took > LONGEST { continue }
+        // If its gain is not known, a steady one brings it to its end in time. That halves the error.
+        let gain = if m.bent && m.speed > 0.0 { 2.0 * (whole - m.speed * took) / (took * took) } else { 0.0 }
+        let meets: Option<f64> = if m.speed <= 0.0 || m.bent { .Some(end) } else if who is .Some(_) && moves.is_empty() && m.gain == 0.0 {
+            if steady(m, whole) is .Some(t) { .Some(m.time + t) } else { .None }
+        } else { .None }
+        let curved = who is .Some(_) || (m.speed > 0.0 && (!moves.is_empty() || m.gain != 0.0))
+        let way: Vec<Point> = if curved { pursuit(m, end, Chase { who, arrives: meets }, cast, moves).0 } else { [] }
+        add_flight(mut out, Flight { time: m.time, until: end, slot, kind: .Spell, from: m.from, to: m.to, speed: m.speed, gain, goal: m.goal, way: move way })
+    }
+    let shots: Vec<Flight> = []
+    let lengths: Vec<Vec<(f64, f64)>> = []
+    for _ in 0u64..10 { lengths.push([]) }
+    for s in sparks {
+        if s.packet != 1131 && s.packet != 1266 { continue }
+        let .Some(slot) = champion_slot(s.by, base) else { continue }
+        if made.lookup(s.unit) is .Some(_) { continue }
+        let .Some(go) = launched(all, s.unit, s.by, s.time) else { continue }
+        let .Some(until) = ending(all, s.unit, go) else { continue }
+        let .Some(from) = cast[slot].at(go) else { continue }
+        if index.lookup(s.goal) is .Some(i) { if cast[i].at(until) is .Some(p) { lengths[slot].push((apart(from, p), until - go)) } }
+        add_flight(mut shots, Flight { time: go, until, slot, kind: .Attack, from, to: s.spot, goal: s.goal })
+    }
+    let usual: Vec<Option<f64>> = []
+    for row in lengths { usual.push(usual_speed(row)) }
+    for f in mut shots {
+        let .Some(i) = index.lookup(f.goal) else { continue }
+        if cast[i].at(f.time) is .None { continue }
+        let m = Missile { time: f.time, unit: 0, by: 0, from: f.from, to: f.to, aim: f.to, speed: usual[f.slot] ?? 0.0 }
+        let (way, met) = pursuit(m, f.until, Chase { who: .Some(i) }, cast, [])
+        // The usual speed is right if it brings the missile there just when it ends.
+        let fits = if met is .Some(t) { m.speed > 0.0 && t > f.until - 0.07 } else { false }
+        f.way = if fits { move way } else { pursuit(m, f.until, Chase { who: .Some(i), arrives: .Some(f.until) }, cast, []).0 }
+    }
+    for f in shots { out.push(f.clone()) }
+    for c in casts {
+        let .Some(slot) = champion_slot(c.unit, base) else { continue }
+        let .Some((from, to)) = c.aim else { continue }
+        let own = false
+        // A beam is there at once, and nobody would see it fly. It keeps its line.
+        let seen = false
+        for o in mine[slot] {
+            let m = o.0
+            if m.time >= c.time - 0.01 && m.time < c.time + 1.5 && m.aim.x == to.x && m.aim.z == to.z {
+                own = true
+                if o.1 >= 0.1 { seen = true }
+            }
+        }
+        if !own {
+            for unit in [c.long_name, c.short_name] {
+                if own || made.lookup(unit) is .Some(_) { continue }
+                let .Some(go) = launched(all, unit, c.unit, c.time) else { continue }
+                let .Some(until) = ending(all, unit, go) else { continue }
+                let before = out.len()
+                add_flight(mut out, Flight { time: go, until, slot, kind: .Guess, from, to })
+                own = out.len() > before
+                seen = own
+            }
+        }
+        if seen { for i in 0..aimed.len() { if aimed[i].time == c.time && aimed[i].slot == slot { aimed[i].flown = true } } }
+    }
+    out.sort_by { a, b => (a.time * 10000.0).to_u64().cmp((b.time * 10000.0).to_u64()) }
+    move out
+}
+
+@derive(std.Json)
+priv struct Shot {
+    launchedMs: u64
+    endedMs: u64
+    slot: u64
+    kind: str
+    from: Vec<f64>
+    to: Vec<f64>
+    speed: Option<f64>
+    target: Option<u64>
+}
+
+@derive(std.Json)
+priv struct MissileReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Placer>> = .None
+    missiles: Option<Vec<Shot>> = .None
+}
+
+priv fn moment(s: Spark) -> u64 { (s.unit.to_u64() << 32) | to_ms(s.time) }
+
+// Each of 174,816 launches studied has a packet 411 of the same missile at that time.
+// Policy: of the packets 448, 0.1% do not read. A tenth says that this is not the format studied.
+priv fn check_missiles(e: Events) fails { Fault } {
+    let sized: Map<u64, bool> = Map.new()
+    for s in e.sparks { if s.packet == 411 { sized.insert(moment(s), true) } }
+    for s in e.sparks { if s.packet == 95 && sized.lookup(moment(s)) is .None { fail problem(.Conflict, "missile-launch") } }
+    let all = e.missiles.len() + e.lost_missiles
+    if all >= 100 && e.lost_missiles * 10 > all { fail problem(.Conflict, "missile-count") }
+}
+
+priv fn missiles(s: Study) -> MissileReport fails { Fault } {
+    let base = s.base ?? 0
+    // The one who fires a packet 448 was learned with these champion ids only.
+    if base != 0x40000151 { return MissileReport { version: s.version.clone() } }
+    if s.duration > 4096000 { fail problem(.Limit, "duration") }
+    check_motion(s, base)?
+    check_missiles(s.events)?
+    let cast = actors(s, base)
+    for i in 0..cast.len() {
+        // The last blocks can be later than the length of the match.
+        cast[i].gone = std.f64.MAX
+        // After a death nobody knows where a champion is until its next step.
+        for m in s.events.marks { if m.packet == 197 && m.param == cast[i].unit { cast[i].dead.push((m.time, m.time)) } }
+    }
+    let aimed: Vec<Aim> = []
+    let all: Vec<Shot> = []
+    for f in flights(s.events.missiles, s.events.sparks, s.events.casts, base, cast, mut aimed) {
+        all.push(Shot {
+            launchedMs: to_ms(f.time), endedMs: to_ms(f.until), slot: f.slot,
+            kind: match f.kind { .Spell => "spell", .Attack => "attack", .Guess => "cast" },
+            from: [tenths(f.from.x), tenths(f.from.z)], to: [tenths(f.to.x), tenths(f.to.z)],
+            speed: if f.speed > 0.0 { .Some(tenths(f.speed)) } else { .None },
+            target: champion_slot(f.goal, base),
+        })
+    }
+    let players: Vec<Placer> = []
+    for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
+    MissileReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), missiles: .Some(move all) }
+}

@@ -439,7 +439,8 @@ measured field table in [docs/FIELDS.md](FIELDS.md) to start from.
   `NEUTRAL_MINIONS_KILLED`, `GOLD_EARNED`.
 - [ ] **Spell names for spell casts.** `PKT_NPC_CastSpellAns_s` is
   typed but carries a 32-bit spell id, not a plain FNV-1a hash of the
-  spell name; probably a hash of a game-data path.
+  spell name. On 12.22 to 13.2 and on 16.24 it is the ELF hash of the name
+  in lower case ([why](REFERENCE_HENRY_ZHU.md#what-helped-on-1624)). Try that on 16.9.
 - [ ] **Champion roster from the keyframe hero records** instead of
   "net ids are contiguous in statsJson order". Verified on 16.9 and
   cross-checked by the file-only detector, but still an assumption.

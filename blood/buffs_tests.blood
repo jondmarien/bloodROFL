@@ -1,0 +1,27 @@
+namespace replay
+
+priv fn added_boon(time: f64, slot: u32, kind: u8, name: u32) -> Boon { Boon { time, unit: 102, slot, name, added: true, kind, caster: 107 } }
+
+priv fn ended_boon(time: f64, slot: u32, name: u32) -> Boon { Boon { time, unit: 102, slot, name, added: false } }
+
+test "a buff lasts until its slot is free or taken by the next" {
+    let boons: Vec<Boon> = [
+        // The end of one that runs from the start, which no event adds.
+        ended_boon(0.5, 3, 9), added_boon(1.0, 4, 5, 0x64acc95), added_boon(1.5, 256, 27, 2), ended_boon(2.0, 4, 0x64acc95),
+        added_boon(3.0, 4, 11, 3), added_boon(4.0, 4, 10, 4), ended_boon(4.5, 4, 4), ended_boon(5.0, 4, 4),
+    ]
+    boons.push(Boon { time: 6.0, unit: 99, slot: 1, name: 5, added: true })
+    boons.push(Boon { time: 7.0, unit: 109, slot: 1, name: 5, added: true, kind: 13, caster: 500 })
+    let all = buff_list(boons, 100)?
+    assert all.len() == 5
+    assert all[0].slot == 2 && all[0].startedMs == 1000 && all[0].endedMs == .Some(2000) && all[0].type == 5 && all[0].kind == .Some("stun")
+    assert all[0].nameHash == "0x64acc95" && all[0].caster == .Some(7)
+    assert all[1].endedMs is .None && all[1].kind is .None && all[1].nameHash == "0x0000002"
+    assert all[2].endedMs == .Some(4000) && all[3].endedMs == .Some(4500) && all[3].type == 10 && all[3].kind is .None
+    assert all[4].slot == 9 && all[4].caster is .None && all[4].kind == .Some("damageOverTime")
+}
+
+test "a removal that names another buff, or a hash that is too long, is refused" {
+    assert (try buff_list([added_boon(1.0, 4, 5, 1), ended_boon(2.0, 4, 2)], 100)).is_err()
+    assert (try buff_list([added_boon(1.0, 4, 5, 0x10000000)], 100)).is_err()
+}

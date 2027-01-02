@@ -35,6 +35,10 @@ priv struct Events {
     want_pings: bool = false
     want_channels: bool = false
     want_paths: bool = false
+    want_missiles: bool = false
+    want_boons: bool = false
+    // Their stacks too. Only with `want_boons`.
+    want_stacks: bool = false
     marks: Vec<Mark> = []
     legs: Vec<Leg> = []
     spawns: Vec<Spawn> = []
@@ -50,6 +54,11 @@ priv struct Events {
     vitals: Vec<Vital> = []
     calls: Vec<Call> = []
     channels: Vec<Channel> = []
+    missiles: Vec<Missile> = []
+    sparks: Vec<Spark> = []
+    // Blocks of packet 448 that do not read.
+    lost_missiles: u64 = 0
+    boons: Vec<Boon> = []
 }
 
 priv fn keep_mark(mut marks: Vec<Mark>, time: f64, packet: u16, param: u32, payload: [u8]) {
@@ -192,7 +201,8 @@ priv fn study(path: str, wanted: Events) -> Study needs { Win } fails { Fault } 
         want_score: wanted.want_score, want_units: wanted.want_units, want_notes: wanted.want_notes, want_economy: wanted.want_economy, want_snaps: wanted.want_snaps,
         names: by_length(UNIT_NAMES), monsters: by_length(MONSTER_NAMES),
         want_hits: wanted.want_hits, want_casts: wanted.want_casts, want_health: wanted.want_health,
-        want_pings: wanted.want_pings, want_channels: wanted.want_channels, want_paths: wanted.want_paths,
+        want_pings: wanted.want_pings, want_channels: wanted.want_channels, want_paths: wanted.want_paths, want_missiles: wanted.want_missiles,
+        want_boons: wanted.want_boons, want_stacks: wanted.want_stacks,
     }
     let _ = walk(h, f, m, adapter(f.version)?, mut events)?
     if events.marks.len() >= MAX_MARKS { fail problem(.Limit, "marks") }

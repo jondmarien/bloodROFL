@@ -21,8 +21,9 @@ test "the clock pads seconds" {
 }
 
 test "the map has blue at the bottom left" {
-    let blue = spot(0.0, 0.0, 750.0)
-    let red = spot(15000.0, 15000.0, 750.0)
+    let all = lens(Eye {}, 750.0, 750.0, 0.0)
+    let blue = spot(0.0, 0.0, all)
+    let red = spot(15000.0, 15000.0, all)
     assert blue.x == 0.0 && blue.y == 750.0 && red.x == 750.0 && red.y == 0.0
 }
 
@@ -67,13 +68,18 @@ priv fn reviewed() -> Show {
         lead: [(0.0, 0.0), (40.0, 2500.0), (80.0, -1200.0)],
     }
     let lines: Vec<str> = []
-    for e in f.events { lines.push(told(f, e)) }
-    Show { film: .Some(move f), lines: move lines, at: 50.0 }
+    let short: Vec<str> = []
+    for e in f.events {
+        lines.push(told(f, e))
+        short.push(told_short(f, e))
+    }
+    Show { film: .Some(move f), lines: move lines, brief: move short, at: 50.0 }
 }
 test "events are told in words" {
     let s = reviewed()
     assert s.lines[0] == "Hero1 killed Hero7" && s.lines[1] == "Hero2 died"
     assert s.lines[2] == "Red: Infernal dragon" && s.lines[3] == "Blue: top outer turret"
+    assert s.brief[0] == "Hero1 › Hero7" && s.brief[1] == "Hero2 died" && s.brief[2] == "Infernal dragon"
     assert lead_in(65.0) == 55.0 && lead_in(4.0) == 0.0
 }
 
@@ -102,15 +108,28 @@ test "the review tools draw in any window, with any selection" {
             let s = reviewed()
             // The last champion has no known items, and slot 10 stands for no selection.
             s.picked = if slot < 10 { .Some(slot) } else { .None }
+            s.small = Small { teams: slot % 2 == 1, events: slot % 3 == 1, gold: slot % 4 == 1, none: slot == 8 }
             let w = ui.Scene.open<Msg>(64, size.0, size.1)
             let sh = ui.FakeShell {}
             assert w.step_with(s, mut sh, ui.OutlineText {}, draw) is ui.engine.FrameKind.Rebuild { cause: _ }
         }
     }
-    let big = plan(ui.Size { w: 1400.0, h: 920.0 })
-    assert big.events && big.graph && big.side > 700.0
-    let tiny = plan(ui.Size { w: 640.0, h: 480.0 })
-    assert !tiny.events && !tiny.graph && tiny.side >= 300.0
+    let whole = ui.Size { w: 1400.0, h: 920.0 }
+    let big = plan(whole, Small {}, false)
+    assert big.events && big.over == 0.0 && big.graph && big.map.w > 700.0 && big.map.h > 700.0
+    // What is small gives its room to the map. A fight takes back that of the events.
+    let roomy = plan(whole, Small { teams: true, events: true, gold: true }, false)
+    assert roomy.map.w == 1368.0 && roomy.over == ROSTER_SMALL + EVENTS_SMALL + 2.0 * FRAME && roomy.map.h == big.map.h + GRAPH + 12.0 && !roomy.graph
+    assert plan(whole, Small { events: true }, true).over == EVENTS + FRAME
+    // Where the small events just fit, the fight that they open is shown too.
+    let narrow = ui.Size { w: 32.0 + ROSTER_SMALL + EVENTS_SMALL + 2.0 * FRAME + 400.0, h: 920.0 }
+    let both = Small { teams: true, events: true }
+    assert plan(narrow, both, false).events && plan(narrow, both, true).events && plan(narrow, both, true).over == ROSTER_SMALL + EVENTS + 2.0 * FRAME
+    assert !plan(ui.Size { w: narrow.w - 1.0, h: 920.0 }, both, false).events
+    let bare = plan(whole, Small { none: true }, true)
+    assert bare.map.w == 1368.0 && bare.over == 0.0 && !bare.teams && !bare.events
+    let tiny = plan(ui.Size { w: 640.0, h: 480.0 }, Small {}, false)
+    assert !tiny.events && !tiny.graph && tiny.map.w >= 300.0 && tiny.map.h >= 300.0
 }
 test "the list of events follows the match until it is held" {
     assert first_event(10, 9, 32, .None) == 0

@@ -2,6 +2,8 @@ Package {
     name: "viewer"
     version: "0.1.0"
     entry: "viewer.main"
+    // Without this, Windows opens a console beside the window.
+    ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [
         Dep { name: "replay", source: .Path { path: "../blood" }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

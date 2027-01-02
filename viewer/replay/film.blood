@@ -41,6 +41,16 @@ pub struct Film {
     shields: Vec<Vec<Guard>> = []
     // Spells and where they were aimed, by time.
     aims: Vec<Aim> = []
+    // Missiles of champions, by launch.
+    flights: Vec<Flight> = []
+    // Crowd control and buffs by slot, by time.
+    effects: Vec<Vec<Effect>> = []
+    // Everything with a label that is on a champion, the same way.
+    worn: Vec<Vec<Worn>> = []
+    // Every hit on a champion, by time.
+    hits: Vec<Harm> = []
+    // What the hits point to.
+    causes: Vec<Cause> = []
     buildings: Vec<Building>
     wards: Vec<Stake>
     // Kills and objectives in time order.
@@ -58,22 +68,6 @@ pub struct Refused {
     why: str
 }
 
-// Where an actor is, or none if it is not on the map.
-pub fn Actor.at(a: Actor, time: f64) -> Option<Point> {
-    if time < a.born || time >= a.gone { return .None }
-    for d in a.dead { if time >= d.0 && time < d.1 { return .None } }
-    let low: u64 = 0
-    let high = a.steps.len()
-    while low < high {
-        let mid = (low + high) / 2
-        if a.steps[mid].time <= time { low = mid + 1 } else { high = mid }
-    }
-    if low == 0 { return .None }
-    let s = a.steps[low - 1]
-    // Before its first step after a death a champion is still shown where it died.
-    for d in a.dead { if d.1 <= time && s.time < d.0 { return .None } }
-    .Some(along(s.points, s.speed * (time - s.time)))
-}
 
 pub fn Building.stands(b: Building, time: f64) -> bool {
     for f in b.fell { if time >= f && (b.back == 0.0 || time < f + b.back) { return false } }
@@ -204,17 +198,25 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
         CastReport { version: "" }
     } } }
     let aimed = if cast_report.casts is .Some(_) { aims(s.events.casts, base) } else { [] }
+    let shots = if s.events.missiles.is_empty() { [] } else { flights(s.events.missiles, s.events.sparks, s.events.casts, base, cast, mut aimed) }
+    let hurt = if without(refused, "damage") { DamageReport { version: "" } } else { damage(s) catch { Fault { .. } => {
+        refused.push("damage")
+        DamageReport { version: "" }
+    } } }
     let books = ledgers(s, base, money, tally)
+    let (hits, causes): (Vec<Harm>, Vec<Cause>) = if hurt.hits is .Some(_) { harms(s, base, books) } else { ([], []) }
+    for i in 0..s.people.len() { cast[i].name = title_of(cast[i].name) }
     let lead = lead_of(books)
     Film {
         version: s.version.clone(), seconds: end, actors: move cast, health: move vigor, shields: move shields,
-        aims: move aimed, buildings: if without(refused, "objectives") && s.events.notes.is_empty() { [] } else { buildings(s.events.notes) }, wards: move stakes, events: events(kills, taken.objectives ?? []),
+        aims: move aimed, flights: move shots, effects: if s.events.boons.is_empty() { [] } else { effects(s.events.boons, base) },
+        worn: if s.events.boons.is_empty() { [] } else { worn(s.events.boons, base) }, hits: move hits, causes: move causes, buildings: if without(refused, "objectives") && s.events.notes.is_empty() { [] } else { buildings(s.events.notes) }, wards: move stakes, events: events(kills, taken.objectives ?? []),
         ledgers: move books, lead: move lead, recalls: move channels, refused: move refused,
     }
 }
 
 // What a match can be shown without. Not so movement, units and deaths.
-priv const PARTS: [str; 7] = ["score", "health", "wards", "objectives", "economy", "recalls", "casts"]
+priv const PARTS: [str; 10] = ["score", "health", "wards", "objectives", "economy", "recalls", "casts", "damage", "missiles", "buffs"]
 
 priv fn core() -> Events { Events { want_legs: true, want_paths: true, want_units: true } }
 
@@ -229,6 +231,12 @@ priv fn ask(mut e: Events, part: str) {
             e.want_snaps = true
         }
         "recalls" => e.want_channels = true,
+        "damage" => e.want_hits = true,
+        "missiles" => e.want_missiles = true,
+        "buffs" => {
+            e.want_boons = true
+            e.want_stacks = true
+        }
         _ => e.want_casts = true,
     }
 }

@@ -1,0 +1,66 @@
+namespace replay
+
+// What is on a champion, for the list below its items. Only buffs with a label are kept.
+
+pub struct Worn {
+    from: f64
+    until: f64
+    // A place in LABELS.
+    what: u64
+    // The number of stacks from a time on.
+    stacks: Vec<(f64, u32)> = []
+}
+
+// By champion and in time order. What is never removed stays to the end.
+priv fn worn(boons: Vec<Boon>, base: u32) -> Vec<Vec<Worn>> {
+    let out: Vec<Vec<Worn>> = []
+    for _ in 0u64..10 { out.push([]) }
+    let book: Map<u32, u64> = Map.new()
+    for i in 0..LABELS.len() { book.insert(LABELS[i].name, i) }
+    // The place of a running buff by champion and slot.
+    let running: Map<u32, u64> = Map.new()
+    for b in boons {
+        let .Some(slot) = champion_slot(b.unit, base) else { continue }
+        let key = slot.to_u32() * 1024 + b.slot
+        let now = running.lookup(key)
+        if b.count is .Some(n) {
+            if now is .Some(i) { out[slot][i].stacks.push((b.time, n)) }
+            continue
+        }
+        if now is .Some(i) {
+            out[slot][i].until = b.time
+            running.remove(key)
+        }
+        if !b.added { continue }
+        let .Some(what) = book.lookup(b.name) else { continue }
+        running.insert(key, out[slot].len())
+        out[slot].push(Worn { from: b.time, until: NEVER, what })
+    }
+    move out
+}
+
+@derive(Copy)
+pub struct Wearing {
+    what: u64
+    stacks: u32
+    until: f64
+}
+
+// At a moment, what matters most first. The same buff from two champions counts once.
+pub fn wearing(all: Vec<Worn>, at: f64) -> Vec<Wearing> {
+    let out: Vec<Wearing> = []
+    for w in all {
+        if w.from > at { break }
+        if w.until <= at { continue }
+        let stacks: u32 = 0
+        for s in w.stacks { if s.0 <= at { stacks = s.1 } }
+        let i: u64 = 0
+        while i < out.len() && LABELS[out[i].what].text != LABELS[w.what].text { i += 1 }
+        if i == out.len() { out.push(Wearing { what: w.what, stacks, until: w.until }) } else {
+            out[i].until = std.f64.max(out[i].until, w.until)
+            if stacks > out[i].stacks { out[i].stacks = stacks }
+        }
+    }
+    out.sort_by { a, b => LABELS[a.what].rank.cmp(LABELS[b.what].rank) }
+    move out
+}

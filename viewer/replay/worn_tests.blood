@@ -1,0 +1,39 @@
+namespace replay
+
+priv fn gains(time: f64, slot: u32, name: u32) -> Boon { Boon { time, unit: 102, slot, name, added: true } }
+
+priv fn count_of(time: f64, slot: u32, n: u32) -> Boon { Boon { time, unit: 102, slot, name: 0, added: false, count: .Some(n) } }
+
+test "the stacks of a buff are read" {
+    // The number, the slot and the name.
+    let raw: Vec<u8> = [0, 0]
+    push_number(mut raw, 300, plain_kind)
+    raw.push(9)
+    push_number(mut raw, 0x5e8ad3c, plain_counted_name)
+    let .Some(b) = read_count(raw.view_of(), 8.0, 0x40000151) else { assert false }
+    assert b.count == .Some(300) && b.slot == 9 && b.name == 0x5e8ad3c && !b.added
+    for n in 0..raw.len() { assert read_count(raw.view_of()[..n], 8.0, 1) is .None }
+    // Bits 7 to 9 can say 2 without a number.
+    let short: Vec<u8> = [0, 3, 9]
+    push_number(mut short, 0x5e8ad3c, plain_counted_name)
+    let .Some(two) = read_count(short.view_of(), 8.0, 1) else { assert false }
+    assert two.count == .Some(2) && one_to_one(plain_counted_name)
+}
+
+test "a champion wears a buff with its stacks until it is removed" {
+    let all = worn([
+        // The dragon stays, Ignite goes, and a buff without a label is not listed.
+        gains(1.0, 4, 0x5e8ad3c), count_of(1.0, 4, 1), gains(2.0, 5, 0x1234567), count_of(2.5, 5, 7), gains(3.0, 6, 0x6364f24),
+        count_of(5.0, 4, 2), Boon { time: 6.0, unit: 102, slot: 6, name: 0x6364f24, added: false }, count_of(6.5, 6, 9),
+    ], 100)
+    assert all.len() == 10 && all[2].len() == 2 && all[3].is_empty()
+    let early = wearing(all[2], 4.0)
+    assert early.len() == 2 && LABELS[early[0].what].text == "Infernal dragon" && early[0].stacks == 1 && early[0].until == NEVER
+    assert LABELS[early[1].what].text == "Ignite" && early[1].stacks == 0 && early[1].until == 6.0
+    let late = wearing(all[2], 7.0)
+    assert late.len() == 1 && late[0].stacks == 2
+}
+
+test "every label has one hash, and they are in order" {
+    for i in 1..LABELS.len() { assert LABELS[i - 1].name < LABELS[i].name }
+}

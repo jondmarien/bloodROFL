@@ -181,8 +181,10 @@ and take one file. They share these rules:
 | [`casts`](#casts) | v0.6.0 | 70 to 210 KB |
 | [`pings`](#pings) | v0.6.0 | 10 to 35 KB |
 | [`recalls`](#recalls) | v0.6.0 | 4 to 10 KB |
-| [`all`](#all-timelines) | v0.6.1 | 1.8 to 3.9 MB |
+| [`all`](#all-timelines) | v0.6.1 | 2.5 to 6.4 MB |
 | [`paths`](#paths) | v0.7.0 | 8 to 11 MB |
+| [`buffs`](#buffs) | v0.8.0 | 0.4 to 1.3 MB |
+| [`missiles`](#missiles) | v0.8.0 | 0.5 to 1.1 MB |
 
 ## Death timeline
 
@@ -378,7 +380,7 @@ off. It does not say why. `startedMs` is about half a second after the key press
 & $exe all $file | Set-Content timelines.json -Encoding utf8
 ```
 
-`all` prints one object with a key for each of the fourteen timelines, such as `deaths` and
+`all` prints one object with a key for each of the sixteen timelines, such as `deaths` and
 `score`. Each holds exactly what its own command prints, with its own `timeline` and `players`.
 
 If one timeline refuses the replay, its key is `null`, `errors` has its name with the error that
@@ -394,6 +396,45 @@ seconds.
 
 `paths` lists every step of champions, lane minions, monsters and pets, about 8 to 11 MB of JSON.
 It is not part of `all`. [The study](research/16.24-paths.md) has the fields and the evidence.
+
+## Buffs
+
+`buffs` lists the buffs that champions get, by start.
+
+| Field | Meaning |
+|---|---|
+| `startedMs`, `endedMs` | Game times. `endedMs` is when the buff was removed, or `null` if it never was |
+| `slot` | The champion that has the buff |
+| `type` | The number of the game's own list of types |
+| `kind` | A word for the types that the study confirmed by a readable name: `helps`, `hurts`, `stun`, `slow`, `root`, `knockUp`, `knockBack`, `silence`, `taunt`, `charm`, `flee`, `blind`, `disarm`, `nearSight`, `haste`, `heal`, `poison`, `damageOverTime`, `spellShield` or `invulnerable`. Otherwise `null` |
+| `nameHash` | The hash of the script name, such as `0x64acc95` for `SummonerHaste`. The replay does not hold the name |
+| `caster` | The champion that gave it, or `null` for any other unit |
+
+**Buffs that run from the start of the game can be missing.** The replay states them in keyframes only, which this
+command does not read. Stacks and planned ends are not listed either.
+
+A buff that does not read to its last byte, or a removal that names another buff than the one in its slot, gives
+exit 1 and no output. [The study](research/16.24-buffs.md) has the evidence.
+
+## Missiles
+
+`missiles` lists what champions fire, by launch.
+
+| Field | Meaning |
+|---|---|
+| `launchedMs`, `endedMs` | Game times. The end is a hit, the end of its way, or the last touch if no end was seen. One that follows a target ends where it stops |
+| `slot` | The champion that fired it |
+| `kind` | `spell` for one with a packet of its own, `attack` for a basic attack, `cast` for one that is made from the cast |
+| `from`, `to` | `[x, z]` in map units. `to` is the end of the range for a `spell`, the place of the target for an `attack` and the aimed place for a `cast`. A missile can stop before it |
+| `speed` | The stored speed in map units per second. `null` if there is none, as for every `attack` and `cast`. It is the speed at the launch: some missiles speed up, slow down or turn on the way |
+| `target` | The slot of the champion it is meant for. `null` if that is another unit or nobody, and for every `cast` |
+
+Two missiles of one spell that fly the same way at once are listed once. Left out are missiles that would fly less than
+50 units or longer than 12 seconds, those without any end, attacks of a champion that has not moved since its death,
+and the 0.2% of spell missiles that cannot be read, none of which was fired by a champion in the replays studied. A replay with other champion ids is `unverified`.
+
+If a launch lacks the packet that comes with each, or more than a tenth of the spell missiles cannot be read, the
+command gives exit 1, `Conflict` and no output. [The study](research/16.24-missiles.md) has the evidence.
 
 ## Match viewer
 
@@ -413,8 +454,7 @@ Do one of these:
 .\rofl-viewer.exe 'C:\Replays\QA-1.rofl' --at 900
 ```
 
-The match starts to play at once. A console window opens beside the viewer when it is not started
-from a terminal. Leave it open, because closing it ends the viewer.
+The match starts to play at once. No console window opens, and a terminal does not wait for the viewer.
 
 It shows the builds and the kind of game that `objectives` supports. For any other replay it says
 `This replay cannot be shown` and why. If a timeline such as health, wards or economy does
@@ -427,14 +467,18 @@ It uses the `ui` package of Blood, whose Windows UI Blood calls experimental.
 
 | Where | What it shows | What you can do |
 |---|---|---|
-| Map | Champions with a green ring for health, a white part for shields, and a cyan ring while they recall. A line that fades shows where a spell was aimed | |
-| Teams | Level, kills / deaths / assists, CS, and health with shields, `recalling` or the time until the respawn | Click a champion for its items and gold |
+| Map | Champions with a green ring for health, a white part for shields, and a cyan ring while they recall. Missiles with a trail, attacks as small dots, and a line that fades for spells without a missile | During a fight **Whole map** and **Zoom to the fight** change the view. The small map shows where you are |
+| Teams | Level, kills / deaths / assists, CS, and health with shields such as `94% +348`, `recalling` or the time until the respawn. Tags say what is on the champion, and crowd control how long it takes in all | Click a champion for its items and gold, and for what is on it now: dragons, runes, buffs of items and champions, with stacks and the time left |
 | Events | Every kill and objective, gray if still to come | Click one to go to ten seconds before it. The wheel holds the list until you click or seek |
+| Fight | After a click on a kill: the health of the victim with a dot for each hit by a champion, who did how much damage with what, who held it for how long, and what it dealt back. `Q` `W` `E` `R` are the spells, `P` is the passive and `Summoner` a summoner spell | Click or drag on the health to go there. **Close** ends it |
 | Graph | Gold earned by blue less that of red. Above the line blue leads | Click or drag to go there |
-| Bar | The time and the length of the match | Play and pause, jump ten seconds, drag the slider, open another replay. `1x` doubles the speed with each click, up to 16x, and then starts again |
-| Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay |
+| Bar | The time and the length of the match | Play and pause, jump ten seconds, drag the slider, open another replay. `1x` doubles the speed with each click, up to 16x, and then starts again. **Teams**, **Events** and **Gold** make that part small or full again, and **Hide lists** takes teams and events away. The map takes the room |
+| Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay. T, E and G do the same as **Teams**, **Events** and **Gold**, and H as **Hide lists** |
 
-The events need a window at least 1,150 wide, and the graph one at least 700 high.
+The events need a window at least 1,150 wide, or 794 if teams and events are small. The graph needs one at least 700 high.
+Small teams and events lie on the map at its top right, and are equally high. The small teams show names, scores and
+health. A click on a champion there opens the full list with its items. The small events say who killed whom as
+`Ryze › Lux`, in the color of the side. With a fight open they keep five lines, and the fight stands below them.
 
 ### What to know when reading it
 
@@ -445,9 +489,24 @@ The events need a window at least 1,150 wide, and the graph one at least 700 hig
   damage only may be missing. [The study](research/16.24-shields.md) has the evidence.
 - `Unknown item` is a slot that holds something whose id was not understood. If the inventory of a
   champion could not be rebuilt to its final items, none is shown.
-- Item names come from Riot's public Data Dragon list. `scripts/item-names.py` makes the table.
+- Names of items, champions and spells come from Riot's public Data Dragon lists. `scripts/item-names.py` and
+  `scripts/spell-names.py` make the tables.
+- A fight goes back from the death for as long as champions hit the victim at least every ten seconds. The
+  game gives assists for the same time. Damage is what the scoreboard counts, after armour and magic resistance.
+- The name beside damage comes from a number in the file. Many items share one number, and so do many runes. Where
+  nothing tells them apart, the panel says `Unnamed` beside `Item` or `Rune`. `Unknown` is a number without a known name, about 2%
+  of the damage between champions. A spell that a champion borrowed keeps the name that its owner gives it.
+  [The study](research/16.24-effects.md) has the evidence.
+- Missiles are those of champions. They speed up, slow down and follow their target as the file says. They end where
+  they hit something, where their range ends, or where
+  anything else stopped them. A hollow one is a spell whose speed is not in the file, so it flies evenly to where
+  it was aimed. [The study](research/16.24-missiles.md) has the evidence and the errors.
+- Tags show crowd control by its type and the big buffs. The time of a tag is from its start to its real end. The list
+  below the items has every buff with a known name, 655 in all. The names come from hidden numbers, and a few may be
+  wrong, most likely among the items. Buffs without a known name are left out, and so are those from before the start.
+  [The study](research/16.24-buffs.md) has the evidence.
 - A line goes to where a spell was aimed, which need not be where it lands: it can hit something on the
-  way, stop at its range or go on. Attacks and casts on oneself have no line. [The study](research/16.24-aim.md)
+  way, stop at its range or go on. Spells with a missile have none. Attacks and casts on oneself have no line. [The study](research/16.24-aim.md)
   has the evidence.
 - A champion can jump after a dash or teleport.
 
@@ -506,7 +565,7 @@ python -I scripts/research/deaths_16_24.py $corpus $legacy --expect 10 --exe "$o
 python -I scripts/research/vision_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 python -I scripts/research/positions_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 python -I scripts/research/wards_16_24.py $corpus $legacy --expect 10 --exe "$out\rofl.exe"
-foreach ($study in 'score', 'objectives', 'units', 'economy', 'stats', 'combat', 'health', 'pings', 'recalls', 'paths') {
+foreach ($study in 'score', 'objectives', 'units', 'economy', 'stats', 'combat', 'health', 'pings', 'recalls', 'paths', 'buffs', 'missiles') {
     python -I "scripts/research/${study}_16_24.py" $corpus $legacy --expect 10 --exe "$out\rofl.exe"
 }
 Push-Location blood

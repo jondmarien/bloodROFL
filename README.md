@@ -32,7 +32,7 @@ League saves a replay of every match you download, but Riot does not document th
 - 💥 **Fights.** Every hit on a champion, their health at each change, and the spells they cast.
 - 💰 **Economy.** Levels, gold and CS per minute, and every item bought, sold or swapped.
 - 🗺️ **Map.** Champion positions, enemy vision, wards, pings, recalls, minion waves and jungle monsters.
-- 🎬 **Match viewer.** Plays a 16.24 replay on a drawn map, with teams, events and the gold lead. [How to use it](#-match-viewer).
+- 🎬 **Match viewer.** Plays a 16.24 replay on a drawn map, with missiles, crowd control and the gold lead. Click a kill to see how it happened. [How to use it](#-match-viewer).
 - 🔍 **Integrity check.** Walks every record, compressed frame and block of 13 exact game builds.
 - 🔒 **Private by default.** Output leaves out player names, account IDs and full filenames. Only the match ID is kept.
 
@@ -73,7 +73,9 @@ These timelines work on patch 16.24 only, and each prints one JSON object:
 | `wards FILE` | Every ward with owner, kind, place, start and end |
 | `pings FILE` | Every ping with sender, kind and, where known, place |
 | `recalls FILE` | Every recall started, and when it finished |
-| `all FILE` | All fourteen in one object |
+| `buffs FILE` | Every buff a champion gets, with type, source, start and end |
+| `missiles FILE` | Every missile of a champion, with start, end, speed and target |
+| `all FILE` | All sixteen in one object |
 | `paths FILE` | Every step of champions, minions, monsters and pets, about 10 MB. Not part of `all` |
 
 ```powershell
@@ -115,9 +117,11 @@ A `null` means that the field does not apply, that no champion is named, or that
 
 ## 🎬 Match viewer
 
-![The match viewer 17:53 into a match. The map shows champions with health rings, minions, turrets and wards, lines where Teemo and Kindred aim a spell, and a cyan ring around Nilah, who is recalling. Beside it are both teams with their scores, the items of Yunara, and the list of kills and objectives, and below it the gold graph.](docs/images/match-viewer.png)
+![The match viewer 12:47 into a match, close up on a fight. Lux is rooted for 1.6 seconds while a missile of Kai'Sa flies in. Beside the map are both teams with their scores and tags such as Ghost and Ignited, the list of kills and objectives, and what killed Lux: health falling over seven seconds, and the damage of every spell, attack, item and rune of Kai'Sa, Ryze and Milio. Below is the gold graph.](docs/images/match-viewer.png)
 
-`rofl-viewer.exe` plays a 16.24 replay on a drawn map, without the game and without its art: champions with names, health and shields, minion waves, monsters, buildings and wards. A line shows where a spell was aimed, and a ring fills up while a champion recalls. Beside the map are both teams with level, score and CS, the items of the champion you click, a list of every kill and objective that you can click to jump there, and a graph of the gold lead.
+`rofl-viewer.exe` plays a 16.24 replay on a drawn map, without the game and without its art: champions with names, health and shields, minion waves, monsters, buildings and wards. Missiles fly to where they really ended, a line shows where other spells were aimed, and a ring fills up while a champion recalls. Beside the map are both teams with level, score, CS, and tags such as `Stunned`, `Baron` or `Ignited`, the items of the champion you click, a list of every kill and objective that you can click to jump there, and a graph of the gold lead.
+
+**Click a kill and the map zooms in on the fight.** A panel shows how the health of the victim went, which spells, attacks, items and runes of every attacker did how much damage, and how long each of them stunned, rooted or slowed it. Below stands what the victim dealt back.
 
 It is in the [release ZIP](#download) since v0.7.0. To open a replay, do one of these:
 
@@ -136,10 +140,13 @@ It is in the [release ZIP](#download) since v0.7.0. To open a replay, do one of 
 | Go to any time | Drag the slider, or click the gold graph |
 | Play faster | Click `1x`. Each click doubles the speed, up to 16x, and then it starts again |
 | Go to a kill or an objective | Click it in the list. It starts ten seconds before |
+| See how somebody died | Click the kill. The map zooms in, and the fight stands below the list. **Close** ends it |
+| See the whole map during a fight | Click **Whole map** on the map |
+| Get a bigger map | Click **Teams**, **Events** or **Gold** at the bottom right, or press T, E or G, to make them small. **Hide lists**, or H, takes teams and events away |
 | See the items and gold of a champion | Click it in the team list |
 | Open another replay | Ctrl+O |
 
-Make the window large: the list needs a width of 1,150 and the graph a height of 700. A console window opens beside the viewer when you double-click it. Leave it open, because closing it ends the viewer. It needs Windows 10 or later with Direct3D 12, and shows 16.24 replays of the normal game mode only. For any other file it says why it cannot show it. The [guide](docs/BLOOD-USAGE.md#match-viewer) explains what you see, and how to build the viewer yourself.
+Make the window large: the list needs a width of 1,150 and the graph a height of 700. It needs Windows 10 or later with Direct3D 12, and shows 16.24 replays of the normal game mode only. For any other file it says why it cannot show it. The [guide](docs/BLOOD-USAGE.md#match-viewer) explains what you see, and how to build the viewer yourself.
 
 ## 🚀 Quick start
 
@@ -248,7 +255,7 @@ Every output was checked for correctness and no sample was dropped. This session
 
 - **One patch.** The 15 timelines read 16.24 only, and rest on ten replays. Other builds need the same study first.
 - **Not everything is known.** `casts` misses about 3% of the casts that the scoreboard counts, and says how many per player. `pings` has a place for 1,583 of 2,183 pings. `items` can be `null` for a player whose inventory does not add up. Health is given for champions only.
-- **Most packets are not decoded.** The [survey](docs/research/16.24-packets.md) lists all 283 types with what is proved, likely or unknown. Buffs, attack animations and skill points are among the open ones.
+- **Most packets are not decoded.** The [survey](docs/research/16.24-packets.md) lists all 283 types with what is proved, likely or unknown. Attack animations and skill points are among the open ones. Buffs are read, but about half of them have no readable name.
 - **Structure, not content.** These replays carry no checksum, so changed payload bytes can go unnoticed.
 - **Long 16.24 games.** `transport` and the timelines refuse them from about 67 minutes of play. The clock rule was only studied in shorter games.
 - **Windows x64 only,** and the released programs are unsigned.
@@ -264,7 +271,7 @@ It will also never read a running game, unpack Riot's client or work around anti
 | The Rust crate, its status and roadmap | [RUST.md](docs/RUST.md) |
 | The replay format, byte by byte | [ROFL_FORMAT.md](docs/ROFL_FORMAT.md) |
 | Patch-by-patch support | [COMPATIBILITY.md](docs/COMPATIBILITY.md) |
-| Format research | 16.24: [deaths](docs/research/16.24-deaths.md) · [score](docs/research/16.24-score.md) · [objectives](docs/research/16.24-objectives.md) · [units](docs/research/16.24-units.md) · [economy](docs/research/16.24-economy.md) · [stats](docs/research/16.24-stats.md) · [damage and casts](docs/research/16.24-combat.md) · [health](docs/research/16.24-health.md) · [positions](docs/research/16.24-positions.md) · [vision](docs/research/16.24-vision.md) · [wards](docs/research/16.24-wards.md) · [movement of all units](docs/research/16.24-paths.md) · [pings](docs/research/16.24-pings.md) · [shields](docs/research/16.24-shields.md) · [aim](docs/research/16.24-aim.md) · [recalls](docs/research/16.24-recalls.md) · [all packets](docs/research/16.24-packets.md) · [transport](docs/research/16.24.md) · [older builds](docs/research/legacy-builds.md) |
+| Format research | 16.24: [deaths](docs/research/16.24-deaths.md) · [score](docs/research/16.24-score.md) · [objectives](docs/research/16.24-objectives.md) · [units](docs/research/16.24-units.md) · [economy](docs/research/16.24-economy.md) · [stats](docs/research/16.24-stats.md) · [damage and casts](docs/research/16.24-combat.md) · [health](docs/research/16.24-health.md) · [positions](docs/research/16.24-positions.md) · [vision](docs/research/16.24-vision.md) · [wards](docs/research/16.24-wards.md) · [movement of all units](docs/research/16.24-paths.md) · [pings](docs/research/16.24-pings.md) · [shields](docs/research/16.24-shields.md) · [aim](docs/research/16.24-aim.md) · [recalls](docs/research/16.24-recalls.md) · [missiles](docs/research/16.24-missiles.md) · [buffs](docs/research/16.24-buffs.md) · [causes of damage](docs/research/16.24-effects.md) · [all packets](docs/research/16.24-packets.md) · [transport](docs/research/16.24.md) · [older builds](docs/research/legacy-builds.md) |
 | Benchmarks | [by release](docs/benchmarks/releases.md) · [first comparison](docs/benchmarks/after/README.md) · [Rust scoreboard baseline](docs/benchmarks/README.md) · [Rust transport baseline](docs/benchmarks/transport/README.md) |
 
 To run the tests, use the build shell with `zstd.lib` set up and a built `rofl.exe`. The Python line needs only Python 3.11 or later and uses synthetic replays:

@@ -1,0 +1,119 @@
+namespace viewer
+
+priv fn hit(time: f64, from: replay.Origin, kind: u8, amount: f64, cause: u64) -> replay.Harm { replay.Harm { time, from, slot: 7, kind, amount, cause } }
+
+// Champion 7 dies at 30.0 after hits of 1 and a turret.
+priv fn brawl() -> Show {
+    let actors: Vec<replay.Actor> = []
+    for i in 0u64..10 { actors.push(hero(i)) }
+    actors[7].dead = [(30.0, 45.0)]
+    let health: Vec<Vec<replay.Vigor>> = []
+    for _ in 0u64..10 { health.push([]) }
+    health[7] = [
+        replay.Vigor { time: 1.0, share: 0.9 }, replay.Vigor { time: 20.1, share: 0.5 }, replay.Vigor { time: 26.0, share: 0.5 },
+        replay.Vigor { time: 28.1, share: 0.25 }, replay.Vigor { time: 30.0, share: 0.0 },
+    ]
+    let f = replay.Film {
+        version: "x", seconds: 100.0, actors: move actors, health: move health, buildings: [], wards: [], refused: [],
+        hits: [
+            hit(20.0, .Champion(1), 19, 800.0, 0), hit(25.0, .Champion(1), 20, 300.0, 1), hit(28.0, .Turret, 19, 400.0, 2),
+            replay.Harm { time: 29.0, from: .Champion(7), slot: 1, kind: 22, amount: 55.0, cause: 1 }, hit(30.0, .Champion(1), 19, 2.0, 1),
+        ],
+        causes: [replay.Cause { key: "Q", name: "Supreme Display of Talent" }, replay.Cause { key: "Attack", name: "Attacks" }, replay.Cause { key: "?", name: "Unknown" }],
+        events: [replay.Event { time: 30.0, kind: "kill", team: 100, who: .Some(1), victim: .Some(7) }],
+    }
+    let fight = fight_at(f, 7, 30.0)
+    Show { film: .Some(move f), lines: ["0:30  Hero1 killed Hero7"], brief: ["0:30  Hero1 › Hero7"], fight: move fight, at: 25.0 }
+}
+
+test "numbers and names are short enough to read" {
+    assert grouped(4.4) == "4" && grouped(999.6) == "1,000" && grouped(1449.0) == "1,449" && grouped(12045.0) == "12,045"
+    assert share_text(4.0, 1449.0) == "<1%" && share_text(870.0, 1449.0) == "60%" && share_text(0.0, 1449.0) == "0%" && share_text(0.0, 0.0) == "0%"
+    assert brief("Light Binding") == "Light Binding" && brief("Supreme Display of Talent") == "Supreme Display of…"
+}
+
+test "the health line starts at the fight and ends at the death" {
+    let s = brawl()
+    let .Some(f) = s.film else { assert false }
+    let .Some(w) = s.fight else { assert false }
+    assert w.from == 20.0 && w.marks.len() == 3
+    let line = curve(f, w, 19.5)
+    // A step that changes nothing is left out.
+    assert line.len() == 4 && line[0].0 == 19.5 && line[0].1 == 0.9 && line[1].1 == 0.5 && line[2].1 == 0.25
+    assert line[3].0 == 30.0 && line[3].1 == 0.0
+}
+
+test "a long fight still fits on its canvas" {
+    let s = brawl()
+    let .Some(f) = s.film else { assert false }
+    let .Some(w) = s.fight else { assert false }
+    f.health[7] = []
+    w.marks = []
+    for i in 0u64..3000 {
+        f.health[7].push(replay.Vigor { time: 20.0 + i.to_f64() / 300.0, share: if i % 2 == 0 { 0.4 } else { 0.6 } })
+        w.marks.push(20.0 + i.to_f64() / 300.0)
+    }
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, FIGHT, CURVE), 0)
+    slope(curve(f, w, 19.5), mut c)
+    assert c.len() > 100 && c.dropped() == 0
+    let d = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, FIGHT, CURVE), 0)
+    marks(f, w, 19.5, 25.0, mut d)
+    assert d.len() > 40 && d.dropped() == 0
+}
+
+test "the fight is drawn below the events, and they keep room" {
+    let s = brawl()
+    let .Some(w) = s.fight else { assert false }
+    assert fight_height(w, 744.0) < 744.0 * 0.5 && fight_height(w, 180.0) == 180.0
+    let scene = ui.Scene.open<Msg>(64, 1400.0, 920.0)
+    let sh = ui.FakeShell {}
+    assert scene.step_with(s, mut sh, ui.OutlineText {}, draw) is ui.engine.FrameKind.Rebuild { cause: _ }
+}
+
+test "who held the victim is told, even without damage, and a friend is not" {
+    let s = brawl()
+    let .Some(f) = s.film else { assert false }
+    for _ in 0u64..10 { f.effects.push([]) }
+    let slow: u64 = 19
+    assert replay.EFFECTS[slow].word == "Slowed" && replay.EFFECTS[1].word == "Stunned"
+    f.effects[7] = [
+        replay.Effect { from: 19.5, until: 21.0, what: 1, by: .Some(1) }, replay.Effect { from: 20.0, until: 99.0, what: slow, by: .Some(2) },
+        replay.Effect { from: 22.0, until: 24.0, what: slow, by: .Some(8) },
+    ]
+    let .Some(w) = fight_at(f, 7, 30.0) else { assert false }
+    assert w.holds.len() == 2 && w.holds[0].by == 1 && w.holds[0].seconds == 1.5 && w.holds[1].by == 2 && w.holds[1].seconds == 10.0
+    assert w.taken.len() == 3 && w.taken[2].who == replay.Origin.Champion(2) && w.taken[2].amount.sum() == 0.0
+    // On the card the worst comes first, each once, as far as there is room.
+    let early = tags_at(f, 7, 20.5)
+    assert early.len() == 2 && early[0].0 == 1 && early[0].1 == 1.5 && early[1].0 == slow && early[1].1 == 79.0
+    assert tags_at(f, 7, 23.0).len() == 1 && tags_at(f, 7, 19.0).is_empty()
+    assert tag_text(1, 1.6) == "Stunned 1.6 s" && tag_text(18, 0.0) == "Baron"
+    assert fitting(early, "Lux", "97%").len() == 2 && fitting(early, "Renata Glasc", "100% +1200").len() == 0
+    s.film = .Some(move f)
+    let scene = ui.Scene.open<Msg>(64, 1400.0, 920.0)
+    let sh = ui.FakeShell {}
+    s.at = 20.5
+    assert scene.step_with(s, mut sh, ui.OutlineText {}, draw) is ui.engine.FrameKind.Rebuild { cause: _ }
+}
+
+test "a full sky fits on its canvas" {
+    let s = brawl()
+    let .Some(f) = s.film else { assert false }
+    let here = replay.Point { x: 5000.0, z: 5000.0 }
+    for i in 0u64..80 {
+        f.flights.push(replay.Flight { time: 10.0, until: 12.0, slot: i % 10, kind: if i % 3 == 0 { .Spell } else if i % 3 == 1 { .Guess } else { .Attack }, from: here, to: replay.Point { x: 9000.0, z: 9000.0 } })
+    }
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 700.0, 700.0), 0)
+    let close = lens(Eye { x: 4000.0, z: 4000.0, span: 4000.0 }, 700.0, 700.0, 0.0)
+    shots(f, 11.0, close, mut c)
+    assert c.len() > 180 && c.dropped() == 0
+    let d = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 700.0, 700.0), 0)
+    shots(f, 12.0, close, mut d)
+    assert d.len() == 0
+}
+
+test "without the hits there is no fight to show" {
+    let s = sample()
+    let .Some(f) = s.film else { assert false }
+    assert fight_at(f, 7, 30.0) is .None
+}

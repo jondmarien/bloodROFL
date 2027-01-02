@@ -54,7 +54,7 @@ test "each part asks for its own packets, and together for all" {
     assert !all.want_score && !all.want_health && all.want_legs && all.want_paths && all.want_units
     for p in PARTS { ask(mut all, p) }
     assert all.want_score && all.want_health && all.want_spawns && all.want_notes && all.want_economy && all.want_snaps
-    assert all.want_channels && all.want_casts
+    assert all.want_channels && all.want_casts && all.want_hits && all.want_missiles && all.want_boons
     let one = core()
     ask(mut one, "health")
     assert one.want_health && !one.want_casts && !one.want_score

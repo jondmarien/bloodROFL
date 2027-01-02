@@ -1,0 +1,362 @@
+namespace viewer
+
+// The map: what part of it is seen, and what is drawn on it. Everything is a shape of our own.
+
+const WORLD: f64 = 15000.0
+
+// The part of the map that is seen: its bottom left corner and how wide it is, in units of the map.
+@derive(Copy)
+struct Eye {
+    x: f64 = 0.0
+    z: f64 = 0.0
+    span: f64 = 15000.0
+}
+
+// That part on a canvas of `w` by `h` points. It fills the largest square in the middle of what is free, and what
+// lies beside it is seen too. Something else covers the last `over` points on the right.
+@derive(Copy)
+struct Lens {
+    eye: Eye
+    w: f32
+    h: f32
+    side: f32
+    left: f32
+}
+
+fn lens(eye: Eye, w: f32, h: f32, over: f32) -> Lens {
+    let side = std.f32.min(w - over, h)
+    Lens { eye, w, h, side, left: (w - over - side) / 2.0 }
+}
+
+fn spot(x: f64, z: f64, l: Lens) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(l.left + ((x - l.eye.x) / l.eye.span).to_f32() * l.side, (l.h + l.side) / 2.0 - ((z - l.eye.z) / l.eye.span).to_f32() * l.side)
+}
+
+// What stands for something real grows with the map, but less, so that close ones stay apart.
+fn grow(l: Lens) -> f32 { std.f32.min(std.f64.sqrt(WORLD / l.eye.span).to_f32(), 2.0) }
+
+fn near(e: Eye) -> bool { e.span < WORLD * 0.9 }
+
+fn seen(p: ui.canvas.Pt, l: Lens) -> bool { p.x > -20.0 && p.y > -20.0 && p.x < l.w + 20.0 && p.y < l.h + 20.0 }
+
+fn frame(mut c: ui.canvas.Ctx, l: Lens) { c.set_clip(ui.Rect.new(0.0, 0.0, l.w, l.h)) }
+
+// Seconds before and after a fight in which the map shows only its place. A click on it starts ten before its end.
+const LEAD: f64 = 12.0
+const AFTER: f64 = 4.0
+
+// Where the view begins around a middle, without looking far past the end of the map.
+fn edge_of(middle: f64, span: f64) -> f64 { std.f64.max(-200.0, std.f64.min(middle - span / 2.0, WORLD + 200.0 - span)) }
+
+// Where a fight takes place: everyone in it over its last ten seconds, except who reached in from afar.
+fn place_of(f: replay.Film, w: replay.Fight) -> Eye {
+    let who: Vec<u64> = [w.victim]
+    for s in w.taken { if s.who is .Champion(i) { who.push(i) } }
+    for s in w.dealt { if s.who is .Champion(i) { who.push(i) } }
+    let low: (f64, f64) = (1.0e9, 1.0e9)
+    let high: (f64, f64) = (-1.0e9, -1.0e9)
+    let time = std.f64.max(w.from, w.to - 10.0)
+    // The victim is not on the map any more when it is dead.
+    while time < w.to + 0.25 {
+        let now = std.f64.min(time, w.to - 0.05)
+        time += 0.25
+        let .Some(v) = f.actors[w.victim].at(now) else { continue }
+        for i in who {
+            let .Some(p) = f.actors[i].at(now) else { continue }
+            if (p.x - v.x).abs() > 2500.0 || (p.z - v.z).abs() > 2500.0 { continue }
+            low = (std.f64.min(low.0, p.x), std.f64.min(low.1, p.z))
+            high = (std.f64.max(high.0, p.x), std.f64.max(high.1, p.z))
+        }
+    }
+    if low.0 > high.0 { return Eye {} }
+    let span = std.f64.max(3200.0, std.f64.min(std.f64.max(high.0 - low.0, high.1 - low.1) + 1600.0, 7500.0))
+    Eye { x: edge_of((low.0 + high.0) / 2.0, span), z: edge_of((low.1 + high.1) / 2.0, span), span }
+}
+
+// A step of `seconds` towards what should be seen. It takes about a third of a second.
+fn towards(e: Eye, want: Eye, seconds: f64) -> Eye {
+    let left = std.f64.max(0.0, 1.0 - 10.0 * seconds)
+    let to = Eye { x: want.x + (e.x - want.x) * left, z: want.z + (e.z - want.z) * left, span: want.span + (e.span - want.span) * left }
+    if settled(to, want) { want } else { to }
+}
+
+fn settled(e: Eye, want: Eye) -> bool { (e.x - want.x).abs() < 8.0 && (e.z - want.z).abs() < 8.0 && (e.span - want.span).abs() < 8.0 }
+
+fn stroke(width: f32, ink: ui.Color) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
+}
+
+fn disc(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, r: f32, ink: ui.Color) {
+    c.arc(p, r / 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: r, ink })
+}
+
+fn circle(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, r: f32, width: f32, ink: ui.Color) {
+    c.arc(p, r, 0.0, 6.2832, ui.canvas.StrokeStyle { width, ink })
+}
+
+fn dark() -> ui.Color { ui.Color.srgb(14, 15, 18, 1.0) }
+
+fn ground(l: Lens, mut c: ui.canvas.Ctx) {
+    frame(mut c, l)
+    // Close up, a line every 1,000 units gives a feeling for distance. Most spells reach about that far.
+    if near(l.eye) {
+        let hair = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(28, 30, 36, 1.0) }
+        for k in 1u64..15 {
+            let p = spot(k.to_f64() * 1000.0, k.to_f64() * 1000.0, l)
+            if p.x > 0.0 && p.x < l.w { c.line(ui.canvas.Pt.new(p.x, 0.0), ui.canvas.Pt.new(p.x, l.h), hair) }
+            if p.y > 0.0 && p.y < l.h { c.line(ui.canvas.Pt.new(0.0, p.y), ui.canvas.Pt.new(l.w, p.y), hair) }
+        }
+    }
+    // Points per point of the map at its usual size.
+    let unit = l.side / 760.0 * (WORLD / l.eye.span).to_f32()
+    let lane = stroke(15.0 * unit, ui.Color.srgb(44, 50, 60, 1.0))
+    let river = stroke(38.0 * unit, ui.Color.srgb(24, 46, 66, 1.0))
+    c.quad_bezier(spot(1900.0, 12700.0, l), spot(4600.0, 11000.0, l), spot(7400.0, 7400.0, l), river)
+    c.quad_bezier(spot(7400.0, 7400.0, l), spot(10200.0, 3800.0, l), spot(12800.0, 2100.0, l), river)
+    let top: [(f64, f64); 4] = [(1250.0, 2600.0), (1250.0, 12200.0), (2700.0, 13600.0), (12200.0, 13600.0)]
+    let bot: [(f64, f64); 4] = [(2600.0, 1250.0), (12200.0, 1250.0), (13600.0, 2700.0), (13600.0, 12200.0)]
+    for i in 1..4 {
+        c.line(spot(top[i - 1].0, top[i - 1].1, l), spot(top[i].0, top[i].1, l), lane)
+        c.line(spot(bot[i - 1].0, bot[i - 1].1, l), spot(bot[i].0, bot[i].1, l), lane)
+    }
+    c.line(spot(2600.0, 2600.0, l), spot(12200.0, 12200.0, l), lane)
+    let base = (2300.0 / l.eye.span).to_f32() * l.side
+    disc(mut c, spot(1500.0, 1500.0, l), base, blue().with_alpha(0.05))
+    disc(mut c, spot(13300.0, 13300.0, l), base, red().with_alpha(0.05))
+    // Pits of the baron and the dragon.
+    circle(mut c, spot(5000.0, 10400.0, l), 26.0 * unit, 1.5, dim())
+    circle(mut c, spot(9866.0, 4414.0, l), 26.0 * unit, 1.5, dim())
+}
+
+fn houses(f: replay.Film, at: f64, l: Lens, mut c: ui.canvas.Ctx) {
+    frame(mut c, l)
+    let g = grow(l)
+    for b in f.buildings {
+        let p = spot(b.x, b.z, l)
+        if !seen(p, l) { continue }
+        let ink = ink_of(b.team)
+        let r: f32 = (if b.kind == "turret" { 6.0 } else if b.kind == "nexus" { 13.0 } else { 8.5 }) * g
+        if !b.stands(at) {
+            circle(mut c, p, r - 1.0, 1.0, dim())
+        } else if b.kind == "turret" {
+            disc(mut c, p, r, ink.with_alpha(0.85))
+            circle(mut c, p, r + 1.0, 1.5, ui.Color.srgb(20, 22, 26, 1.0))
+        } else {
+            circle(mut c, p, r, 2.5 * g, ink)
+            disc(mut c, p, r / 2.5, ink)
+        }
+    }
+}
+
+// Yellow and blue wards are small rings of their team, control wards have a pink core.
+fn stakes(f: replay.Film, at: f64, l: Lens, mut c: ui.canvas.Ctx) {
+    frame(mut c, l)
+    let g = grow(l)
+    for w in f.wards {
+        if at < w.from || at >= w.to { continue }
+        let p = spot(w.x, w.z, l)
+        if !seen(p, l) { continue }
+        circle(mut c, p, 3.5 * g, 1.5 * g, ink_of(w.team).with_alpha(0.9))
+        disc(mut c, p, 2.0 * g, if w.kind == "JammerDevice" { ui.Color.srgb(255, 105, 200, 1.0) } else { ui.Color.srgb(235, 225, 140, 1.0) })
+    }
+}
+
+fn epic(name: str) -> bool {
+    name == "SRU_Baron" || name == "SRU_RiftHerald" || name == "SRU_Horde" || name.starts_with("sru_dragon")
+}
+
+fn crowd(f: replay.Film, at: f64, l: Lens, kind: str, mut c: ui.canvas.Ctx) {
+    frame(mut c, l)
+    let g = grow(l)
+    for a in f.actors {
+        if a.kind != kind || at < a.born || at >= a.gone { continue }
+        let .Some(q) = a.at(at) else { continue }
+        let p = spot(q.x, q.z, l)
+        if !seen(p, l) { continue }
+        if kind == "minion" {
+            disc(mut c, p, (if a.name == "siege" || a.name == "super" { 4.0 } else { 2.8 }) * g, ink_of(a.team).with_alpha(0.8))
+        } else if kind == "pet" {
+            circle(mut c, p, 2.5 * g, g, ink_of(a.team))
+        } else if epic(a.name) {
+            disc(mut c, p, 8.0 * g, ui.Color.srgb(178, 120, 255, 1.0))
+        } else {
+            disc(mut c, p, 3.0 * g, ink_of(0))
+        }
+    }
+}
+
+// Health of a champion as a share, or full if it is not known.
+fn vigor(f: replay.Film, slot: u64, at: f64) -> f64 {
+    if slot >= f.health.len() { return 1.0 }
+    let low: u64 = 0
+    let high = f.health[slot].len()
+    while low < high {
+        let mid = (low + high) / 2
+        if f.health[slot][mid].time <= at { low = mid + 1 } else { high = mid }
+    }
+    if low == 0 { 1.0 } else { f.health[slot][low - 1].share }
+}
+
+// How long the aim of a spell stays on the map.
+const SHOWN: f64 = 0.8
+
+// A line from the caster to where the spell was aimed, with a ring there. Both fade.
+fn spells(f: replay.Film, at: f64, l: Lens, mut c: ui.canvas.Ctx) {
+    frame(mut c, l)
+    let g = grow(l)
+    for a in f.aims {
+        if a.time > at { break }
+        if a.flown || at - a.time >= SHOWN { continue }
+        let left = (1.0 - (at - a.time) / SHOWN).to_f32()
+        let ink = ink_of(f.actors[a.slot].team).with_alpha(0.9 * left)
+        let to = spot(a.to.x, a.to.z, l)
+        c.line(spot(a.from.x, a.from.z, l), to, stroke(2.0 * g, ink))
+        circle(mut c, to, 5.0 * g, 2.0 * g, ink)
+    }
+}
+
+// How long the trail of a missile is, in units of the map.
+const TRAIL: f64 = 420.0
+
+// Spells have a bright head and a trail. Attacks are small dots. A spell whose speed is not known is hollow.
+fn shots(f: replay.Film, at: f64, l: Lens, mut c: ui.canvas.Ctx) {
+    frame(mut c, l)
+    let g = grow(l)
+    let low: u64 = 0
+    let high = f.flights.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if f.flights[mid].time < at - replay.LONGEST { low = mid + 1 } else { high = mid }
+    }
+    for i in low..f.flights.len() {
+        let m = f.flights[i]
+        if m.time > at { break }
+        if at >= m.until { continue }
+        let q = m.at(at)
+        let p = spot(q.x, q.z, l)
+        let ink = ink_of(f.actors[m.slot].team)
+        if m.kind == replay.FlightKind.Attack {
+            disc(mut c, p, 2.0 * g, ink)
+            continue
+        }
+        let b = m.at(std.f64.max(m.time, at - 0.2))
+        let x = q.x - b.x
+        let z = q.z - b.z
+        let long = std.f64.sqrt(x * x + z * z)
+        let cut = if long > TRAIL { TRAIL / long } else { 1.0 }
+        c.line(spot(q.x - x * cut, q.z - z * cut, l), p, stroke(3.0 * g, ink.with_alpha(0.45)))
+        if m.kind == replay.FlightKind.Guess {
+            disc(mut c, p, 3.6 * g, dark())
+            circle(mut c, p, 3.4 * g, 1.4 * g, ink)
+        } else {
+            disc(mut c, p, 4.0 * g, ink)
+            disc(mut c, p, 2.2 * g, pale())
+        }
+    }
+}
+
+fn heroes(f: replay.Film, at: f64, l: Lens, mut c: ui.canvas.Ctx) {
+    frame(mut c, l)
+    let g = grow(l)
+    for i in 0u64..10 {
+        let .Some(q) = f.actors[i].at(at) else { continue }
+        let p = spot(q.x, q.z, l)
+        if !seen(p, l) { continue }
+        disc(mut c, p, 9.5 * g, dark())
+        disc(mut c, p, 8.0 * g, ink_of(f.actors[i].team))
+        let r = 12.0 * g
+        let width = 3.0 * g
+        circle(mut c, p, r, width, dim())
+        let ends = bar_of(vigor(f, i, at), guard(f, i, at).1)
+        if ends.1 > ends.0 { c.ring(p, r, -1.5708, 4.7124, ends.1, ui.canvas.StrokeStyle { width, ink: pale() }) }
+        c.ring(p, r, -1.5708, 4.7124, ends.0, ui.canvas.StrokeStyle { width, ink: green() })
+        if homeward(f, i, at) is .Some(done) {
+            circle(mut c, p, 17.0 * g, width, dim())
+            c.ring(p, 17.0 * g, -1.5708, 4.7124, done.to_f32(), ui.canvas.StrokeStyle { width, ink: cyan() })
+        }
+    }
+}
+
+// Names stand below their champion. If another name is there already, or the map ends, above. Close up
+// the worst of what holds the champion stands with it.
+fn names(f: replay.Film, at: f64, l: Lens, mut v: ui.View<Msg>) {
+    let taken: Vec<(f32, f32, f32)> = []
+    let g = grow(l)
+    let text = v.style(ui.Style { color: .Some(pale()), text_align: .Some(.Center), font: ui.Font { size_pt: 12.0 } })
+    for i in 0u64..10 {
+        let .Some(q) = f.actors[i].at(at) else { continue }
+        let p = spot(q.x, q.z, l)
+        if p.x < 0.0 || p.y < 0.0 || p.x > l.w || p.y > l.h { continue }
+        let held: Option<(u64, f64)> = .None
+        if near(l.eye) { for e in tags_at(f, i, at) { if held is .None && replay.EFFECTS[e.0].holds { held = .Some(e) } } }
+        let high: f32 = if held is .Some(_) { 33.0 } else { 15.0 }
+        let width: f32 = 110.0
+        let left = std.f32.max(0.0, std.f32.min(p.x - width / 2.0, l.w - width))
+        let top = p.y + 14.0 * g
+        let above = top > l.h - high - 3.0
+        for o in taken { if (o.0 - left).abs() < 56.0 && top < o.1 + o.2 && o.1 < top + high { above = true } }
+        if above { top = std.f32.max(0.0, p.y - 14.0 * g - high - 3.0) }
+        taken.push((left, top, high))
+        let place = v.style(ui.Style { pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
+        v.col_ix(i, ui.Box { w: .Hug, h: .Hug, gap: 1.0, style: place }) { mut v =>
+            v.text_box("name", f.actors[i].name, .Fixed(width), .Hug, text)
+            if held is .Some(e) { v.row("held", ui.Box { w: .Fixed(width), justify: .Center }) { mut v => tag(mut v, 0, e.0, e.1) } }
+        }
+    }
+}
+
+const SMALL: f32 = 120.0
+
+// The nearest place on the small map.
+fn within(p: ui.canvas.Pt) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(std.f32.max(1.0, std.f32.min(p.x, SMALL - 1.0)), std.f32.max(1.0, std.f32.min(p.y, SMALL - 1.0)))
+}
+
+// The whole map in a corner, with the part that is seen and where everyone is.
+fn overview(f: replay.Film, at: f64, shown: Lens, mut c: ui.canvas.Ctx) {
+    let l = lens(Eye {}, SMALL, SMALL, 0.0)
+    ground(l, mut c)
+    for i in 0u64..10 {
+        let .Some(q) = f.actors[i].at(at) else { continue }
+        disc(mut c, spot(q.x, q.z, l), 2.6, ink_of(f.actors[i].team))
+    }
+    let hair = ui.canvas.StrokeStyle { width: 1.2, ink: pale() }
+    let e = shown.eye
+    // Beside the square as much as is free, and never past the edge of the small map.
+    let more = e.span / shown.side.to_f64()
+    let across = shown.left.to_f64() * more
+    let up = ((shown.h - shown.side) / 2.0).to_f64() * more
+    let a = within(spot(e.x - across, e.z - up, l))
+    let b = within(spot(e.x + e.span + across, e.z + e.span + up, l))
+    c.line(ui.canvas.Pt.new(a.x, a.y), ui.canvas.Pt.new(b.x, a.y), hair)
+    c.line(ui.canvas.Pt.new(b.x, a.y), ui.canvas.Pt.new(b.x, b.y), hair)
+    c.line(ui.canvas.Pt.new(b.x, b.y), ui.canvas.Pt.new(a.x, b.y), hair)
+    c.line(ui.canvas.Pt.new(a.x, b.y), ui.canvas.Pt.new(a.x, a.y), hair)
+}
+
+fn map(f: replay.Film, s: Show, all: ui.Size, over: f32, mut v: ui.View<Msg>) {
+    let l = lens(s.eye, all.w, all.h, over)
+    v.canvas("ground", all) { mut c, _ => ground(l, mut c) }
+    v.canvas("houses", all) { mut c, _ => houses(f, s.at, l, mut c) }
+    v.canvas("wards", all) { mut c, _ => stakes(f, s.at, l, mut c) }
+    v.canvas("monsters", all) { mut c, _ => crowd(f, s.at, l, "monster", mut c) }
+    v.canvas("minions", all) { mut c, _ => crowd(f, s.at, l, "minion", mut c) }
+    v.canvas("pets", all) { mut c, _ => crowd(f, s.at, l, "pet", mut c) }
+    v.canvas("spells", all) { mut c, _ => spells(f, s.at, l, mut c) }
+    v.canvas("shots", all) { mut c, _ => shots(f, s.at, l, mut c) }
+    v.canvas("heroes", all) { mut c, _ => heroes(f, s.at, l, mut c) }
+    names(f, s.at, l, mut v)
+    if s.fight is .None { return }
+    let corner = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 8.0, right: 0.0, bottom: 0.0 } })
+    let button = v.style(ui.Style {
+        color: .Some(pale()), font: ui.Font { size_pt: 12.0 }, radius: 5.0, border_w: 1.0, border: .Some(ui.Color.srgb(59, 66, 80, 1.0)),
+        bg: .Some(ui.Color.srgb(27, 30, 36, 1.0)), hover_bg: .Some(ui.Color.srgb(43, 48, 58, 1.0)), pad: ui.Insets { left: 9.0, top: 4.0, right: 9.0, bottom: 4.0 },
+    })
+    v.col("corner", ui.Box { w: .Hug, h: .Hug, gap: 8.0, style: corner }) { mut v =>
+        if near(s.eye) {
+            let plate = v.style(ui.Style { bg: .Some(ui.Color.srgb(17, 18, 21, 1.0)), border_w: 1.0, border: .Some(ui.Color.srgb(59, 66, 80, 1.0)), radius: 5.0, pad: ui.Insets.all(3.0) })
+            v.col("plate", ui.Box { w: .Hug, h: .Hug, style: plate }) { mut v => v.canvas("overview", ui.Size { w: SMALL, h: SMALL }) { mut c, _ => overview(f, s.at, l, mut c) } }
+        }
+        v.button_styled("zoom", if s.close { "Whole map" } else { "Zoom to the fight" }, button, .Zoom)
+    }
+}

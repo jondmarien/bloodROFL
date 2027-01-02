@@ -159,6 +159,10 @@ priv fn scan(body: [u8], at: u64, mode: Mode, mut events: Events) -> BlockState 
                 if events.want_hits && state.packet == 1268 { keep_hit(mut events.hits, body[pos - n..pos], time, state.param, at)? }
                 if events.want_casts && state.packet == 901 { keep_cast(mut events.casts, body[pos - n..pos], time, state.param, at)? }
             }
+            if events.want_boons && (state.packet == 311 || state.packet == 1127 || (state.packet == 1259 && events.want_stacks)) && roster_base(state.param) is .Some(_) {
+                keep_boon(mut events.boons, state.packet, state.param, body[pos - n..pos], time, at)?
+            }
+            if events.want_missiles { keep_missile(mut events, state.packet, state.param, body[pos - n..pos], time)? }
             if events.want_pings && state.packet == 1004 { keep_ping(mut events.calls, body[pos - n..pos], time, at)? }
             if events.want_channels && (state.packet == 937 || state.packet == 398) {
                 keep_channel(mut events.channels, state.packet, state.param, body[pos - n..pos], time)?

@@ -33,9 +33,10 @@ priv fn collect(dir: str) -> Vec<Footer> needs { Win } fails { Fault } {
     move files
 }
 
-priv const TIMELINES: [str; 14] = [
+priv const TIMELINES: [str; 16] = [
     "deaths", "score", "objectives", "units", "economy", "stats", "damage",
     "health", "casts", "positions", "vision", "wards", "pings", "recalls",
+    "buffs", "missiles",
 ]
 
 // What a timeline needs from the walk through the replay.
@@ -55,6 +56,8 @@ priv fn wants(name: str) -> Option<Events> {
         "pings" => Events { want_pings: true },
         "paths" => Events { want_legs: true, want_units: true, want_paths: true },
         "recalls" => Events { want_legs: true, want_channels: true },
+        "buffs" => Events { want_boons: true },
+        "missiles" => Events { want_legs: true, want_casts: true, want_missiles: true },
         _ => return .None,
     })
 }
@@ -76,6 +79,8 @@ priv fn timeline(name: str, s: Study) -> str fails { Fault } {
         "pings" => std.json.encode(pings(s)?),
         "paths" => std.json.encode(paths(s)?),
         "recalls" => std.json.encode(recalls(s)?),
+        "buffs" => std.json.encode(buffs(s)?),
+        "missiles" => std.json.encode(missiles(s)?),
         _ => fail problem(.Usage, "command"),
     }
 }
@@ -90,6 +95,7 @@ priv fn everything() -> Events {
     Events {
         want_legs: true, want_spawns: true, want_score: true, want_units: true, want_notes: true, want_economy: true,
         want_snaps: true, want_hits: true, want_casts: true, want_health: true, want_pings: true, want_channels: true,
+        want_boons: true, want_missiles: true,
     }
 }
 
