@@ -18,7 +18,9 @@ import sys
 import time
 
 COMMANDS = ("inspect", "transport", "deaths", "vision", "positions", "wards", "score", "objectives", "units", "economy",
-            "stats", "damage", "health", "casts", "pings", "recalls", "all", "paths")
+            "stats", "damage", "health", "casts", "pings", "recalls", "all", "paths", "buffs", "missiles")
+# It has more timelines since v0.8.0, so a release is only compared with itself.
+GROWN = ("all",)
 ROUNDS = 5
 
 
@@ -38,7 +40,7 @@ def measure(output, directory, releases):
             if all(p.returncode == 0 for p in results):
                 able[command].append((label, exe))
                 for f, p in zip(files, results):
-                    if want.setdefault((command, f), p.stdout) != p.stdout:
+                    if want.setdefault((command, f, command in GROWN and label), p.stdout) != p.stdout:
                         sys.exit(f"{label} prints something else for {command}")
             elif any(b"Usage" not in p.stderr for p in results):
                 sys.exit(f"{label} fails on {command}")
@@ -48,7 +50,7 @@ def measure(output, directory, releases):
                 for number, f in enumerate(files, 1):
                     for label, exe in able[command] + able[command][::-1]:
                         ns, p = launch(exe, command, f)
-                        if p.returncode or p.stdout != want[command, f]:
+                        if p.returncode or p.stdout != want[command, f, command in GROWN and label]:
                             sys.exit(f"{label} changed its answer for {command}")
                         out.write(json.dumps(dict(command=command, replay=number, release=label,
                                                   round=turn + 1, wallNs=ns)) + "\n")
