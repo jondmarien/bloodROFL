@@ -183,6 +183,8 @@ and take one file. They share these rules:
 | [`recalls`](#recalls) | v0.6.0 | 4 to 10 KB |
 | [`all`](#all-timelines) | v0.6.1 | 1.8 to 3.9 MB |
 | [`paths`](#paths) | v0.7.0 | 8 to 11 MB |
+| [`buffs`](#buffs) | v0.8.0 | 0.4 to 1.3 MB |
+| [`missiles`](#missiles) | v0.8.0 | 0.5 to 1.1 MB |
 
 ## Death timeline
 
@@ -394,6 +396,44 @@ seconds.
 
 `paths` lists every step of champions, lane minions, monsters and pets, about 8 to 11 MB of JSON.
 It is not part of `all`. [The study](research/16.24-paths.md) has the fields and the evidence.
+
+## Buffs
+
+`buffs` lists the buffs that champions get, by start. It is not part of `all`.
+
+| Field | Meaning |
+|---|---|
+| `startedMs`, `endedMs` | Game times. `endedMs` is when the buff was removed, or `null` if it never was |
+| `slot` | The champion that has the buff |
+| `type` | The number of the game's own list of types |
+| `kind` | A word for the types that the study confirmed by a readable name: `helps`, `hurts`, `stun`, `slow`, `root`, `knockUp`, `knockBack`, `silence`, `taunt`, `charm`, `flee`, `blind`, `disarm`, `nearSight`, `haste`, `heal`, `poison`, `damageOverTime`, `spellShield` or `invulnerable`. Otherwise `null` |
+| `nameHash` | The hash of the script name, such as `0x64acc95` for `SummonerHaste`. The replay does not hold the name |
+| `caster` | The champion that gave it, or `null` for any other unit |
+
+**Buffs that run from the start of the game can be missing.** The replay states them in keyframes only, which this
+command does not read. Stacks and planned ends are not listed either.
+
+A buff that does not read to its last byte, or a removal that names another buff than the one in its slot, gives
+exit 1 and no output. [The study](research/16.24-buffs.md) has the evidence.
+
+## Missiles
+
+`missiles` lists what champions fire, by launch. It is not part of `all`.
+
+| Field | Meaning |
+|---|---|
+| `launchedMs`, `endedMs` | Game times. The end is a hit, the end of its way, or the last touch if no end was seen |
+| `slot` | The champion that fired it |
+| `kind` | `spell` for one with a packet of its own, `attack` for a basic attack, `cast` for one that is made from the cast |
+| `from`, `to` | `[x, z]` in map units. `to` is the end of the range for a `spell`, the place of the target for an `attack` and the aimed place for a `cast`. A missile can stop before it |
+| `speed` | The stored speed in map units per second. `null` if there is none, as for every `attack` and `cast`. Some missiles speed up or turn on the way |
+
+Two missiles of one spell that fly the same way at once are listed once. Left out are missiles that would fly less than
+50 units or longer than 12 seconds, those without any end, attacks of a champion that has not moved since its death,
+and the 0.8% of spell missiles that cannot be read. A replay with other champion ids is `unverified`.
+
+If a launch lacks the packet that comes with each, or more than a tenth of the spell missiles cannot be read, the
+command gives exit 1, `Conflict` and no output. [The study](research/16.24-missiles.md) has the evidence.
 
 ## Match viewer
 
