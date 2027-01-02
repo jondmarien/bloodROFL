@@ -1,0 +1,116 @@
+namespace replay
+
+// Buffs on 16.24: packet 311 adds one and 1127 removes it. How the fields and the tables were
+// found and tested: docs/research/16.24-buffs.md
+// Never extend this to another build without the same evidence.
+
+// Most seen in one replay: 30,000, a third of them on champions.
+priv const MAX_BOONS: u64 = 524288
+
+// A buff that starts or ends on `unit`. A slot is a hidden byte, or 256 and its selector for the
+// three that are fixed, and is free again after the removal. `name` is the ELF hash of the script
+// name in lower case, and `kind` the number of the game's own list of types.
+@derive(Copy)
+priv struct Boon {
+    time: f64
+    unit: u32
+    slot: u32
+    name: u32
+    added: bool
+    kind: u8 = 0
+    caster: u32 = 0
+}
+
+@overflow(wrap)
+priv fn plain_added_name(b: u8) -> u8 { rolled(swapped(rolled(swapped(b - 0x1f), 2) ^ 0x16), 5) - 0x55 }
+
+@overflow(wrap)
+priv fn plain_caster(b: u8) -> u8 { rolled(swapped(b ^ 0x78) - 0x63, 2) - 0xef }
+
+@overflow(wrap)
+priv fn plain_removed_name(b: u8) -> u8 { rolled(b ^ 0xff, 3) - 0x17 }
+
+@overflow(wrap)
+priv fn plain_kind(b: u8) -> u8 { 0xe8 - rolled(b, 3) }
+
+// 7 bits per byte, low group first, and the place behind it.
+priv fn grouped_number(payload: [u8], start: u64, plain: fn(u8) -> u8) -> Option<(u32, u64)> {
+    let value: u64 = 0
+    for k in 0u64..5 {
+        if start + k >= payload.len() { return .None }
+        let b = plain(payload[start + k])
+        value = value | ((b & 127).to_u64() << (7 * k.to_u32()))
+        if b < 128 { return .Some(((value & 0xffffffff).to_u32(), start + k + 1)) }
+    }
+    .None
+}
+
+priv fn slot_stored(selector: u64) -> bool { selector == 0 || selector == 2 || selector == 6 || selector == 7 }
+
+// Six bytes of selectors, three bits each, say which fields follow. Two of them vary in length,
+// so the first reading that fills the block is taken.
+priv fn read_boon(payload: [u8], time: f64, unit: u32) -> Option<Boon> {
+    if payload.len() < 8 { return .None }
+    let flags: u64 = 0
+    for k in 0u64..6 { flags = flags | (payload[k].to_u64() << (8 * k.to_u32())) }
+    let at: u64 = 6
+    if (flags >> 35) & 7 != 0 { at += 4 }
+    let typed = (flags >> 27) & 7
+    let kind: u8 = 0
+    if typed == 6 { kind = 2 } else if typed == 7 { return .None } else if typed == 3 { kind = 255 } else if typed != 2 {
+        if at >= payload.len() { return .None }
+        kind = plain_kind(payload[at])
+        at += 1
+    }
+    let lone = (flags >> 9) & 7
+    if lone == 1 || lone == 2 || lone == 3 || lone == 7 { at += 1 }
+    if (flags >> 12) & 7 == 0 { at += 1 }
+    let counted = (flags >> 20) & 7
+    let stacks = counted == 0 || counted == 2 || counted == 4 || counted == 7
+    let lasts = (flags >> 17) & 7
+    let selector = (flags >> 6) & 7
+    let bare = (flags >> 38) & 7 == 5
+    for n in (if stacks { 1u64 } else { 0 })..(if stacks { 6u64 } else { 1 }) {
+        let j = at + n
+        if lasts != 2 && lasts != 6 { j += 4 }
+        let slot = 256 + selector.to_u32()
+        if slot_stored(selector) {
+            if j >= payload.len() { continue }
+            slot = payload[j].to_u32()
+            j += 1
+        }
+        let .Some((caster, a)) = grouped_number(payload, j, plain_caster) else { continue }
+        let .Some((name, b)) = grouped_number(payload, a, plain_added_name) else { continue }
+        // The stacks come again behind the name, and then a second hash, mostly.
+        let most: u64 = if n > 0 { n } else if (flags >> 23) & 1 == 1 { 2 } else { 0 }
+        for again in n..=most {
+            if b + again > payload.len() { continue }
+            let rest = payload.len() - b - again
+            if (bare && rest == 0) || (!bare && (rest == 4 || rest == 5)) {
+                return .Some(Boon { time, unit, slot, name, added: true, kind, caster: caster | 0x40000000 })
+            }
+        }
+    }
+    .None
+}
+
+priv fn read_end_of_boon(payload: [u8], time: f64, unit: u32) -> Option<Boon> {
+    if payload.is_empty() { return .None }
+    // A time may come first. It is not read.
+    let .Some((name, at)) = grouped_number(payload, if payload[0] & 7 == 7 { 2 } else { 6 }, plain_removed_name) else { return .None }
+    let selector = ((payload[0] >> 3) & 7).to_u64()
+    if slot_stored(selector) {
+        if at + 1 != payload.len() { return .None }
+        return .Some(Boon { time, unit, slot: payload[at].to_u32(), name, added: false })
+    }
+    if at != payload.len() { return .None }
+    .Some(Boon { time, unit, slot: 256 + selector.to_u32(), name, added: false })
+}
+
+// Every block of ten replays reads to its last byte, so one that does not means another layout.
+priv fn keep_boon(mut boons: Vec<Boon>, packet: u16, unit: u32, payload: [u8], time: f64, at: u64) fails { Fault } {
+    let found = if packet == 311 { read_boon(payload, time, unit) } else { read_end_of_boon(payload, time, unit) }
+    let .Some(b) = found else { fail at_byte(.Unsupported, "buff", at) }
+    if boons.len() >= MAX_BOONS { fail problem(.Limit, "buffs") }
+    boons.push(b)
+}

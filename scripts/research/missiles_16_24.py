@@ -1,0 +1,513 @@
+"""Prove where 16.24 missiles start, how fast they fly and where they end, from replay files alone.
+
+A spell missile is created by packet 448: its place, start, end, direction, velocity and speed, and
+the champion that fired it. Packet 503 stops it. Other spells and all basic attacks have no such
+packet: the cast (901) or the attack (1131, 1266, 680) names the missile and its target, packet 95
+launches it and 503 stops it. Byte tables are learned
+from the first replay (speeds and ids in casts from the other half of the replays) and tested on the others: against movement,
+against damage, and against keyframes, which store where each missile is at that moment. Prints
+totals only, never names. Needs Python 3.14+, no packages. Findings: docs/research/16.24-missiles.md
+
+    python -I scripts/research/missiles_16_24.py DIR [DIR ...] --expect 10 --exe rofl.exe
+"""
+import argparse
+from bisect import bisect_left
+from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+import json
+from math import dist, hypot
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).parent))
+import aim_16_24 as aim
+import combat_16_24 as combat
+import rofl_16_24 as rofl
+from combat_16_24 import rotl, swap
+from deaths_16_24 import BUILDS
+
+MISSILE, LAUNCH, STOP, GONE, TOUCH, SIZE = 448, 95, 503, 562, 1021, 411
+ATTACKS = (1131, 1266, 680)  # By champions, the same in short, and by minions.
+KEEP = {MISSILE, LAUNCH, STOP, GONE, TOUCH, SIZE, combat.CAST, combat.DEATH, *ATTACKS}
+FIXED, TAIL, ZERO = bytes.fromhex("b170b1b1"), bytes.fromhex("8e8e9292"), b"\xaa" * 4
+R256 = range(256)
+# Tables found as short sums. The votes of the first replay have to agree with them.
+END = bytes(rotl(rotl(h + 127 & 255, 1) + 159 & 255, 1) ^ 254 for h in R256)
+WAY = bytes(rotl(swap(swap(rotl(h ^ 255, 7)) ^ 93), 5) + 198 & 255 for h in R256)
+NEWID = bytes(rotl(swap(rotl(h ^ 255, 6)) ^ 56, 4) + 128 & 255 for h in R256)
+VICTIM = bytes(rotl(swap(rotl(h, 6)), 7) for h in R256)
+
+
+def load(exe, path):
+    data = rofl.read(path)
+    try:
+        start, end, version, meta = rofl.envelope(data)
+    except rofl.FormatError:
+        return None
+    if version not in BUILDS:
+        return None
+    live, keys = defaultdict(list), []
+    for rec in rofl.records(data, start, end):
+        if rec.tag not in (1, 2):
+            continue
+        body = rofl.inflate(rec)
+        for b in rofl.blocks(body):
+            if rec.tag == 1 and b.packet in KEEP:
+                live[b.packet].append((b.time, b.param, body[b.start:b.start + b.length]))
+            elif rec.tag == 2 and b.packet == MISSILE:
+                keys.append((b.time, b.param, body[b.start:b.start + b.length]))
+    dead = {p for _, p, _ in live[combat.DEATH]}
+    base = next(b for b in combat.KILLERS if all(0 <= p - b < 10 for p in dead))
+    casts = []
+    for t, p, raw in live[combat.CAST]:
+        at = combat.ANCHOR.search(raw, 28)
+        if at and 0 <= p - base < 10:
+            casts.append((t, p - base, aim.slot_of(raw), raw[at.end() + 4:at.end() + 16], raw[aim.TARGET], raw[at.start() - 6:at.start() - 3]))
+
+    def ask(command):
+        run = subprocess.run([exe, command, str(path)], capture_output=True)
+        if run.returncode:
+            raise SystemExit(f"rofl.exe {command} failed")  # Without the path, which holds the match id.
+        return json.loads(run.stdout)
+    walks = hits = None
+    if base == aim.BASE:
+        walks = {u["slot"]: u["path"] for u in ask("paths")["units"] if u["kind"] == "champion"}
+        hits = defaultdict(list)
+        for h in ask("damage")["hits"]:
+            if h["source"] is not None and h["source"] != h["target"]:
+                hits[h["source"]].append((h["timeMs"] / 1000, h["target"]))
+    return dict(base=base, champions=[p["SKIN"] for p in json.loads(meta["statsJson"])], live=live, keys=keys, casts=casts, walks=walks, hits=hits)
+
+
+# --- tables ----------------------------------------------------------------------
+
+
+def learn(samples, sure=4):
+    """One table from pairs of hidden and plain bytes. Later rounds trust pairs that mostly agree."""
+    table = {}
+    for _ in range(6):
+        vote = defaultdict(Counter)
+        for hidden, plain in samples:
+            agree = sum(table.get(h) == p for h, p in zip(hidden[:sure], plain))
+            weight = 1 if not table else 0 if agree < 2 else 20 if agree > 2 else 2
+            if weight:
+                for h, p in zip(hidden[:4 if agree > 2 else sure], plain):
+                    vote[h][p] += weight
+        pairs = [(n * n / sum(c.values()), h, p) for h, c in vote.items() for p, n in c.items()]
+        column = Counter()
+        for c in vote.values():
+            column.update(c)
+        table, used = {}, set()
+        for _, h, p in sorted(((n / column[p], h, p) for n, h, p in pairs), reverse=True):
+            if h not in table and p not in used:
+                table[h] = p
+                used.add(p)
+    return table
+
+
+def read_id(raw, at, table):
+    """A unit id of 7 bits per byte, low group first, and the place behind it."""
+    value = 0
+    for i, h in enumerate(raw[at:at + 4]):
+        p = table.get(h) if isinstance(table, dict) else table[h]
+        if p is None:
+            return None, at
+        value |= (p & 127) << 7 * i
+        if p < 128:
+            return value | 0x40000000, at + i + 1
+    return None, at
+
+
+def number(raw, table, form):
+    return struct.unpack(form, bytes(table.get(h, 0) for h in raw) if isinstance(table, dict) else raw.translate(table))
+
+
+def block(raw):
+    """Where the cast block starts. A missile along a line has six more floats before it."""
+    return 48 if raw[3] & 0x80 else 24
+
+
+def learn_places(game, aims):
+    """The place, the start and the end, from the two places that the cast block repeats."""
+    place, first, second = [], [], []
+    for _, _, raw in game["live"][MISSILE]:
+        tail = raw.find(TAIL)
+        zero = raw.find(ZERO, raw.find(FIXED))
+        start = raw[zero + 8:zero + 20].translate(aims[0])
+        z, h, x = (start[i:i + 4] for i in (0, 4, 8))
+        if len(start) == 12 and all(-3000 < v < 18000 for v in struct.unpack("<fff", start)):
+            place += (raw[12:16], x), (raw[16:20], z), (raw[20:24], h)
+            first += (raw[tail - 36:tail - 32], x), (raw[tail - 32:tail - 28], h), (raw[tail - 28:tail - 24], z)
+            second += (raw[tail - 24:tail - 20], x[::-1]), (raw[tail - 20:tail - 16], z[::-1])
+    return [learn(s) for s in (place, first, second)]
+
+
+def on_map(x, z, h):
+    return -5000 < x < 20000 and -5000 < z < 20000 and -400 < h < 700 and min(abs(x), abs(z)) > 1
+
+
+def parse(tables, raw, every=False):
+    """A missile. Zero to three optional floats stand on either side of the end: exactly one way has to fit."""
+    tail, ways = raw.find(TAIL), []
+    for after in range(4):
+        e = tail - 12 - 4 * after
+        x, h, z = struct.unpack("<fff", raw[e:e + 12].translate(END))
+        if on_map(x, z, h):
+            for before in range(5):
+                s = e - 24 - 4 * before
+                ax, ah, az = number(raw[s:s + 12], tables["first"], "<fff")
+                bx, bz, bh = number(raw[s + 12:s + 24], tables["second"], ">fff")
+                if on_map(ax, az, ah) and on_map(bx, bz, bh):
+                    ways.append(dict(start=(ax, az), end=(x, z), after=after))
+    if every:
+        return len(ways)
+    if len(ways) != 1:
+        return None
+    m = ways[0]
+    x, z, _ = number(raw[12:24], tables["place"], "<fff")
+    m.update(place=(x, z), line=raw[3] >> 7, code=raw[tail + 4:tail + 8], by=read_id(raw, block(raw) + 13, tables["caster"])[0])
+    m["length"] = dist(m["place"], m["end"])
+    m["speed"] = m["velocity"] = None
+    if len(m["code"]) == 4 and all(h in tables.get("speed", ()) for h in m["code"]):
+        m["speed"] = number(m["code"], tables["speed"], "<f")[0]
+    if m["line"]:
+        m["way"] = number(raw[24:36], WAY, ">fff")
+        if "velocity" in tables:
+            m["velocity"] = number(raw[36:48], tables["velocity"], ">fff")[::2]
+    return m
+
+
+def missiles(tables, game):
+    after = defaultdict(list)
+    for packet in (STOP, GONE, TOUCH):
+        for t, p, _ in game["live"][packet]:
+            after[p].append((t, packet))
+    for t, p, raw in game["live"][MISSILE]:
+        if m := parse(tables, raw):
+            later = [(x, k) for x, k in after[p] if x >= t]
+            m.update(raw=raw, time=t, id=p, stop=next((x for x, k in later if k != TOUCH), None), touch=[x for x, k in later if k == TOUCH])
+            yield m
+
+
+def learn_velocity(tables, game):
+    """A round speed fits the flights that reach their end, and with the direction it gives the velocity."""
+    flights, groups = defaultdict(list), defaultdict(list)
+    for m in missiles(tables, game):
+        if m["line"] and m["length"] > 250 and not m["after"] and len(m["code"]) == 4:
+            groups[m["code"]].append(m)
+            if m["stop"] and m["stop"] - m["time"] > 0.2 and not m["touch"]:
+                flights[m["code"]].append((m["length"], m["stop"] - m["time"]))
+    speeds = {}
+    for code, rows in flights.items():
+        ranked = []
+        for v in range(100, 7001, 50):
+            late = [x for n, t in rows if -0.002 < (x := t - n / v) < 0.036]
+            if late:
+                ranked.append((len(late) * (1 - 3 * abs(sum(late) / len(late) - 0.017)), v, len(late)))
+        if ranked and max(ranked)[2] >= max(8, 0.6 * len(rows)):
+            speeds[code] = max(ranked)[1]
+    samples = []
+    for code, v in speeds.items():
+        for m in groups[code]:
+            x, z = ((e - p) / m["length"] * v for e, p in zip(m["end"], m["place"]))
+            samples.append((m["raw"][36:40], struct.pack(">f", x)))
+            samples.append((m["raw"][44:48], struct.pack(">f", z)))
+    return learn(samples, 3), len(speeds)
+
+
+def learn_speed(tables, games):
+    samples = []
+    for game in games:
+        for m in missiles(tables, game):
+            if m["line"] and len(m["code"]) == 4 and 20 < (v := hypot(*m["velocity"])) < 200000:
+                samples.append((m["code"], struct.pack("<f", round(v) if abs(v - round(v)) < 0.05 else v)))
+    return learn(samples)
+
+
+def learn_attack_id(game):
+    """The next launch of the same unit names the missile of an attack."""
+    launches, samples = defaultdict(list), []
+    for t, p, raw in game["live"][LAUNCH]:
+        launches[p].append((t, read_id(raw, 1, NEWID)[0]))
+    for packet in ATTACKS:
+        for t, p, raw in game["live"][packet]:
+            i = bisect_left(launches[p], (t - 0.01, 0))
+            if i < len(launches[p]) and launches[p][i][0] < t + 0.6 and (u := launches[p][i][1]):
+                samples.append((raw[4:7], combat.varint(u & 0xffffff)))
+    return learn(samples, 3)
+
+
+def learn_cast_id(games):
+    """The same for spells: the id ends three bytes before the direction."""
+    samples = []
+    for game in games:
+        made, launches = {p for _, p, _ in game["live"][MISSILE]}, defaultdict(list)
+        for t, p, raw in game["live"][LAUNCH]:
+            if (u := read_id(raw, 1, NEWID)[0]) not in made:
+                launches[p - game["base"]].append((t, u))
+        for t, s, slot, _, _, name in game["casts"]:
+            i = bisect_left(launches[s], (t - 0.01, 0))
+            if 0 <= slot < 4 and i < len(launches[s]) and launches[s][i][0] < t + 0.5:
+                plain = combat.varint(launches[s][i][1] & 0xffffff)
+                samples.append((name[3 - len(plain):], plain))
+    return learn(samples, 3)
+
+
+def round_speed(flights):
+    """The speed in steps of 50 that most flights to the end fit, or None."""
+    ranked = []
+    for v in range(300, 5001, 50):
+        late = [x for n, t in flights if t > 0.15 and n > 150 and -0.002 < (x := t - n / v) < 0.036]
+        if late:
+            ranked.append((len(late) * (1 - 3 * abs(sum(late) / len(late) - 0.017)), v, len(late)))
+    return max(ranked)[1] if ranked and max(ranked)[2] >= max(5, 0.25 * len(flights)) else None
+
+
+# --- tests -----------------------------------------------------------------------
+
+
+def where(m, t, speed):
+    """The drawn place: from the first place towards the end at the stored speed."""
+    f = min(1, speed * (t - m["time"]) / m["length"]) if m["length"] else 0
+    return tuple(p + (e - p) * f for p, e in zip(m["place"], m["end"]))
+
+
+def victim(raw, table):
+    u, at = read_id(raw, 4, table)
+    if u and len(raw) >= at + 12:
+        x, _, z = struct.unpack("<fff", raw[at:at + 12].translate(VICTIM))
+        return u, (x, z)
+    return None, None
+
+
+def test(tables, game):
+    n, far, spells = Counter(), defaultdict(list), defaultdict(lambda: [0, 0])
+    base, walks, hits = game["base"], game["walks"], game["hits"]
+    flying, mine = defaultdict(list), defaultdict(list)
+    for t, p, raw in game["live"][MISSILE]:
+        n["missiles"] += 1
+        k = parse(tables, raw, True)
+        n["fit once"] += k == 1
+        n["fit twice"] += k > 1
+    for m in missiles(tables, game):
+        flying[m["id"]].append(m)
+        s, slow = (m["by"] or 0) - base, m["speed"]
+        if m["line"]:
+            n["lines"] += 1
+            v = hypot(*m["velocity"])
+            n["way of length 1"] += abs(hypot(*m["way"]) - 1) < 0.001
+            if m["length"] > 50 and v > 1:
+                n["lines that move"] += 1
+                n["velocity points to the end"] += max(abs(a / v - (e - p) / m["length"]) for a, e, p in zip(m["velocity"], m["end"], m["place"])) < 0.03
+            if len(m["code"]) == 4:
+                n["lines with a speed"] += 1
+                n["speed read"] += slow is not None
+                n["speed is the velocity"] += slow is not None and abs(slow - v) < max(1, 0.001 * v)
+        if not 0 <= s < 10 or m["length"] < 50:
+            continue
+        mine[s].append(m)
+        n["fired by champions"] += 1
+        n["stopped"] += m["stop"] is not None
+        n["not stopped but touched"] += m["stop"] is None and bool(m["touch"])
+        n["with a speed"] += slow is not None
+        n["neither end nor speed"] += m["stop"] is None and not m["touch"] and slow is None
+        if slow and m["stop"] and not m["touch"] and not m["after"] and m["line"]:
+            late = m["stop"] - m["time"] - m["length"] / slow
+            n["flights"] += 1
+            n["flights that reach the end on time"] += -0.01 < late < 0.05
+            n["flights cut short"] += late <= -0.01
+        if walks and (spot := aim.where(walks[s], m["time"])) and (other := aim.where(walks[(s + 5) % 10], m["time"])):
+            far["start to its champion"].append(dist(spot, m["place"]))
+            far["control, start to an enemy"].append(dist(other, m["place"]))
+        if walks and slow and m["line"] and 300 < slow < 6000 and m["length"] > 300 and (m["stop"] or m["touch"]):
+            for t in {*m["touch"], m["stop"] or m["touch"][-1]}:
+                i = bisect_left(hits[s], (t - 0.02, -1))
+                hurt = {v for x, v in hits[s][i:i + 9] if x < t + 0.02}
+                if len(hurt) == 1 and (spot := aim.where(walks[hurt.pop()], t)):
+                    here = where(m, t, slow)
+                    far["missile to the champion it hits"].append(dist(here, spot))
+                    far["control, its start to that champion"].append(dist(m["place"], spot))
+                    far["control, flown the other way"].append(dist([2 * p - q for p, q in zip(m["place"], here)], spot))
+    for s, rows in mine.items():
+        rows.sort(key=lambda m: m["time"])
+    launched, stops, made, keyed = {}, defaultdict(list), [], defaultdict(list)
+    for t, p, raw in game["live"][LAUNCH]:
+        launched.setdefault((read_id(raw, 1, NEWID)[0], p - base), []).append(t)
+    for t, p, _ in game["live"][STOP]:
+        stops[p].append(t)
+    for t, p, raw in game["keys"]:
+        if k := parse(tables, raw):
+            keyed[p].append((t, k))
+    for t, s, slot, start, target, name in game["casts"]:
+        if 0 <= slot < 4:
+            near = [m for m in mine[s] if t - 0.01 <= m["time"] < t + 0.6]
+            n["Q, W, E and R"] += 1
+            n["followed by a missile"] += bool(near)
+            go = None
+            for size in (3, 2):
+                u, at = read_id(name[3 - size:], 0, tables["cast id"])
+                if u and at == size and u not in flying and (go := next((x for x in launched.get((u, s), ()) if t - 0.01 <= x < t + 1.5), None)):
+                    break
+            n["named and then launched"] += bool(go)
+            n["with either"] += bool(go or near)
+            spells[game["champions"][s], slot][bool(go or near)] += 1
+            if go:
+                a, b = aim.place(start, tables["aim"][0]), aim.place(target, tables["aim"][1])
+                end = next((x for x in stops[u] if x >= go), None)
+                n["named, launched and stopped"] += end is not None
+                hurt = {v for x, v in hits[s][bisect_left(hits[s], (end - 0.02, -1)):][:9] if x < end + 0.02} if walks and end else ()
+                made.append(dict(spell=(game["champions"][s], slot), start=a, end=b, t0=go, t1=end, windup=go - t,
+                                 hurt=aim.where(walks[hurt.pop()], end) if len(hurt) == 1 else None,
+                                 keys=[(x, k["place"], k["end"], k["speed"]) for x, k in keyed[u] if go <= x and end and x <= end]))
+            n["control, missile in the 0.6 s before"] += any(t - 0.61 <= m["time"] < t - 0.01 for m in mine[s])
+            lines = [m for m in near if m["line"] and m["speed"] and dist(m["place"], aim.place(start, tables["aim"][0])) < 60]
+            b = aim.place(target, tables["aim"][1])
+            if lines and dist(aim.place(start, tables["aim"][0]), b) > 50:
+                m = lines[0]
+                t1 = m["stop"] or (m["touch"][-1] if m["touch"] else m["time"] + m["length"] / m["speed"])
+                far["aimed place to the far end"].append(dist(b, m["end"]))
+                far["aimed place to the real end"].append(dist(b, where(m, t1, m["speed"])))
+    launches, aimed = defaultdict(list), defaultdict(list)
+    for t, p, raw in game["live"][LAUNCH]:
+        u = read_id(raw, 1, NEWID)[0]
+        launches[u].append(t)
+        n["launches"] += 1
+        n["launches by champions of attacks"] += 0 <= p - base < 10 and u not in flying
+    for packet in ATTACKS:
+        for t, p, raw in game["live"][packet]:
+            u, spot = victim(raw, tables["attack id"])
+            if u:
+                aimed[u].append((t, spot))
+    sized = {(t, p) for t, p, _ in game["live"][SIZE]}
+    n["launches whose missile has a size packet then"] += sum((t, u) in sized for u, ts in launches.items() for t in ts)
+    for t, p, raw in game["keys"]:  # Keyframes hold where each missile is now.
+        k = parse(tables, raw)
+        if not k:
+            continue
+        if old := [m for m in flying.get(p, ()) if m["time"] <= t + 0.01]:
+            m = old[-1]
+            if m["length"] > 100 and m["speed"]:
+                name = "keyframe, spell missile that speeds up or turns" if m["after"] else "keyframe, spell missile"
+                far[name].append(dist(where(m, t, m["speed"]), k["place"]))
+                far["control, spell missile to its start"].append(dist(m["place"], k["place"]))
+                if m["after"] and m["stop"] and (whole := m["stop"] - m["time"]) > 0:
+                    gain = 2 * (m["length"] - m["speed"] * whole) / whole ** 2
+                    f = max(0, min(1, (m["speed"] * (t - m["time"]) + gain * (t - m["time"]) ** 2 / 2) / m["length"]))
+                    far["the same with a steady gain that fits the stop"].append(dist([p + (e - p) * f for p, e in zip(m["place"], m["end"])], k["place"]))
+        elif p not in flying:
+            n["attacks in the air"] += 1
+            t0 = [x for x in launches[p] if x <= t + 0.01]
+            t1 = [x for x in stops[p] if x >= t - 0.01]
+            spot = [s for x, s in aimed[p] if x <= t + 0.01]
+            n["attacks with launch, target and stop"] += bool(t0 and t1 and spot)
+            if t0 and t1 and spot and t1[0] > t0[-1]:
+                f = (t - t0[-1]) / (t1[0] - t0[-1])
+                far["keyframe, basic attack"].append(dist([a + (e - a) * f for a, e in zip(k["start"], spot[-1])], k["place"]))
+                far["control, basic attack to its start"].append(dist(k["start"], k["place"]))
+                if walks and 0 <= (s := (k["by"] or 0) - base) < 10 and (here := aim.where(walks[s], t0[-1])):
+                    far["attack start to its champion at the launch"].append(dist(here, k["start"]))
+    return n, far, dict(spells), made
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("dirs", type=Path, nargs="+")
+    parser.add_argument("--expect", type=int, required=True)
+    parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--tables", action="store_true", help="print the learned tables")
+    args = parser.parse_args()
+    bad = []
+
+    def check(name, got, want, least):
+        print(f"{name}: {got:,} of {want:,}, {got / max(1, want):.1%}")
+        if not want or got < least * want:
+            bad.append(name)
+
+    with ProcessPoolExecutor(4) as pool:
+        games = [g for g in pool.map(partial(load, args.exe), [p for d in args.dirs for p in sorted(d.glob("*.rofl"))]) if g]
+        print("16.24 replays:", len(games))
+        if len(games) != args.expect:
+            sys.exit(1)
+        games.sort(key=lambda g: g["walks"] is None)  # Movement is known in one mode only. It labels the first table.
+        first = games[0]
+        aims = aim.learn(dict(casts=[c[:5] for c in first["casts"]], walks=first["walks"]))
+        tables = dict(aim=aims)
+        tables["place"], tables["first"], tables["second"] = learn_places(first, aims)
+        vote = [(raw[14:17], combat.varint(p & 0xffffff)) for _, p, raw in first["live"][combat.CAST]]
+        tables["caster"] = learn(vote, 3)
+        tables["attack id"] = learn_attack_id(first)
+        tables["velocity"], count = learn_velocity(tables, first)
+        halves = [{**tables, "speed": learn_speed(tables, part), "cast id": learn_cast_id(part)} for part in (games[len(games) // 2:], games[:len(games) // 2])]
+        tables = halves[1]
+        print("speeds taken from flight times:", count, "| bytes known:", ", ".join(f"{k} {len(v)}" for k, v in tables.items() if k != "aim"))
+        results = list(pool.map(test, [halves[i >= len(games) // 2] for i in range(len(games))], games))
+    if args.tables:
+        for k, t in tables.items():
+            if k != "aim":
+                print(k, " ".join(f"{t[h]:02x}" if h in t else "--" for h in R256))
+    held, far, spells = Counter(), defaultdict(list), defaultdict(lambda: [0, 0])
+    for n, f, by, _ in results[1:]:
+        held.update(n)
+        for k, v in by.items():
+            spells[k] = [a + b for a, b in zip(spells[k], v)]
+        for k, v in f.items():
+            far[k] += v
+    groups = defaultdict(list)
+    for *_, made in results[1:]:
+        for m in made:
+            m["length"] = dist(m["start"], m["end"])
+            groups[m["spell"]].append(m)
+    known = {k: v for k, rows in groups.items() if (v := round_speed([(m["length"], m["t1"] - m["t0"]) for m in rows if m["t1"]]))}
+    for k, rows in groups.items():
+        for m in rows:
+            far["windup of spells without 448, in milliseconds"].append(1000 * m["windup"])
+            if k not in known or m["length"] < 50 or m["t1"] is None:
+                continue
+            held["flights with a measured speed"] += 1
+            place = lambda t: [a + (b - a) * min(1, known[k] * (t - m["t0"]) / m["length"]) for a, b in zip(m["start"], m["end"])]
+            if m["hurt"] and m["length"] > 300:
+                far["spell without 448 to the champion it hits"].append(dist(place(m["t1"]), m["hurt"]))
+                far["control, its start to that champion "].append(dist(m["start"], m["hurt"]))
+            for t, spot, end, speed in m["keys"]:
+                far["keyframe, spell without 448"].append(dist(place(t), spot))
+                far["keyframe, end to the aimed place"].append(dist(end, m["end"]))
+                held["speeds that a keyframe shows"] += speed is not None
+                held["measured speed within 3% of it"] += speed is not None and abs(speed - known[k]) < 0.03 * speed
+    print("From here on without the replay used for the learning")
+    check("missiles that read in exactly one way", held["fit once"], held["missiles"], 0.98)
+    print(f"  in more than one way: {held['fit twice']:,}")
+    check("the direction has length 1", held["way of length 1"], held["lines"], 0.9)
+    check("the velocity points from the place to the end", held["velocity points to the end"], held["lines that move"], 0.9)
+    check("the stored speed is the length of the velocity", held["speed is the velocity"], held["lines with a speed"], 0.9)
+    check("flights without a touch that stop where and when they should", held["flights that reach the end on time"], held["flights"], 0.3)
+    print(f"  cut short: {held['flights cut short']:,}")
+    for a, b in (("stopped", "stopped by packet 503 or 562"), ("not stopped but touched", "only the last touch is known"), ("with a speed", "with a stored speed"), ("neither end nor speed", "neither end nor speed")):
+        print(f"missiles of champions, {b}: {held[a]:,} of {held['fired by champions']:,}")
+    check("Q, W, E and R followed by a missile within 0.6 s", held["followed by a missile"], held["Q, W, E and R"], 0.3)
+    print(f"  control, in the 0.6 s before: {held['control, missile in the 0.6 s before']:,}")
+    check("Q, W, E and R that name a missile which the champion then launches", held["named and then launched"], held["Q, W, E and R"], 0.05)
+    print(f"  of these stopped by packet 503: {held['named, launched and stopped']:,}, with a speed measured for the spell: {held['flights with a measured speed']:,}, in {len(known)} of {len(groups)} spells")
+    check("  measured speed within 3% of what a keyframe stores", held["measured speed within 3% of it"], held["speeds that a keyframe shows"], 0.6)
+    print(f"Q, W, E and R with either kind of missile: {held['with either']:,} of {held['Q, W, E and R']:,}")
+    often = [v for v in spells.values() if sum(v) >= 5]
+    print(f"  spells cast five times or more: {len(often)}, with a missile after at least half of the casts: {sum(v[1] >= v[0] for v in often)}")
+    check("launches whose missile has a size packet at that time", held["launches whose missile has a size packet then"], held["launches"], 0.99)
+    print(f"launches of basic attacks by champions: {held['launches by champions of attacks']:,}")
+    check("attacks in the air at a keyframe with launch, target and stop", held["attacks with launch, target and stop"], held["attacks in the air"], 0.95)
+    print("Distances in map units: count, then 25%, 50%, 75% and 90% of them are at most")
+    for k, v in far.items():
+        v.sort()
+        print(f"  {k}: {len(v):,}:", ", ".join(f"{v[int(len(v) * q)]:,.1f}" for q in (0.25, 0.5, 0.75, 0.9)))
+    for k, most in (("keyframe, spell missile", 10), ("keyframe, basic attack", 20), ("missile to the champion it hits", 200)):
+        if not far[k] or far[k][len(far[k]) // 2] > most:
+            bad.append(k)
+    if bad:
+        print("FAILED:", ", ".join(bad))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

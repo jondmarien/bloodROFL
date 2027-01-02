@@ -25,6 +25,9 @@ priv struct Cast {
     slot: u8
     // Start and target, if both can be read.
     aim: Option<(Point, Point)> = .None
+    // The missile it makes, read in two ways.
+    long_name: u32 = 0
+    short_name: u32 = 0
 }
 
 priv fn rolled(v: u8, n: u32) -> u8 {
@@ -137,7 +140,10 @@ priv fn keep_cast(mut casts: Vec<Cast>, payload: [u8], time: f64, unit: u32, at:
     let slot: u8 = if code == 4 { 0 } else if code == 14 { 1 } else if code == 12 { 2 } else { twice / 2 }
     if code == 6 || (slot > 2 && twice % 2 != 0) { fail at_byte(.Unsupported, "cast", at) }
     if casts.len() >= MAX_CASTS { fail problem(.Limit, "casts") }
-    casts.push(Cast { time, unit, slot, aim: cast_aim(payload, end) })
+    // The fixed bytes stand 10 or 11 bytes before the end of the spot.
+    let fixed = if payload[end - 10] == 0xdb && payload[end - 9] == 0x13 { end - 10 } else { end - 11 }
+    let named = named_missiles(payload, fixed)
+    casts.push(Cast { time, unit, slot, aim: cast_aim(payload, end), long_name: named.0, short_name: named.1 })
 }
 
 @derive(std.Json)
