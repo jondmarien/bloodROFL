@@ -23,7 +23,7 @@ priv fn brawl() -> Show {
         events: [replay.Event { time: 30.0, kind: "kill", team: 100, who: .Some(1), victim: .Some(7) }],
     }
     let fight = fight_at(f, 7, 30.0)
-    Show { film: .Some(move f), lines: ["0:30  Hero1 killed Hero7"], fight: move fight, at: 25.0 }
+    Show { film: .Some(move f), lines: ["0:30  Hero1 killed Hero7"], brief: ["0:30  Hero1 › Hero7"], fight: move fight, at: 25.0 }
 }
 
 test "numbers and names are short enough to read" {
@@ -104,7 +104,7 @@ test "a full sky fits on its canvas" {
         f.flights.push(replay.Flight { time: 10.0, until: 12.0, slot: i % 10, kind: if i % 3 == 0 { .Spell } else if i % 3 == 1 { .Guess } else { .Attack }, from: here, to: replay.Point { x: 9000.0, z: 9000.0 } })
     }
     let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 700.0, 700.0), 0)
-    let close = Lens { eye: Eye { x: 4000.0, z: 4000.0, span: 4000.0 }, side: 700.0 }
+    let close = lens(Eye { x: 4000.0, z: 4000.0, span: 4000.0 }, 700.0, 700.0)
     shots(f, 11.0, close, mut c)
     assert c.len() > 180 && c.dropped() == 0
     let d = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 700.0, 700.0), 0)

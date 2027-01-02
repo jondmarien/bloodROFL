@@ -2,12 +2,14 @@ namespace viewer
 
 // Plays a match from its replay file on a drawn map. Nothing here comes from the game's art.
 
-@derive(Copy, Eq) enum Msg { Tick, Play, Back, Ahead, Faster, Open, Seek(f32), Pick(u64), Jump(u64), Roll(f64), Leave, Zoom }
+@derive(Copy, Eq) enum Msg { Tick, Play, Back, Ahead, Faster, Open, Seek(f32), Pick(u64), Jump(u64), Roll(f64), Leave, Zoom, Teams, Events, Gold }
 
 struct Show {
     film: Option<replay.Film> = .None
     // The events of the film in words.
     lines: Vec<str> = []
+    brief: Vec<str> = []
+    small: Small = Small {}
     // The slot of the champion whose items are shown.
     picked: Option<u64> = .None
     // The first event in the list after a turn of the wheel. Else the list follows the match.
@@ -47,29 +49,36 @@ fn clock(at: f64) -> str {
 fn draw(s: Show, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let size = v.vp()
-    let fit = plan(size)
-    let side = fit.side
+    let fit = plan(size, s.small, s.fight is .Some(_))
+    let side = fit.map.h
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(16.0) })
     v.key(ui.KeyIn.Space, ui.Mods {}, .Play)
     v.key(ui.KeyIn.Left, ui.Mods {}, .Back)
     v.key(ui.KeyIn.Right, ui.Mods {}, .Ahead)
+    v.key(ui.KeyIn.Char { ch: 't' }, ui.Mods {}, .Teams)
+    v.key(ui.KeyIn.Char { ch: 'e' }, ui.Mods {}, .Events)
+    v.key(ui.KeyIn.Char { ch: 'g' }, ui.Mods {}, .Gold)
     v.key(ui.KeyIn.Char { ch: 'o' }, ui.Mods { cmd: true }, .Open)
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
         if s.film is .Some(f) {
             v.row("main", ui.Box { gap: 20.0, h: .Fixed(side) }) { mut v =>
-                v.stack("map", ui.Box { w: .Fixed(side), h: .Fixed(side) }) { mut v =>
-                    map(f, s, side, mut v)
+                v.stack("map", ui.Box { w: .Fixed(fit.map.w), h: .Fixed(side) }) { mut v =>
+                    map(f, s, fit.map, mut v)
                 }
-                v.scroll("side", ui.Box { w: .Fixed(ROSTER), h: .Fixed(side) }) { mut v =>
-                    v.col("players", ui.Box { gap: 3.0 }) { mut v => roster(f, s.picked, s.at, mut v) }
-                    v.col("details", ui.Box { gap: 2.0, pad: ui.Insets { left: 6.0, top: 12.0, right: 6.0, bottom: 0.0 } }) { mut v =>
-                                details(f, s.picked, s.at, mut v)
-                                buffs(f, s.picked, s.at, mut v)
-                            }
+                v.scroll("side", ui.Box { w: .Fixed(fit.teams), h: .Fixed(side) }) { mut v =>
+                    if s.small.teams {
+                        v.col("few", ui.Box { gap: 2.0 }) { mut v => roster_small(f, s.at, mut v) }
+                    } else {
+                        v.col("players", ui.Box { gap: 3.0 }) { mut v => roster(f, s.picked, s.at, mut v) }
+                        v.col("details", ui.Box { gap: 2.0, pad: ui.Insets { left: 6.0, top: 12.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+                            details(f, s.picked, s.at, mut v)
+                            buffs(f, s.picked, s.at, mut v)
+                        }
+                    }
                 }
-                if fit.events {
-                    v.col("record", ui.Box { w: .Fixed(EVENTS), h: .Fixed(side), gap: FIGHT_GAP }) { mut v =>
-                        happenings(f, s.lines, if s.fight is .Some(w) { .Some((w.victim, w.to)) } else { .None }, s.held, s.at, side - (if s.fight is .Some(w) { fight_height(w, side) + FIGHT_GAP } else { 0.0 }), mut v)
+                if fit.events > 0.0 {
+                    v.col("record", ui.Box { w: .Fixed(fit.events), h: .Fixed(side), gap: FIGHT_GAP }) { mut v =>
+                        happenings(f, if s.small.events { s.brief } else { s.lines }, if s.fight is .Some(w) { .Some((w.victim, w.to)) } else { .None }, s.held, s.at, ui.Size { w: fit.events, h: side - (if s.fight is .Some(w) { fight_height(w, side) + FIGHT_GAP } else { 0.0 }) }, mut v)
                         if s.fight is .Some(w) { breakdown(f, w, s.at, fight_height(w, side), mut v) }
                     }
                 }
@@ -81,8 +90,12 @@ fn draw(s: Show, mut v: ui.View<Msg>) {
                 v.button("ahead", "+10 s", .Ahead)
                 v.button("speed", "${s.speed.to_u64()}x", .Faster)
                 v.text("time", "${clock(s.at)} / ${clock(f.seconds)}", ui.StyleId.none())
-                ui.kit.slider(mut v, "seek", "Time", s.at.to_f32(), ui.kit.SliderSpec { min: 0.0, max: f.seconds.to_f32(), step: 1.0, width: std.f32.max(120.0, side - 330.0) }, .Dark, |x| Msg.Seek(x))
+                ui.kit.slider(mut v, "seek", "Time", s.at.to_f32(), ui.kit.SliderSpec { min: 0.0, max: f.seconds.to_f32(), step: 1.0, width: std.f32.max(120.0, size.w - 700.0) }, .Dark, |x| Msg.Seek(x))
                 v.button("open", "Open replay", .Open)
+                v.rect("space", ui.Box { h: .Fixed(1.0) })
+                v.button("teams", if s.small.teams { "Teams +" } else { "Teams −" }, .Teams)
+                v.button("events", if s.small.events { "Events +" } else { "Events −" }, .Events)
+                v.button("gold", if s.small.gold { "Gold +" } else { "Gold −" }, .Gold)
             }
         } else {
             v.text("title", "Open a League of Legends replay of patch 16.24", ui.StyleId.none())
@@ -100,7 +113,11 @@ fn load(mut s: Show, path: str) needs { replay.Win } {
     s.note = ""
     for name in film.refused { s.note.push(if s.note.is_empty() { "Not shown, because it did not add up: $name" } else { ", $name" }) }
     s.lines = []
-    for e in film.events { s.lines.push("${clock(e.time)}  ${told(film, e)}") }
+    s.brief = []
+    for e in film.events {
+        s.lines.push("${clock(e.time)}  ${told(film, e)}")
+        s.brief.push("${clock(e.time)}  ${told_short(film, e)}")
+    }
     s.picked = .None
     s.held = .None
     s.fight = .None
@@ -146,7 +163,14 @@ fn on(mut s: Show, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { replay.Win, ui
         .Ahead => s.at = std.f64.min(s.at + 10.0, end)
         .Faster => s.speed = if s.speed >= 16.0 { 1.0 } else { s.speed * 2.0 }
         .Seek(x) => s.at = x.to_f64()
-        .Pick(slot) => s.picked = if s.picked == .Some(slot) { .None } else { .Some(slot) }
+        // The small list has no room for the items, so a click there opens the full one.
+        .Pick(slot) => {
+            s.picked = if s.picked == .Some(slot) && !s.small.teams { .None } else { .Some(slot) }
+            s.small.teams = false
+        }
+        .Teams => s.small.teams = !s.small.teams
+        .Events => s.small.events = !s.small.events
+        .Gold => s.small.gold = !s.small.gold
         .Roll(row) => s.held = .Some(row)
         .Jump(i) => if s.film is .Some(f) {
             s.at = lead_in(f.events[i].time)

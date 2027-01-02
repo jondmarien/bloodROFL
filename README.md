@@ -140,6 +140,7 @@ It is in the [release ZIP](#download) since v0.7.0. To open a replay, do one of 
 | Go to a kill or an objective | Click it in the list. It starts ten seconds before |
 | See how somebody died | Click the kill. The map zooms in, and the fight stands below the list. **Close** ends it |
 | See the whole map during a fight | Click **Whole map** on the map |
+| Get a bigger map | Click **Teams**, **Events** or **Gold** at the bottom right, or press T, E or G, to make them small |
 | See the items and gold of a champion | Click it in the team list |
 | Open another replay | Ctrl+O |
 

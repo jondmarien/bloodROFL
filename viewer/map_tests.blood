@@ -57,10 +57,13 @@ test "the map moves there while the fight goes on, and back" {
 
 test "close up things are larger and what is outside is not drawn" {
     let (f, w) = brush(6000.0, 7000.0)
-    let all = Lens { eye: Eye {}, side: 750.0 }
-    let close = Lens { eye: place_of(f, w), side: 750.0 }
+    let all = lens(Eye {}, 750.0, 750.0)
+    let close = lens(place_of(f, w), 750.0, 750.0)
     assert grow(all) == 1.0 && grow(close) == 2.0
     let middle = spot(6400.0, 7000.0, close)
+    // A wide canvas has the same map in its middle, and shows more on both sides.
+    let wide = spot(15000.0, 0.0, lens(Eye {}, 1000.0, 750.0))
+    assert wide.x == 875.0 && wide.y == 750.0
     assert middle.x == 375.0 && middle.y == 375.0 && !seen(spot(14000.0, 14000.0, close), close)
     let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 750.0, 750.0), 0)
     heroes(f, 26.0, close, mut c)
@@ -68,6 +71,6 @@ test "close up things are larger and what is outside is not drawn" {
     heroes(f, 26.0, all, mut d)
     assert c.len() == 2 * 4 && d.len() == 10 * 4
     let o = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, SMALL, SMALL), 0)
-    overview(f, 26.0, close.eye, mut o)
+    overview(f, 26.0, close, mut o)
     assert o.len() > 20 && o.dropped() == 0
 }

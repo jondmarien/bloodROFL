@@ -12,15 +12,20 @@ struct Eye {
     span: f64 = 15000.0
 }
 
-// That part on a square of `side` points.
+// That part on a canvas of `w` by `h` points. It fills the largest square in the middle, and what lies
+// beside it is seen too.
 @derive(Copy)
 struct Lens {
     eye: Eye
+    w: f32
+    h: f32
     side: f32
 }
 
+fn lens(eye: Eye, w: f32, h: f32) -> Lens { Lens { eye, w, h, side: std.f32.min(w, h) } }
+
 fn spot(x: f64, z: f64, l: Lens) -> ui.canvas.Pt {
-    ui.canvas.Pt.new(((x - l.eye.x) / l.eye.span).to_f32() * l.side, l.side - ((z - l.eye.z) / l.eye.span).to_f32() * l.side)
+    ui.canvas.Pt.new((l.w - l.side) / 2.0 + ((x - l.eye.x) / l.eye.span).to_f32() * l.side, (l.h + l.side) / 2.0 - ((z - l.eye.z) / l.eye.span).to_f32() * l.side)
 }
 
 // What stands for something real grows with the map, but less, so that close ones stay apart.
@@ -28,9 +33,9 @@ fn grow(l: Lens) -> f32 { std.f32.min(std.f64.sqrt(WORLD / l.eye.span).to_f32(),
 
 fn near(e: Eye) -> bool { e.span < WORLD * 0.9 }
 
-fn seen(p: ui.canvas.Pt, l: Lens) -> bool { p.x > -20.0 && p.y > -20.0 && p.x < l.side + 20.0 && p.y < l.side + 20.0 }
+fn seen(p: ui.canvas.Pt, l: Lens) -> bool { p.x > -20.0 && p.y > -20.0 && p.x < l.w + 20.0 && p.y < l.h + 20.0 }
 
-fn frame(mut c: ui.canvas.Ctx, l: Lens) { c.set_clip(ui.Rect.new(0.0, 0.0, l.side, l.side)) }
+fn frame(mut c: ui.canvas.Ctx, l: Lens) { c.set_clip(ui.Rect.new(0.0, 0.0, l.w, l.h)) }
 
 // Seconds before and after a fight in which the map shows only its place. A click on it starts ten before its end.
 const LEAD: f64 = 12.0
@@ -94,8 +99,8 @@ fn ground(l: Lens, mut c: ui.canvas.Ctx) {
         let hair = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(28, 30, 36, 1.0) }
         for k in 1u64..15 {
             let p = spot(k.to_f64() * 1000.0, k.to_f64() * 1000.0, l)
-            if p.x > 0.0 && p.x < l.side { c.line(ui.canvas.Pt.new(p.x, 0.0), ui.canvas.Pt.new(p.x, l.side), hair) }
-            if p.y > 0.0 && p.y < l.side { c.line(ui.canvas.Pt.new(0.0, p.y), ui.canvas.Pt.new(l.side, p.y), hair) }
+            if p.x > 0.0 && p.x < l.w { c.line(ui.canvas.Pt.new(p.x, 0.0), ui.canvas.Pt.new(p.x, l.h), hair) }
+            if p.y > 0.0 && p.y < l.h { c.line(ui.canvas.Pt.new(0.0, p.y), ui.canvas.Pt.new(l.w, p.y), hair) }
         }
     }
     // Points per point of the map at its usual size.
@@ -277,14 +282,14 @@ fn names(f: replay.Film, at: f64, l: Lens, mut v: ui.View<Msg>) {
     for i in 0u64..10 {
         let .Some(q) = f.actors[i].at(at) else { continue }
         let p = spot(q.x, q.z, l)
-        if p.x < 0.0 || p.y < 0.0 || p.x > l.side || p.y > l.side { continue }
+        if p.x < 0.0 || p.y < 0.0 || p.x > l.w || p.y > l.h { continue }
         let held: Option<(u64, f64)> = .None
         if near(l.eye) { for e in tags_at(f, i, at) { if held is .None && replay.EFFECTS[e.0].holds { held = .Some(e) } } }
         let high: f32 = if held is .Some(_) { 33.0 } else { 15.0 }
         let width: f32 = 110.0
-        let left = std.f32.max(0.0, std.f32.min(p.x - width / 2.0, l.side - width))
+        let left = std.f32.max(0.0, std.f32.min(p.x - width / 2.0, l.w - width))
         let top = p.y + 14.0 * g
-        let above = top > l.side - high - 3.0
+        let above = top > l.h - high - 3.0
         for o in taken { if (o.0 - left).abs() < 56.0 && top < o.1 + o.2 && o.1 < top + high { above = true } }
         if above { top = std.f32.max(0.0, p.y - 14.0 * g - high - 3.0) }
         taken.push((left, top, high))
@@ -299,25 +304,26 @@ fn names(f: replay.Film, at: f64, l: Lens, mut v: ui.View<Msg>) {
 const SMALL: f32 = 120.0
 
 // The whole map in a corner, with the part that is seen and where everyone is.
-fn overview(f: replay.Film, at: f64, e: Eye, mut c: ui.canvas.Ctx) {
-    let l = Lens { eye: Eye {}, side: SMALL }
+fn overview(f: replay.Film, at: f64, shown: Lens, mut c: ui.canvas.Ctx) {
+    let l = lens(Eye {}, SMALL, SMALL)
     ground(l, mut c)
     for i in 0u64..10 {
         let .Some(q) = f.actors[i].at(at) else { continue }
         disc(mut c, spot(q.x, q.z, l), 2.6, ink_of(f.actors[i].team))
     }
     let hair = ui.canvas.StrokeStyle { width: 1.2, ink: pale() }
-    let a = spot(e.x, e.z, l)
-    let b = spot(e.x + e.span, e.z + e.span, l)
+    let e = shown.eye
+    let more = e.span / shown.side.to_f64()
+    let a = spot(e.x - ((shown.w - shown.side) / 2.0).to_f64() * more, e.z - ((shown.h - shown.side) / 2.0).to_f64() * more, l)
+    let b = spot(e.x + e.span + ((shown.w - shown.side) / 2.0).to_f64() * more, e.z + e.span + ((shown.h - shown.side) / 2.0).to_f64() * more, l)
     c.line(ui.canvas.Pt.new(a.x, a.y), ui.canvas.Pt.new(b.x, a.y), hair)
     c.line(ui.canvas.Pt.new(b.x, a.y), ui.canvas.Pt.new(b.x, b.y), hair)
     c.line(ui.canvas.Pt.new(b.x, b.y), ui.canvas.Pt.new(a.x, b.y), hair)
     c.line(ui.canvas.Pt.new(a.x, b.y), ui.canvas.Pt.new(a.x, a.y), hair)
 }
 
-fn map(f: replay.Film, s: Show, side: f32, mut v: ui.View<Msg>) {
-    let l = Lens { eye: s.eye, side }
-    let all = ui.Size { w: side, h: side }
+fn map(f: replay.Film, s: Show, all: ui.Size, mut v: ui.View<Msg>) {
+    let l = lens(s.eye, all.w, all.h)
     v.canvas("ground", all) { mut c, _ => ground(l, mut c) }
     v.canvas("houses", all) { mut c, _ => houses(f, s.at, l, mut c) }
     v.canvas("wards", all) { mut c, _ => stakes(f, s.at, l, mut c) }
@@ -337,7 +343,7 @@ fn map(f: replay.Film, s: Show, side: f32, mut v: ui.View<Msg>) {
     v.col("corner", ui.Box { w: .Hug, h: .Hug, gap: 8.0, style: corner }) { mut v =>
         if near(s.eye) {
             let plate = v.style(ui.Style { bg: .Some(ui.Color.srgb(17, 18, 21, 1.0)), border_w: 1.0, border: .Some(ui.Color.srgb(59, 66, 80, 1.0)), radius: 5.0, pad: ui.Insets.all(3.0) })
-            v.col("plate", ui.Box { w: .Hug, h: .Hug, style: plate }) { mut v => v.canvas("overview", ui.Size { w: SMALL, h: SMALL }) { mut c, _ => overview(f, s.at, s.eye, mut c) } }
+            v.col("plate", ui.Box { w: .Hug, h: .Hug, style: plate }) { mut v => v.canvas("overview", ui.Size { w: SMALL, h: SMALL }) { mut c, _ => overview(f, s.at, l, mut c) } }
         }
         v.button_styled("zoom", if s.close { "Whole map" } else { "Zoom to the fight" }, button, .Zoom)
     }

@@ -3,6 +3,8 @@ namespace viewer
 // The tools for a review beside the map: the players, the events and the gold.
 
 const EVENTS: f32 = 290.0
+const EVENTS_SMALL: f32 = 172.0
+const ROSTER_SMALL: f32 = 150.0
 const GRAPH: f32 = 76.0
 const LABEL: f32 = 150.0
 const ROW: f32 = 23.0
@@ -10,20 +12,34 @@ const ROW: f32 = 23.0
 fn pale() -> ui.Color { ui.Color.srgb(236, 238, 244, 1.0) }
 fn cyan() -> ui.Color { ui.Color.srgb(94, 222, 232, 1.0) }
 
-// What fits in the window. The map goes first, then the graph and the events.
+// What to keep small, so that the map has more room.
+@derive(Copy)
+struct Small {
+    teams: bool = false
+    events: bool = false
+    gold: bool = false
+}
+
+// What fits in the window. The map goes first, then the graph and the events, and it takes all the room that is left.
 @derive(Copy)
 struct Plan {
-    side: f32
-    events: bool
+    map: ui.Size
+    teams: f32
+    // 0 if there is no room for them.
+    events: f32
     graph: bool
 }
 
-fn plan(size: ui.Size) -> Plan {
-    let events = size.w >= 1150.0
-    let graph = size.h >= 700.0
-    let wide = size.w - ROSTER - 52.0 - (if events { EVENTS + 20.0 } else { 0.0 })
+// A fight needs the full width of the events below which it stands.
+fn plan(size: ui.Size, small: Small, fight: bool) -> Plan {
+    let teams = if small.teams { ROSTER_SMALL } else { ROSTER }
+    let list = if small.events && !fight { EVENTS_SMALL } else { EVENTS }
+    let left = size.w - teams - 52.0
+    let events = if left - list - 20.0 >= 528.0 { list } else { 0.0 }
+    let graph = size.h >= 700.0 && !small.gold
+    let wide = if events > 0.0 { left - events - 20.0 } else { left }
     let high = size.h - 88.0 - (if graph { GRAPH + 12.0 } else { 0.0 })
-    Plan { side: std.f32.max(300.0, std.f32.min(wide, high)), events, graph }
+    Plan { map: ui.Size { w: std.f32.max(300.0, wide), h: std.f32.max(300.0, high) }, teams, events, graph }
 }
 
 // How far a recall has come, if the champion is recalling. Most take eight seconds.
@@ -87,11 +103,29 @@ fn told(f: replay.Film, e: replay.Event) -> str {
     "${side_name(e.team)}: ${prize(e)}"
 }
 
+// The same in few words. The color says which side it was.
+fn told_short(f: replay.Film, e: replay.Event) -> str {
+    if e.victim is .Some(v) {
+        if e.who is .Some(k) { return "${cut(f.actors[k].name, 9)} › ${cut(f.actors[v].name, 9)}" }
+        return "${f.actors[v].name} died"
+    }
+    match e.kind { "voidGrub" => "Voidgrub", "nexus" => "Nexus", _ => cut(prize(e), 19) }
+}
+
 // An event is shown from ten seconds before.
 fn lead_in(time: f64) -> f64 { std.f64.max(time - 10.0, 0.0) }
 
 fn small(mut v: ui.View<Msg>, ink: ui.Color) -> ui.StyleId {
     v.style(ui.Style { color: .Some(ink), font: ui.Font { size_pt: 12.0, tabular_digits: true } })
+}
+
+// Health in green, and shields behind it in white.
+fn life(full: f32, share: f64, ends: (f32, f32), mut v: ui.View<Msg>) {
+    v.canvas("health", ui.Size { w: full + 4.0, h: 5.0 }) { mut c, _ =>
+        c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full, 2.5), stroke(4.0, dim()))
+        if ends.1 > ends.0 { c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full * ends.1, 2.5), stroke(4.0, pale())) }
+        if share > 0.0 { c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full * ends.0, 2.5), stroke(4.0, ui.Color.srgb(88, 214, 120, 1.0))) }
+    }
 }
 
 // The two teams. A click on a champion shows its items below.
@@ -134,12 +168,34 @@ fn roster(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
                     v.text("minions", if l.purse_at(at) is .Some(p) { "${p.minions} CS" } else { "0 CS" }, quiet)
                 }
             }
-            let full = ROSTER - 28.0
-            v.canvas("health", ui.Size { w: full + 4.0, h: 5.0 }) { mut c, _ =>
-                c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full, 2.5), stroke(4.0, dim()))
-                if ends.1 > ends.0 { c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full * ends.1, 2.5), stroke(4.0, pale())) }
-                if share > 0.0 { c.line(ui.canvas.Pt.new(2.0, 2.5), ui.canvas.Pt.new(2.0 + full * ends.0, 2.5), stroke(4.0, ui.Color.srgb(88, 214, 120, 1.0))) }
+            life(ROSTER - 28.0, share, ends, mut v)
+        }
+    }
+}
+
+// Only names, scores and health. A click opens the full list with that champion.
+fn roster_small(f: replay.Film, at: f64, mut v: ui.View<Msg>) {
+    let quiet = small(mut v, gray())
+    let going = small(mut v, cyan())
+    for i in 0u64..10 {
+        if i == 5 { v.rect("gap", ui.Box { h: .Fixed(8.0) }) }
+        let a = f.actors[i]
+        let wait: f64 = -1.0
+        for d in a.dead { if at >= d.0 && at < d.1 { wait = d.1 - at } }
+        let share = if wait >= 0.0 { 0.0 } else { vigor(f, i, at) }
+        let ends = bar_of(share, if wait >= 0.0 { 0.0 } else { guard(f, i, at).1 })
+        let name = bold(mut v, 12.0, if wait >= 0.0 { gray() } else { ink_of(a.team) })
+        let card = v.style(ui.Style { pad: ui.Insets { left: 6.0, top: 3.0, right: 6.0, bottom: 4.0 }, radius: 6.0, hover_bg: .Some(ui.Color.srgb(36, 40, 48, 1.0)) })
+        v.col_ix(i, ui.Box { gap: 2.0, style: card }) { mut v =>
+            v.on_click(Msg.Pick(i))
+            v.describe_label(a.name)
+            let home = wait < 0.0 && homeward(f, i, at) is .Some(_)
+            v.row("line", ui.Box { gap: 4.0, h: .Fixed(16.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("name", cut(a.name, 12), name)
+                let score = if i < f.ledgers.len() { f.ledgers[i].score_at(at) } else { replay.Standing {} }
+                v.text("state", if wait >= 0.0 { "${wait.to_u64() + 1} s" } else if home { "recall" } else { "${score.kills}/${score.deaths}/${score.assists}" }, if home { going } else { quiet })
             }
+            life(ROSTER_SMALL - 16.0, share, ends, mut v)
         }
     }
 }
@@ -205,14 +261,15 @@ fn first_event(count: u64, past: u64, rows: u64, held: Option<f64>) -> u64 {
 }
 
 // Every kill and objective. What is still to come is gray. The death that is shown below has a frame.
-fn happenings(f: replay.Film, lines: Vec<str>, shown: Option<(u64, f64)>, held: Option<f64>, at: f64, side: f32, mut v: ui.View<Msg>) {
+fn happenings(f: replay.Film, lines: Vec<str>, shown: Option<(u64, f64)>, held: Option<f64>, at: f64, size: ui.Size, mut v: ui.View<Msg>) {
+    let side = size.h
     let count = f.events.len()
     let past: u64 = 0
     for e in f.events { if e.time <= at { past += 1 } }
     let rows = (side / ROW).to_u64()
     let first = first_event(count, past, rows, held)
     let last = if first + rows < count { first + rows } else { count }
-    v.col("events", ui.Box { w: .Fixed(EVENTS), h: .Fixed(side) }) { mut v =>
+    v.col("events", ui.Box { w: .Fixed(size.w), h: .Fixed(side) }) { mut v =>
         if count == 0 {
             let quiet = small(mut v, gray())
             v.text("none", "No kills and no objectives", quiet)

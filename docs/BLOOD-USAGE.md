@@ -467,14 +467,16 @@ It uses the `ui` package of Blood, whose Windows UI Blood calls experimental.
 | Where | What it shows | What you can do |
 |---|---|---|
 | Map | Champions with a green ring for health, a white part for shields, and a cyan ring while they recall. Missiles with a trail, attacks as small dots, and a line that fades for spells without a missile | During a fight **Whole map** and **Zoom to the fight** change the view. The small map shows where you are |
-| Teams | Level, kills / deaths / assists, CS, and health with shields such as `94% +348`, `recalling` or the time until the respawn. Tags say what is on the champion, and crowd control how long it takes in all | Click a champion for its items and gold |
+| Teams | Level, kills / deaths / assists, CS, and health with shields such as `94% +348`, `recalling` or the time until the respawn. Tags say what is on the champion, and crowd control how long it takes in all | Click a champion for its items and gold, and for what is on it now: dragons, runes, buffs of items and champions, with stacks and the time left |
 | Events | Every kill and objective, gray if still to come | Click one to go to ten seconds before it. The wheel holds the list until you click or seek |
 | Fight | After a click on a kill: the health of the victim with a dot for each hit by a champion, who did how much damage with what, who held it for how long, and what it dealt back. `Q` `W` `E` `R` are the spells, `P` is the passive and `Summoner` a summoner spell | Click or drag on the health to go there. **Close** ends it |
 | Graph | Gold earned by blue less that of red. Above the line blue leads | Click or drag to go there |
-| Bar | The time and the length of the match | Play and pause, jump ten seconds, drag the slider, open another replay. `1x` doubles the speed with each click, up to 16x, and then starts again |
-| Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay |
+| Bar | The time and the length of the match | Play and pause, jump ten seconds, drag the slider, open another replay. `1x` doubles the speed with each click, up to 16x, and then starts again. **Teams**, **Events** and **Gold** make that part small or full again, and the map takes the room |
+| Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay. T, E and G do the same as **Teams**, **Events** and **Gold** |
 
-The events need a window at least 1,150 wide, and the graph one at least 700 high.
+The events need a window at least 1,150 wide, or 922 if teams and events are small. The graph needs one at least 700 high.
+The small teams show names, scores and health. A click on a champion there opens the full list with its items. The
+small events say who killed whom as `Ryze › Lux`, in the color of the side. A fight always gets the full width.
 
 ### What to know when reading it
 
@@ -496,8 +498,9 @@ The events need a window at least 1,150 wide, and the graph one at least 700 hig
 - Missiles are those of champions. They end where they hit something, where their range ends, or where
   anything else stopped them. A hollow one is a spell whose speed is not in the file, so it flies evenly to where
   it was aimed. [The study](research/16.24-missiles.md) has the evidence and the errors.
-- Tags show crowd control by its type and a few buffs by name. Most other buffs have no readable name and are
-  left out, such as the stacks of the dragons. The time of a tag is from its start to its real end.
+- Tags show crowd control by its type and the big buffs. The time of a tag is from its start to its real end. The list
+  below the items has every buff with a known name, 655 in all. The names come from hidden numbers, and a few may be
+  wrong, most likely among the items. Buffs without a known name are left out, and so are those from before the start.
   [The study](research/16.24-buffs.md) has the evidence.
 - A line goes to where a spell was aimed, which need not be where it lands: it can hit something on the
   way, stop at its range or go on. Spells with a missile have none. Attacks and casts on oneself have no line. [The study](research/16.24-aim.md)
