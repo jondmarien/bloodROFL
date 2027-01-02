@@ -5,6 +5,10 @@ namespace viewer
 const EVENTS: f32 = 290.0
 const EVENTS_SMALL: f32 = 172.0
 const ROSTER_SMALL: f32 = 150.0
+// The small teams are this high, and so are the small events beside them.
+const SMALL_HIGH: f32 = 328.0
+// What a small list adds to its width: its frame and the gap beside it.
+const FRAME: f32 = 20.0
 const GRAPH: f32 = 76.0
 const LABEL: f32 = 150.0
 const ROW: f32 = 23.0
@@ -18,28 +22,36 @@ struct Small {
     teams: bool = false
     events: bool = false
     gold: bool = false
+    // Neither teams nor events.
+    none: bool = false
 }
 
 // What fits in the window. The map goes first, then the graph and the events, and it takes all the room that is left.
+// What is small lies on the map.
 @derive(Copy)
 struct Plan {
     map: ui.Size
-    teams: f32
-    // 0 if there is no room for them.
-    events: f32
+    // So much of the map is covered on its right.
+    over: f32
+    teams: bool
+    events: bool
     graph: bool
 }
 
-// A fight needs the full width of the events below which it stands.
+// How wide the small events are. A fight stands below them and needs its full width.
+fn list_width(fight: bool) -> f32 { if fight { EVENTS } else { EVENTS_SMALL } }
+
 fn plan(size: ui.Size, small: Small, fight: bool) -> Plan {
-    let teams = if small.teams { ROSTER_SMALL } else { ROSTER }
-    let list = if small.events && !fight { EVENTS_SMALL } else { EVENTS }
-    let left = size.w - teams - 52.0
-    let events = if left - list - 20.0 >= 528.0 { list } else { 0.0 }
+    let teams = !small.none
+    let wide = size.w - 32.0 - (if teams && !small.teams { ROSTER + 20.0 } else { 0.0 })
+    let over = if teams && small.teams { ROSTER_SMALL + FRAME } else { 0.0 }
+    let list = if small.events { list_width(fight) + FRAME } else { EVENTS + 20.0 }
+    let events = teams && wide - over - list >= (if small.events { 400.0 } else { 528.0 })
+    if events && small.events { over += list }
+    if events && !small.events { wide -= list }
     let graph = size.h >= 700.0 && !small.gold
-    let wide = if events > 0.0 { left - events - 20.0 } else { left }
     let high = size.h - 88.0 - (if graph { GRAPH + 12.0 } else { 0.0 })
-    Plan { map: ui.Size { w: std.f32.max(300.0, wide), h: std.f32.max(300.0, high) }, teams, events, graph }
+    Plan { map: ui.Size { w: std.f32.max(300.0, wide), h: std.f32.max(300.0, high) }, over, teams, events, graph }
 }
 
 // How far a recall has come, if the champion is recalling. Most take eight seconds.

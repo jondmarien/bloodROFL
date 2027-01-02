@@ -33,12 +33,12 @@ fn fight_at(f: replay.Film, victim: u64, time: f64) -> Option<replay.Fight> {
     .Some(move w)
 }
 
-// As high as it needs to be, if that leaves enough of the events.
-fn fight_height(w: replay.Fight, side: f32) -> f32 {
+// As high as it needs to be, up to `most`.
+fn fight_height(w: replay.Fight, most: f32) -> f32 {
     let rows: u64 = 0
     for s in w.taken { rows += if s.who is .Champion(_) { s.parts.len() } else { 0 } }
     let need = 112.0 + 34.0 * w.taken.len().to_f32() + 20.0 * (rows + w.holds.len()).to_f32() + (if w.dealt.is_empty() { 0.0 } else { 38.0 + 19.0 * w.dealt.len().to_f32() })
-    std.f32.min(need, side * 0.6)
+    std.f32.min(need, most)
 }
 
 fn whole(x: f64) -> u64 { (x + 0.5).to_u64() }

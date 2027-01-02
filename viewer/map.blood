@@ -12,20 +12,24 @@ struct Eye {
     span: f64 = 15000.0
 }
 
-// That part on a canvas of `w` by `h` points. It fills the largest square in the middle, and what lies
-// beside it is seen too.
+// That part on a canvas of `w` by `h` points. It fills the largest square in the middle of what is free, and what
+// lies beside it is seen too. Something else covers the last `over` points on the right.
 @derive(Copy)
 struct Lens {
     eye: Eye
     w: f32
     h: f32
     side: f32
+    left: f32
 }
 
-fn lens(eye: Eye, w: f32, h: f32) -> Lens { Lens { eye, w, h, side: std.f32.min(w, h) } }
+fn lens(eye: Eye, w: f32, h: f32, over: f32) -> Lens {
+    let side = std.f32.min(w - over, h)
+    Lens { eye, w, h, side, left: (w - over - side) / 2.0 }
+}
 
 fn spot(x: f64, z: f64, l: Lens) -> ui.canvas.Pt {
-    ui.canvas.Pt.new((l.w - l.side) / 2.0 + ((x - l.eye.x) / l.eye.span).to_f32() * l.side, (l.h + l.side) / 2.0 - ((z - l.eye.z) / l.eye.span).to_f32() * l.side)
+    ui.canvas.Pt.new(l.left + ((x - l.eye.x) / l.eye.span).to_f32() * l.side, (l.h + l.side) / 2.0 - ((z - l.eye.z) / l.eye.span).to_f32() * l.side)
 }
 
 // What stands for something real grows with the map, but less, so that close ones stay apart.
@@ -303,9 +307,14 @@ fn names(f: replay.Film, at: f64, l: Lens, mut v: ui.View<Msg>) {
 
 const SMALL: f32 = 120.0
 
+// The nearest place on the small map.
+fn within(p: ui.canvas.Pt) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(std.f32.max(1.0, std.f32.min(p.x, SMALL - 1.0)), std.f32.max(1.0, std.f32.min(p.y, SMALL - 1.0)))
+}
+
 // The whole map in a corner, with the part that is seen and where everyone is.
 fn overview(f: replay.Film, at: f64, shown: Lens, mut c: ui.canvas.Ctx) {
-    let l = lens(Eye {}, SMALL, SMALL)
+    let l = lens(Eye {}, SMALL, SMALL, 0.0)
     ground(l, mut c)
     for i in 0u64..10 {
         let .Some(q) = f.actors[i].at(at) else { continue }
@@ -313,17 +322,20 @@ fn overview(f: replay.Film, at: f64, shown: Lens, mut c: ui.canvas.Ctx) {
     }
     let hair = ui.canvas.StrokeStyle { width: 1.2, ink: pale() }
     let e = shown.eye
+    // Beside the square as much as is free, and never past the edge of the small map.
     let more = e.span / shown.side.to_f64()
-    let a = spot(e.x - ((shown.w - shown.side) / 2.0).to_f64() * more, e.z - ((shown.h - shown.side) / 2.0).to_f64() * more, l)
-    let b = spot(e.x + e.span + ((shown.w - shown.side) / 2.0).to_f64() * more, e.z + e.span + ((shown.h - shown.side) / 2.0).to_f64() * more, l)
+    let across = shown.left.to_f64() * more
+    let up = ((shown.h - shown.side) / 2.0).to_f64() * more
+    let a = within(spot(e.x - across, e.z - up, l))
+    let b = within(spot(e.x + e.span + across, e.z + e.span + up, l))
     c.line(ui.canvas.Pt.new(a.x, a.y), ui.canvas.Pt.new(b.x, a.y), hair)
     c.line(ui.canvas.Pt.new(b.x, a.y), ui.canvas.Pt.new(b.x, b.y), hair)
     c.line(ui.canvas.Pt.new(b.x, b.y), ui.canvas.Pt.new(a.x, b.y), hair)
     c.line(ui.canvas.Pt.new(a.x, b.y), ui.canvas.Pt.new(a.x, a.y), hair)
 }
 
-fn map(f: replay.Film, s: Show, all: ui.Size, mut v: ui.View<Msg>) {
-    let l = lens(s.eye, all.w, all.h)
+fn map(f: replay.Film, s: Show, all: ui.Size, over: f32, mut v: ui.View<Msg>) {
+    let l = lens(s.eye, all.w, all.h, over)
     v.canvas("ground", all) { mut c, _ => ground(l, mut c) }
     v.canvas("houses", all) { mut c, _ => houses(f, s.at, l, mut c) }
     v.canvas("wards", all) { mut c, _ => stakes(f, s.at, l, mut c) }

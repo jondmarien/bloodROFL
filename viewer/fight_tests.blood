@@ -64,7 +64,7 @@ test "a long fight still fits on its canvas" {
 test "the fight is drawn below the events, and they keep room" {
     let s = brawl()
     let .Some(w) = s.fight else { assert false }
-    assert fight_height(w, 744.0) < 744.0 * 0.5 && fight_height(w, 300.0) == 180.0
+    assert fight_height(w, 744.0) < 744.0 * 0.5 && fight_height(w, 180.0) == 180.0
     let scene = ui.Scene.open<Msg>(64, 1400.0, 920.0)
     let sh = ui.FakeShell {}
     assert scene.step_with(s, mut sh, ui.OutlineText {}, draw) is ui.engine.FrameKind.Rebuild { cause: _ }
@@ -104,7 +104,7 @@ test "a full sky fits on its canvas" {
         f.flights.push(replay.Flight { time: 10.0, until: 12.0, slot: i % 10, kind: if i % 3 == 0 { .Spell } else if i % 3 == 1 { .Guess } else { .Attack }, from: here, to: replay.Point { x: 9000.0, z: 9000.0 } })
     }
     let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 700.0, 700.0), 0)
-    let close = lens(Eye { x: 4000.0, z: 4000.0, span: 4000.0 }, 700.0, 700.0)
+    let close = lens(Eye { x: 4000.0, z: 4000.0, span: 4000.0 }, 700.0, 700.0, 0.0)
     shots(f, 11.0, close, mut c)
     assert c.len() > 180 && c.dropped() == 0
     let d = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 700.0, 700.0), 0)

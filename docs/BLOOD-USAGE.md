@@ -471,12 +471,13 @@ It uses the `ui` package of Blood, whose Windows UI Blood calls experimental.
 | Events | Every kill and objective, gray if still to come | Click one to go to ten seconds before it. The wheel holds the list until you click or seek |
 | Fight | After a click on a kill: the health of the victim with a dot for each hit by a champion, who did how much damage with what, who held it for how long, and what it dealt back. `Q` `W` `E` `R` are the spells, `P` is the passive and `Summoner` a summoner spell | Click or drag on the health to go there. **Close** ends it |
 | Graph | Gold earned by blue less that of red. Above the line blue leads | Click or drag to go there |
-| Bar | The time and the length of the match | Play and pause, jump ten seconds, drag the slider, open another replay. `1x` doubles the speed with each click, up to 16x, and then starts again. **Teams**, **Events** and **Gold** make that part small or full again, and the map takes the room |
-| Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay. T, E and G do the same as **Teams**, **Events** and **Gold** |
+| Bar | The time and the length of the match | Play and pause, jump ten seconds, drag the slider, open another replay. `1x` doubles the speed with each click, up to 16x, and then starts again. **Teams**, **Events** and **Gold** make that part small or full again, and **Hide lists** takes teams and events away. The map takes the room |
+| Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay. T, E and G do the same as **Teams**, **Events** and **Gold**, and H as **Hide lists** |
 
-The events need a window at least 1,150 wide, or 922 if teams and events are small. The graph needs one at least 700 high.
-The small teams show names, scores and health. A click on a champion there opens the full list with its items. The
-small events say who killed whom as `Ryze › Lux`, in the color of the side. A fight always gets the full width.
+The events need a window at least 1,150 wide, or 794 if teams and events are small. The graph needs one at least 700 high.
+Small teams and events lie on the map at its top right, and are equally high. The small teams show names, scores and
+health. A click on a champion there opens the full list with its items. The small events say who killed whom as
+`Ryze › Lux`, in the color of the side. With a fight open they keep five lines, and the fight stands below them.
 
 ### What to know when reading it
 
