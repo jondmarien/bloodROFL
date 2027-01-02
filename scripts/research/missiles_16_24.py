@@ -5,18 +5,19 @@ the champion that fired it. Packet 503 stops it. Other spells and all basic atta
 packet: the cast (901) or the attack (1131, 1266, 680) names the missile and its target, packet 95
 launches it and 503 stops it. Byte tables are learned
 from the first replay (speeds and ids in casts from the other half of the replays) and tested on the others: against movement,
-against damage, and against keyframes, which store where each missile is at that moment. Prints
+against damage, and against keyframes, which store where each missile is at that moment. Then the
+flights of champions are put together once more and compared with rofl.exe missiles. Prints
 totals only, never names. Needs Python 3.14+, no packages. Findings: docs/research/16.24-missiles.md
 
     python -I scripts/research/missiles_16_24.py DIR [DIR ...] --expect 10 --exe rofl.exe
 """
 import argparse
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 import json
-from math import dist, hypot
+from math import dist, floor, hypot, sqrt
 from pathlib import Path
 import struct
 import subprocess
@@ -25,6 +26,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent))
 import aim_16_24 as aim
 import combat_16_24 as combat
+import positions_16_24 as moving
 import rofl_16_24 as rofl
 from combat_16_24 import rotl, swap
 from deaths_16_24 import BUILDS
@@ -79,7 +81,7 @@ def load(exe, path):
         for h in ask("damage")["hits"]:
             if h["source"] is not None and h["source"] != h["target"]:
                 hits[h["source"]].append((h["timeMs"] / 1000, h["target"]))
-    return dict(base=base, champions=[p["SKIN"] for p in json.loads(meta["statsJson"])], live=live, keys=keys, casts=casts, walks=walks, hits=hits)
+    return dict(path=path, base=base, champions=[p["SKIN"] for p in json.loads(meta["statsJson"])], live=live, keys=keys, casts=casts, walks=walks, hits=hits)
 
 
 # --- tables ----------------------------------------------------------------------
@@ -412,6 +414,99 @@ def test(tables, game):
     return n, far, dict(spells), made
 
 
+# --- rofl.exe --------------------------------------------------------------------
+
+
+LONGEST, SHORTEST = 12, 50  # Seconds and map units. What flies longer has an end that was missed.
+
+
+def drawn(tables, steps, game, moves):
+    """The missiles of champions in the form of rofl.exe missiles."""
+    base, live, turns, out = game["base"], game["live"], defaultdict(list), []
+    tick = lambda t: int(t * 10000)
+    for packet, what in ((STOP, 0), (GONE, 0), (TOUCH, 1)):
+        for t, p, _ in live[packet]:
+            turns[p].append((tick(t), what, t, None))
+    for t, p, raw in live[LAUNCH]:
+        turns[read_id(raw, 1, NEWID)[0]].append((tick(t), 2, t, p))
+    made = []
+    for t, p, raw in live[MISSILE]:
+        if m := parse(tables, raw):
+            at = block(raw) + 15
+            made.append(dict(m, time=t, id=p, aim=aim.place(raw[at:at + 12], tables["aim"][1])))
+            turns[p].append((tick(t), 2, t, None))
+    for rows in turns.values():
+        rows.sort(key=lambda r: r[:2])
+    apart = lambda a, b: sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)
+
+    def ending(unit, time):
+        """The stop, or the last touch before the id is used again."""
+        touched = None
+        for _, what, t, _ in turns[unit]:
+            if t >= time:
+                if what == 0:
+                    return t
+                if what == 2 and t > time + 0.001:
+                    break
+                if what == 1:
+                    touched = t
+        return touched
+
+    def launched(unit, by, time):
+        return next((t for _, what, t, p in turns.get(unit, ()) if what == 2 and p == by and time - 0.01 <= t < time + 1.5), None)
+
+    def add(slot, kind, start, end, a, b, speed=None):
+        if start is not None and end is not None and 0 < end - start <= LONGEST and apart(a, b) >= SHORTEST:
+            out.append((tick(start), dict(launchedMs=floor(start * 1000 + 0.5), endedMs=floor(end * 1000 + 0.5), slot=slot, kind=kind,
+                                          **{"from": [tenth(v) for v in a], "to": [tenth(v) for v in b]}, speed=speed and tenth(speed))))
+            return True
+    tenth = lambda v: floor(v * 10 + 0.5) / 10
+    mine, seen, ids = defaultdict(list), set(), {m["id"] for m in made}
+    for m in made:
+        if m["by"] is None or not 0 <= (slot := m["by"] - base) < 10:
+            continue
+        mine[slot].append(m)
+        if (same := (slot, m["time"], m["place"], m["end"])) in seen:  # Many spells make two that fly the same way.
+            continue
+        seen.add(same)
+        speed = m["speed"] if m["speed"] and 1 < m["speed"] < 20000 else None
+        end = ending(m["id"], m["time"])
+        if speed and (end is None or not m["after"]):
+            arrives = m["time"] + apart(m["place"], m["end"]) / speed
+            end = arrives if end is None else min(end, arrives)
+        add(slot, "spell", m["time"], end, m["place"], m["end"], speed)
+    paths, dead = defaultdict(list), defaultdict(list)
+    for t, raw in moves["moves"]:
+        (_, units), = moving.readings(raw, steps)
+        for unit, speed, points in units:
+            if 0 <= unit - base < 10 and points:
+                paths[unit].append((t, speed, points))
+    for t, p, _ in live[combat.DEATH]:
+        dead[p].append(t)
+
+    def spot(unit, time):
+        """Where a champion is. After a death nobody knows until its next step."""
+        i = bisect_right(paths[unit], time, key=lambda u: u[0])
+        if i and not any(paths[unit][i - 1][0] < t <= time for t in dead[unit]):
+            return moving.walk(paths[unit][i - 1], time)
+    for t, p, raw in sorted((r for k in ATTACKS[:2] for r in live[k]), key=lambda r: r[0]):
+        u, target = victim(raw, tables["attack id"])
+        if 0 <= p - base < 10 and u and u not in ids and (go := launched(u, p, t)) is not None and (here := spot(p, go)):
+            add(p - base, "attack", go, ending(u, go), here, target)
+    for t, p, raw in live[combat.CAST]:
+        at = combat.ANCHOR.search(raw, 28)
+        if not at or raw[0] == 0xec or not 0 <= p - base < 10:  # The release of a charged spell is no cast.
+            continue
+        a, b = aim.place(raw[at.end() + 4:at.end() + 16], tables["aim"][0]), aim.place(raw[aim.TARGET], tables["aim"][1])
+        if any(t - 0.01 <= m["time"] < t + 1.5 and m["aim"] == b for m in mine[p - base]):
+            continue
+        for size in (3, 2):
+            u, n = read_id(raw[at.start() - 3 - size:at.start() - 3], 0, tables["cast id"])
+            if u and n == size and u not in ids and (go := launched(u, p, t)) is not None and add(p - base, "cast", go, ending(u, go), a, b):
+                break
+    return [row for _, row in sorted(out, key=lambda r: r[0])]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("dirs", type=Path, nargs="+")
@@ -444,6 +539,11 @@ def main():
         tables = halves[1]
         print("speeds taken from flight times:", count, "| bytes known:", ", ".join(f"{k} {len(v)}" for k, v in tables.items() if k != "aim"))
         results = list(pool.map(test, [halves[i >= len(games) // 2] for i in range(len(games))], games))
+        moves = list(pool.map(moving.load, [g["path"] for g in games]))
+        steps, _ = moving.solve([moving.lives(g) for g in moves])
+
+        same_ids = [g for g in games if g["base"] == aim.BASE]
+        want = list(pool.map(partial(drawn, tables, bytes(steps[b] for b in R256)), same_ids, moves))
     if args.tables:
         for k, t in tables.items():
             if k != "aim":
@@ -504,6 +604,13 @@ def main():
     for k, most in (("keyframe, spell missile", 10), ("keyframe, basic attack", 20), ("missile to the champion it hits", 200)):
         if not far[k] or far[k][len(far[k]) // 2] > most:
             bad.append(k)
+    got = [rofl.ask(args.exe, "missiles", g["path"]) for g in games]
+    print("missiles of champions to compare:", ", ".join(f"{k} {n:,}" for k, n in Counter(m["kind"] for w in want for m in w).items()))
+    # Those launched at the same moment can come in any order.
+    order = lambda m: (m["launchedMs"], json.dumps(m))
+    check("rofl.exe missiles equal to these", sum(r["timeline"] == "ok" and sorted(r["missiles"], key=order) == sorted(w, key=order) for r, w in zip(got, want)), len(same_ids), 1)
+    check("  in the order of their launch", sum(r["missiles"] == sorted(r["missiles"], key=lambda m: m["launchedMs"]) for r in got[:len(same_ids)]), len(same_ids), 1)
+    check("replays with other champion ids refused", sum(r["timeline"] == "unverified" and r["missiles"] is None for r in got[len(same_ids):]), len(games) - len(same_ids), 1)
     if bad:
         print("FAILED:", ", ".join(bad))
         sys.exit(1)
