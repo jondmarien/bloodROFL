@@ -3,7 +3,39 @@
 **Every release is timed against the one before it, before it is published.** Up to v0.7.0 the full series ran each
 time, with Rust and all releases. It now runs only on request.
 
-## Did a release get slower?
+## v0.8.0 against v0.7.0
+
+**Only `all` got slower, by 23%.** It gives sixteen timelines instead of fourteen. Both releases took turns on
+the same seven 16.24 replays. The last column compares them replay by replay:
+
+| Command | v0.7.0 | v0.8.0 | Difference |
+|---|---:|---:|---:|
+| `inspect` | 8.7 ms | 8.7 ms | +0.4% |
+| `transport` | 85.9 ms | 86.0 ms | +0.4% |
+| `deaths` | 88.3 ms | 89.7 ms | +0.8% |
+| `vision` | 91.1 ms | 97.6 ms | +1.4% |
+| `positions` | 127.0 ms | 125.6 ms | -1.7% |
+| `wards` | 88.9 ms | 89.5 ms | +1.1% |
+| `score` | 92.2 ms | 92.7 ms | +1.2% |
+| `objectives` | 96.3 ms | 98.8 ms | +1.1% |
+| `units` | 101.2 ms | 105.7 ms | +2.3% |
+| `economy` | 102.4 ms | 98.0 ms | +0.8% |
+| `stats` | 99.4 ms | 96.8 ms | -0.4% |
+| `damage` | 99.8 ms | 102.9 ms | +1.6% |
+| `health` | 110.4 ms | 110.6 ms | +1.5% |
+| `casts` | 98.1 ms | 99.9 ms | +3.1% |
+| `pings` | 99.3 ms | 99.0 ms | +2.2% |
+| `recalls` | 122.0 ms | 121.2 ms | +0.5% |
+| `all` | 179.0 ms | 214.2 ms | +22.9% |
+| `paths` | 217.2 ms | 219.1 ms | +1.3% |
+| `buffs` |  | 105.3 ms |  |
+| `missiles` |  | 169.0 ms |  |
+
+Nothing else differs by more than about 3%, and the scoreboards of both take the same time, 9.7 and 9.8 ms for one
+and 12.3 and 12.2 ms for seven. The times of both are some percent above those of the v0.7.0 session below, because the
+PC was busier. Turns make the comparison fair, but not the times themselves. [Raw data](v0.8.0/README.md).
+
+## Did a release before get slower?
 
 **No.** Here the programs of all releases and Rust take turns on the same input
 within the same second, so the state of the PC affects all of them alike:
@@ -119,6 +151,10 @@ method. Hashes are the start of each SHA-256. Each session is 2,400 launches in
 the order Rust, Blood, Blood, Rust. The two tables of turns were timed after the
 v0.7.0 session, with 1,024 and 4,970 launches. Every launch returned the expected
 bytes and no sample was dropped. Repeats are named above.
+
+v0.8.0 was timed on 2027-01-02 from 02:03 to 02:09 with 2,660 and 512 launches, at a sampled load of 8 to 67%. Its
+`rofl.exe` is `8fca05e2cda7` and its `rofl-bench.exe` `bd6c0689a97f`.
+
 All of it is one PC within a day, so differences of a few percent mean little.
 
 ## For the next release
