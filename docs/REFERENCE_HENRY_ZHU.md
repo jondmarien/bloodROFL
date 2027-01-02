@@ -265,6 +265,21 @@ datasets as a schema example before we finalise our output JSON shape.
 
 ---
 
+## What helped on 16.24
+
+A second reading in January 2027 gave three things that the notes above had missed:
+
+- **The hash of a spell name.** `spell_hash` in the dataset is the ELF hash of the name in
+  lower case. That holds for 719 of 719 different names in 14 batches. Packet 901 of 16.24
+  uses the same hash, see [the casts](research/16.24-combat.md).
+- **Selectors of three bits.** In the decompiled reader each field has three bits in the flags
+  of its packet. Four values call different readers and four stand for a constant. This gave
+  the layout of [the buffs](research/16.24-buffs.md).
+- **What a cast holds.** `CastSpellAns` has the windup, cooldown, mana cost, an end position and
+  the targets beside what is read today. They should be in the unread part of packet 901.
+
+---
+
 ## Optimisation observations (for later, not now)
 
 Henry Zhu notes several things that would help Riot if they ever redesigned
@@ -275,8 +290,8 @@ format's design intent:
   timestamp for the same id). `rofl-x explore` surfaces this kind of
   thing: per netid it reports how concentrated the traffic is and how
   many distinct entities it ever names.
-- IDs and hashes could use LEB128 instead of fixed-width. They currently
-  don't.
+- IDs and hashes could use LEB128 instead of fixed-width. On 16.24 they do:
+  unit ids, spell hashes and stacks are all stored that way.
 - Similar packet types could be merged; they currently aren't, which is
   actually helpful for us, one opcode = one semantic type.
 

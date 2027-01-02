@@ -112,6 +112,10 @@ Riot's own end-of-game numbers — but his corpus is what the schema and
 the class names were checked against first, and it remains the only
 way to test against patches we hold no replays for.
 
+The dataset also confirmed how spell names are hashed, for 719 of 719 names, and the
+post explains the three-bit selectors of the packets. Both opened the way to
+[the buffs](docs/research/16.24-buffs.md) and the spells behind the damage on 16.24.
+
 None of his code is ported into ROFL-X directly. His influence is in
 the documentation (see `docs/REFERENCE_HENRY_ZHU.md`), the domain model,
 and the catalog-expansion plan.
@@ -130,6 +134,9 @@ These projects informed the reconnaissance without being ported from:
 - [@robertabcd](https://github.com/robertabcd), `lol-ob`. Older Ruby
   work on Blowfish decryption of chunk data from an earlier era of the
   format. Historical interest only; the format has changed since.
+- [LeagueSandbox](https://github.com/LeagueSandbox/GameServer), a public
+  server for an old version. The order of its list of buff types told
+  which type of 16.24 is a stun, a slow or a root. The replays confirm it.
 
 ---
 

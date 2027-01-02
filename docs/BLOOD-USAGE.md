@@ -426,9 +426,10 @@ It uses the `ui` package of Blood, whose Windows UI Blood calls experimental.
 
 | Where | What it shows | What you can do |
 |---|---|---|
-| Map | Champions with a green ring for health, a white part for shields, and a cyan ring while they recall. A line that fades shows where a spell was aimed | |
-| Teams | Level, kills / deaths / assists, CS, and health with shields, `recalling` or the time until the respawn | Click a champion for its items and gold |
+| Map | Champions with a green ring for health, a white part for shields, and a cyan ring while they recall. Missiles with a trail, attacks as small dots, and a line that fades for spells without a missile | During a fight **Whole map** and **Zoom to the fight** change the view. The small map shows where you are |
+| Teams | Level, kills / deaths / assists, CS, and health with shields such as `94% +348`, `recalling` or the time until the respawn. Tags say what is on the champion, and crowd control how long it takes in all | Click a champion for its items and gold |
 | Events | Every kill and objective, gray if still to come | Click one to go to ten seconds before it. The wheel holds the list until you click or seek |
+| Fight | After a click on a kill: the health of the victim with a dot for each hit by a champion, who did how much damage, who held it for how long, and what it dealt back | Click or drag on the health to go there. **Close** ends it |
 | Graph | Gold earned by blue less that of red. Above the line blue leads | Click or drag to go there |
 | Bar | The time and the length of the match | Play and pause, jump ten seconds, drag the slider, open another replay. `1x` doubles the speed with each click, up to 16x, and then starts again |
 | Keys | | Space plays and pauses, left and right jump ten seconds, Ctrl+O opens a replay |
@@ -444,9 +445,18 @@ The events need a window at least 1,150 wide, and the graph one at least 700 hig
   damage only may be missing. [The study](research/16.24-shields.md) has the evidence.
 - `Unknown item` is a slot that holds something whose id was not understood. If the inventory of a
   champion could not be rebuilt to its final items, none is shown.
-- Item names come from Riot's public Data Dragon list. `scripts/item-names.py` makes the table.
+- Names of items, champions and spells come from Riot's public Data Dragon lists. `scripts/item-names.py` and
+  `scripts/spell-names.py` make the tables.
+- A fight goes back from the death for as long as champions hit the victim at least every ten seconds. The
+  game gives assists for the same time. Damage is what the scoreboard counts, after armour and magic resistance.
+- Missiles are those of champions. They end where they hit something, where their range ends, or where
+  anything else stopped them. A hollow one is a spell whose speed is not in the file, so it flies evenly to where
+  it was aimed. [The study](research/16.24-missiles.md) has the evidence and the errors.
+- Tags show crowd control by its type and a few buffs by name. Most other buffs have no readable name and are
+  left out, such as the stacks of the dragons. The time of a tag is from its start to its real end.
+  [The study](research/16.24-buffs.md) has the evidence.
 - A line goes to where a spell was aimed, which need not be where it lands: it can hit something on the
-  way, stop at its range or go on. Attacks and casts on oneself have no line. [The study](research/16.24-aim.md)
+  way, stop at its range or go on. Spells with a missile have none. Attacks and casts on oneself have no line. [The study](research/16.24-aim.md)
   has the evidence.
 - A champion can jump after a dash or teleport.
 
