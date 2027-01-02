@@ -413,8 +413,7 @@ Do one of these:
 .\rofl-viewer.exe 'C:\Replays\QA-1.rofl' --at 900
 ```
 
-The match starts to play at once. A console window opens beside the viewer when it is not started
-from a terminal. Leave it open, because closing it ends the viewer.
+The match starts to play at once. No console window opens, and a terminal does not wait for the viewer.
 
 It shows the builds and the kind of game that `objectives` supports. For any other replay it says
 `This replay cannot be shown` and why. If a timeline such as health, wards or economy does

@@ -139,7 +139,7 @@ It is in the [release ZIP](#download) since v0.7.0. To open a replay, do one of 
 | See the items and gold of a champion | Click it in the team list |
 | Open another replay | Ctrl+O |
 
-Make the window large: the list needs a width of 1,150 and the graph a height of 700. A console window opens beside the viewer when you double-click it. Leave it open, because closing it ends the viewer. It needs Windows 10 or later with Direct3D 12, and shows 16.24 replays of the normal game mode only. For any other file it says why it cannot show it. The [guide](docs/BLOOD-USAGE.md#match-viewer) explains what you see, and how to build the viewer yourself.
+Make the window large: the list needs a width of 1,150 and the graph a height of 700. It needs Windows 10 or later with Direct3D 12, and shows 16.24 replays of the normal game mode only. For any other file it says why it cannot show it. The [guide](docs/BLOOD-USAGE.md#match-viewer) explains what you see, and how to build the viewer yourself.
 
 ## 🚀 Quick start
 
