@@ -138,26 +138,32 @@ priv fn largest_first(mut all: Vec<Share>) {
     all.sort_by { a, b => rank(b.amount).cmp(rank(a.amount)) }
 }
 
-priv fn start_of(hits: Vec<Harm>, victim: u64, death: f64, since: f64, champions: bool) -> f64 {
+// The last hit can carry a slightly later time than the death.
+const LATE: f64 = 0.1
+
+// Nothing if nobody of that sort hit the victim.
+priv fn start_of(hits: Vec<Harm>, victim: u64, death: f64, since: f64, champions: bool) -> Option<f64> {
     let from = death
+    let found = false
     let n = hits.len()
     for k in 0..n {
         let h = hits[n - 1 - k]
         if h.time <= since || from - h.time > LULL { break }
-        if h.time > death || h.slot != victim { continue }
+        if h.time > death + LATE || h.slot != victim { continue }
         let counts = if h.from is .Champion(who) { who != victim } else { !champions }
-        if counts { from = h.time }
+        if counts {
+            from = std.f64.min(from, h.time)
+            found = true
+        }
     }
-    from
+    if found { .Some(from) } else { .None }
 }
 
 // The fight that ended with the death of `victim` at `death`. `since` is when it died before.
 pub fn fight_of(hits: Vec<Harm>, victim: u64, death: f64, since: f64) -> Fight {
-    // The last hit can carry a slightly later time than the death.
-    let end = death + 0.1
-    let from = start_of(hits, victim, death, since, true)
-    // No champion was near: it is about what else did it.
-    if from == death { from = start_of(hits, victim, death, since, false) }
+    let end = death + LATE
+    // If no champion was near, it is about what else did it.
+    let from = start_of(hits, victim, death, since, true) ?? start_of(hits, victim, death, since, false) ?? death
     let out = Fight { victim, from, to: death }
     for h in hits {
         if h.time < from || h.time > end { continue }

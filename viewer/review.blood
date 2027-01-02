@@ -46,7 +46,8 @@ fn plan(size: ui.Size, small: Small, fight: bool) -> Plan {
     let wide = size.w - 32.0 - (if teams && !small.teams { ROSTER + 20.0 } else { 0.0 })
     let over = if teams && small.teams { ROSTER_SMALL + FRAME } else { 0.0 }
     let list = if small.events { list_width(fight) + FRAME } else { EVENTS + 20.0 }
-    let events = teams && wide - over - list >= (if small.events { 400.0 } else { 528.0 })
+    // A fight needs more room, but must not take away the list that it was opened from.
+    let events = teams && (if small.events { wide - over - list_width(false) - FRAME >= 400.0 } else { wide - over - list >= 528.0 })
     if events && small.events { over += list }
     if events && !small.events { wide -= list }
     let graph = size.h >= 700.0 && !small.gold

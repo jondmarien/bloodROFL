@@ -121,6 +121,11 @@ test "the review tools draw in any window, with any selection" {
     let roomy = plan(whole, Small { teams: true, events: true, gold: true }, false)
     assert roomy.map.w == 1368.0 && roomy.over == ROSTER_SMALL + EVENTS_SMALL + 2.0 * FRAME && roomy.map.h == big.map.h + GRAPH + 12.0 && !roomy.graph
     assert plan(whole, Small { events: true }, true).over == EVENTS + FRAME
+    // Where the small events just fit, the fight that they open is shown too.
+    let narrow = ui.Size { w: 32.0 + ROSTER_SMALL + EVENTS_SMALL + 2.0 * FRAME + 400.0, h: 920.0 }
+    let both = Small { teams: true, events: true }
+    assert plan(narrow, both, false).events && plan(narrow, both, true).events && plan(narrow, both, true).over == ROSTER_SMALL + EVENTS + 2.0 * FRAME
+    assert !plan(ui.Size { w: narrow.w - 1.0, h: 920.0 }, both, false).events
     let bare = plan(whole, Small { none: true }, true)
     assert bare.map.w == 1368.0 && bare.over == 0.0 && !bare.teams && !bare.events
     let tiny = plan(ui.Size { w: 640.0, h: 480.0 }, Small {}, false)

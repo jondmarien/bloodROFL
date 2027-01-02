@@ -181,7 +181,7 @@ and take one file. They share these rules:
 | [`casts`](#casts) | v0.6.0 | 70 to 210 KB |
 | [`pings`](#pings) | v0.6.0 | 10 to 35 KB |
 | [`recalls`](#recalls) | v0.6.0 | 4 to 10 KB |
-| [`all`](#all-timelines) | v0.6.1 | 1.8 to 3.9 MB |
+| [`all`](#all-timelines) | v0.6.1 | 2.5 to 6.4 MB |
 | [`paths`](#paths) | v0.7.0 | 8 to 11 MB |
 | [`buffs`](#buffs) | v0.8.0 | 0.4 to 1.3 MB |
 | [`missiles`](#missiles) | v0.8.0 | 0.5 to 1.1 MB |
@@ -380,7 +380,7 @@ off. It does not say why. `startedMs` is about half a second after the key press
 & $exe all $file | Set-Content timelines.json -Encoding utf8
 ```
 
-`all` prints one object with a key for each of the fourteen timelines, such as `deaths` and
+`all` prints one object with a key for each of the sixteen timelines, such as `deaths` and
 `score`. Each holds exactly what its own command prints, with its own `timeline` and `players`.
 
 If one timeline refuses the replay, its key is `null`, `errors` has its name with the error that
@@ -399,7 +399,7 @@ It is not part of `all`. [The study](research/16.24-paths.md) has the fields and
 
 ## Buffs
 
-`buffs` lists the buffs that champions get, by start. It is not part of `all`.
+`buffs` lists the buffs that champions get, by start.
 
 | Field | Meaning |
 |---|---|
@@ -418,7 +418,7 @@ exit 1 and no output. [The study](research/16.24-buffs.md) has the evidence.
 
 ## Missiles
 
-`missiles` lists what champions fire, by launch. It is not part of `all`.
+`missiles` lists what champions fire, by launch.
 
 | Field | Meaning |
 |---|---|

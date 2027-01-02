@@ -73,7 +73,9 @@ These timelines work on patch 16.24 only, and each prints one JSON object:
 | `wards FILE` | Every ward with owner, kind, place, start and end |
 | `pings FILE` | Every ping with sender, kind and, where known, place |
 | `recalls FILE` | Every recall started, and when it finished |
-| `all FILE` | All fourteen in one object |
+| `buffs FILE` | Every buff a champion gets, with type, source, start and end |
+| `missiles FILE` | Every missile of a champion, with start, end, speed and target |
+| `all FILE` | All sixteen in one object |
 | `paths FILE` | Every step of champions, minions, monsters and pets, about 10 MB. Not part of `all` |
 
 ```powershell

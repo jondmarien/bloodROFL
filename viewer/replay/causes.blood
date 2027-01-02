@@ -174,8 +174,14 @@ priv fn item_cause(h: Hit, items: Vec<u64>) -> str {
         if magic && h.detail == 0x3c { return "Blackfire Torch" }
         if magic && h.detail == 256 && has(items, 6653) { return "Liandry's Torment" }
     } else if magic && h.detail == 0x69 {
-        // All of these deal it, so it is told by what the champion carries.
-        for o in [(3118u64, "Malignance"), (3068, "Sunfire Aegis"), (6664, "Hollow Radiance"), (6660, "Bami's Cinder")] { if has(items, o.0) { return o.1.clone() } }
+        // All of these deal it, so it is told by what the champion carries. With two of them it stays open.
+        let name = "Unnamed"
+        for o in [(3118u64, "Malignance"), (3068, "Sunfire Aegis"), (6664, "Hollow Radiance"), (6660, "Bami's Cinder")] {
+            if !has(items, o.0) { continue }
+            if name != "Unnamed" { return "Unnamed" }
+            name = o.1.clone()
+        }
+        return name
     }
     "Unnamed"
 }

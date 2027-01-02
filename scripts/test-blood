@@ -1943,7 +1943,7 @@ class TestMissiles(Feed):
 
 class TestAll(Feed):
     COMMAND = "all"
-    NAMES = ["deaths", "score", "objectives", "units", "economy", "stats", "damage", "health", "casts", "positions", "vision", "wards", "pings", "recalls"]
+    NAMES = ["deaths", "score", "objectives", "units", "economy", "stats", "damage", "health", "casts", "positions", "vision", "wards", "pings", "recalls", "buffs", "missiles"]
 
     def test_same_as_each_command(self):
         """Each timeline is what its own command prints, or null with the error of that command."""

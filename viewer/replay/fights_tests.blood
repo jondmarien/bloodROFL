@@ -32,6 +32,15 @@ test "a fight does not reach past the death before it" {
     assert fight_of(hits, 2, 30.0, 1.0).taken[0].amount.sum() == 110.0
 }
 
+test "one hit that kills is a fight with that champion" {
+    // The hit has the time of the death, or a little later. What a turret did before is not part of it.
+    for time in [30.0f64, 30.05] {
+        let hits: Vec<Harm> = [hurt(22.0, .Turret, 2, 300.0), hurt(time, .Champion(6), 2, 999.0)]
+        let f = fight_of(hits, 2, 30.0, -1.0)
+        assert f.from == 30.0 && f.taken.len() == 1 && f.taken[0].who == Origin.Champion(6) && f.marks.len() == 1
+    }
+}
+
 test "a death without a champion near shows what else did it" {
     let hits: Vec<Harm> = [hurt(10.0, .Minion, 2, 7.0), hurt(28.0, .Minion, 2, 10.0), hurt(30.0, .Turret, 2, 300.0)]
     let f = fight_of(hits, 2, 30.0, -1.0)
