@@ -1,0 +1,130 @@
+namespace replay
+
+const FAR: Point = Point { x: 9000.0, z: 9000.0 }
+
+test "a flight keeps its speed, stops at its range, and flies evenly if the speed is not known" {
+    let f = Flight { time: 10.0, until: 11.0, slot: 0, kind: .Spell, from: Point { x: 0.0, z: 0.0 }, to: Point { x: 300.0, z: 400.0 }, speed: 1000.0 }
+    assert f.at(10.25).x == 150.0 && f.at(10.25).z == 200.0 && f.at(10.5).x == 300.0 && f.at(10.9).z == 400.0 && f.at(9.0).x == 0.0
+    let even = Flight { time: 10.0, until: 12.0, slot: 0, kind: .Guess, from: Point { x: 0.0, z: 0.0 }, to: Point { x: 300.0, z: 400.0 } }
+    assert even.at(11.0).x == 150.0
+    let faster = Flight { time: 0.0, until: 2.0, slot: 0, kind: .Spell, from: Point { x: 0.0, z: 0.0 }, to: Point { x: 400.0, z: 0.0 }, speed: 100.0, gain: 100.0 }
+    assert faster.at(1.0).x == 150.0 && faster.at(2.0).x == 400.0
+}
+
+test "an id that is used again does not take the end of the next missile" {
+    let sparks: Vec<Spark> = [
+        Spark { time: 1.0, packet: 95, unit: 50, by: 101 }, Spark { time: 1.4, packet: 1021, unit: 50 },
+        Spark { time: 3.0, packet: 95, unit: 50, by: 101 }, Spark { time: 3.5, packet: 503, unit: 50 },
+        Spark { time: 4.0, packet: 95, unit: 51, by: 102 },
+    ]
+    let all = turns([], sparks)
+    assert ending(all, 50, 1.0) == .Some(1.4) && ending(all, 50, 3.0) == .Some(3.5) && ending(all, 51, 4.0) is .None && ending(all, 99, 0.0) is .None
+    assert launched(all, 50, 101, 1.0) == .Some(1.0) && launched(all, 50, 101, 2.9) == .Some(3.0)
+    assert launched(all, 50, 102, 1.0) is .None && launched(all, 50, 101, 1.1) is .None && launched(all, 0, 101, 1.0) is .None
+}
+
+priv fn line(time: f64, unit: u32, speed: f64) -> Missile {
+    Missile { time, unit, by: 101, from: Point { x: 1000.0, z: 1000.0 }, to: Point { x: 2000.0, z: 1000.0 }, aim: FAR, speed, bent: false }
+}
+
+test "spells, attacks and casts give flights, and only what can be seen to fly loses its line" {
+    let here = Point { x: 1000.0, z: 1000.0 }
+    let cast: Vec<Actor> = []
+    for i in 0u32..10 {
+        cast.push(Actor { unit: 100 + i, kind: "champion", name: "Ahri", team: 100, gone: 100.0, steps: [Step { time: 0.0, speed: 0.0, points: [here] }] })
+    }
+    // A pair that flies the same way, a beam, and one of no champion.
+    let missiles: Vec<Missile> = [line(1.2, 50, 1000.0), line(1.2, 51, 1000.0), line(5.2, 52, 99999.0), Missile { time: 6.0, unit: 53, by: 900, from: here, to: FAR, aim: FAR, speed: 500.0, bent: false }]
+    missiles[2].speed = 0.0
+    let sparks: Vec<Spark> = [
+        // It would have flown for a second, but hits something. The second arrives before it ends.
+        Spark { time: 1.7, packet: 503, unit: 50 }, Spark { time: 1.7, packet: 503, unit: 51 }, Spark { time: 5.233, packet: 503, unit: 52 },
+        Spark { time: 7.0, packet: 1131, unit: 60, by: 101, spot: Point { x: 1500.0, z: 1000.0 } }, Spark { time: 7.2, packet: 95, unit: 60, by: 101 }, Spark { time: 7.5, packet: 503, unit: 60 },
+        Spark { time: 8.2, packet: 95, unit: 61, by: 101 }, Spark { time: 8.6, packet: 503, unit: 61 },
+    ]
+    let casts: Vec<Cast> = [
+        Cast { time: 1.0, unit: 101, slot: 0, aim: .Some((here, FAR)) }, Cast { time: 5.0, unit: 101, slot: 1, aim: .Some((here, FAR)) },
+        Cast { time: 8.0, unit: 101, slot: 2, aim: .Some((here, Point { x: 1000.0, z: 1800.0 })), short_name: 61 },
+        Cast { time: 9.0, unit: 101, slot: 3, aim: .Some((here, Point { x: 1000.0, z: 1700.0 })), long_name: 70 },
+    ]
+    let aimed = aims(casts, 100)
+    let all = flights(missiles, sparks, casts, 100, cast, mut aimed)
+    assert all.len() == 4
+    assert all[0].kind == FlightKind.Spell && all[0].time == 1.2 && all[0].until == 1.7 && all[0].slot == 1 && all[0].at(1.6).x == 1400.0
+    assert all[1].time == 5.2 && all[1].speed == 0.0
+    assert all[2].kind == FlightKind.Attack && all[2].time == 7.2 && all[2].until == 7.5 && all[2].to.x == 1500.0
+    assert all[3].kind == FlightKind.Guess && all[3].to.z == 1800.0 && all[3].until == 8.6
+    assert aimed.len() == 4 && aimed[0].flown && !aimed[1].flown && aimed[2].flown && !aimed[3].flown
+    // One that has arrived is gone, even if its end comes later.
+    let late = flights([line(1.0, 50, 2000.0)], [Spark { time: 3.0, packet: 503, unit: 50 }], [], 100, cast, mut aimed)
+    assert late.len() == 1 && late[0].until == 1.5
+}
+
+// The hidden byte of a plain one.
+priv fn back(table: [u8], plain: u8) -> u8 {
+    for code in 0u64..256 { if table[code] == plain { return code.to_u8() } }
+    0
+}
+
+priv fn put(mut payload: Vec<u8>, at: u64, value: f32, table: [u8], low: bool) {
+    let bits = std.f32.to_bits(value)
+    for k in 0u64..4 { payload[at + (if low { k } else { 3 - k })] = back(table, ((bits >> (8 * k.to_u32())) & 255).to_u8()) }
+}
+
+priv fn table_of(f: fn(u8) -> u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in 0u32..256 { out.push(f(b.to_u8())) }
+    move out
+}
+
+test "a missile tells who fired it, from where, how far and how fast" {
+    let ends = table_of(plain_end)
+    // Flags, the place, the cast block from 24 on, the start twice from 80, one float, the end, the tail and the speed.
+    let p: Vec<u8> = Vec.filled(132, 0)
+    put(mut p, 12, 1000.5, PLACE_BYTES, true)
+    put(mut p, 16, 2000.5, PLACE_BYTES, true)
+    p[37] = back(CASTER_BYTES, 0xd2)
+    p[38] = back(CASTER_BYTES, 0x02)
+    put(mut p, 39, 7000.0, TARGET_BYTES, true)
+    put(mut p, 47, 6000.0, TARGET_BYTES, true)
+    put(mut p, 80, 1000.5, FIRST_BYTES, true)
+    put(mut p, 84, 50.0, FIRST_BYTES, true)
+    put(mut p, 88, 2000.5, FIRST_BYTES, true)
+    put(mut p, 92, 1000.5, SECOND_BYTES, false)
+    put(mut p, 96, 2000.5, SECOND_BYTES, false)
+    put(mut p, 100, 150.0, SECOND_BYTES, false)
+    put(mut p, 108, 1900.5, ends.view_of(), true)
+    put(mut p, 112, 50.0, ends.view_of(), true)
+    put(mut p, 116, 2000.5, ends.view_of(), true)
+    p[120] = 0x8e
+    p[121] = 0x8e
+    p[122] = 0x92
+    p[123] = 0x92
+    put(mut p, 124, 1200.0, SPEED_BYTES, true)
+    let .Some(m) = read_missile(p.view_of(), 3.0, 77) else { assert false }
+    assert m.by == 0x40000152 && m.from.x == 1000.5 && m.from.z == 2000.5 && m.to.x == 1900.5 && m.to.z == 2000.5
+    assert m.aim.x == 6000.0 && m.aim.z == 7000.0 && m.speed == 1200.0 && !m.bent && m.unit == 77
+    // Cut off anywhere, it is left out or has no speed, and nothing breaks.
+    for n in 0..p.len() { if read_missile(p[..n], 3.0, 77) is .Some(c) { assert n >= 124 && (n >= 128 || c.speed == 0.0) } }
+}
+
+test "ids in the small packets end where they should" {
+    assert missile_id([0xd1, 0x02]).0 == 0x40000151 && missile_id([0xd1, 0x02]).1 == 2
+    assert missile_id([0x80, 0x80]).0 == 0 && missile_id([]).1 == 0 && missile_id([0x80, 0x80, 0x80, 0x80, 0x01]).0 == 0
+    let short: Vec<u8> = [1, 2, 3]
+    assert read_attack(short.view_of(), 1.0, 1131, 5) is .None && named_missiles(short.view_of(), 3).0 == 0
+}
+
+test "the tables of missiles are one to one" {
+    let sums: Vec<Vec<u8>> = [table_of(plain_end), table_of(plain_launched), table_of(plain_spot)]
+    for table in [PLACE_BYTES, FIRST_BYTES, SECOND_BYTES, SPEED_BYTES] {
+        let all: Vec<u8> = []
+        for b in table { all.push(b) }
+        sums.push(move all)
+    }
+    for table in sums {
+        let seen: Vec<bool> = Vec.filled(256, false)
+        for b in table { seen[b.to_u64()] = true }
+        for s in seen { assert s }
+    }
+}

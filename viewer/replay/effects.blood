@@ -1,0 +1,110 @@
+namespace replay
+
+// What is on a champion that matters in a review: crowd control, the big buffs and a few spells.
+// Most buffs have no readable name, and those are not shown.
+
+// `what` is a place in EFFECTS. `by` is the champion that caused it.
+@derive(Copy)
+pub struct Effect {
+    from: f64
+    until: f64
+    what: u64
+    by: Option<u64> = .None
+}
+
+// The first ones go first if there is no room for all. `holds` is crowd control. An effect is told by its
+// type, or if that is 0 by the hash of its name.
+pub struct Sign {
+    word: str
+    holds: bool
+    kind: u8
+    name: u32
+}
+
+// The types are tested in docs/research/16.24-buffs.md by the names that are readable. Only polymorph and
+// suppression rest on their place in the list between two that are.
+pub const EFFECTS: [Sign; 24] = [
+    Sign { word: "Suppressed", holds: true, kind: 25, name: 0 },
+    Sign { word: "Stunned", holds: true, kind: 5, name: 0 },
+    Sign { word: "Knocked up", holds: true, kind: 30, name: 0 },
+    Sign { word: "Charmed", holds: true, kind: 23, name: 0 },
+    Sign { word: "Feared", holds: true, kind: 29, name: 0 },
+    Sign { word: "Taunted", holds: true, kind: 8, name: 0 },
+    Sign { word: "Polymorphed", holds: true, kind: 10, name: 0 },
+    Sign { word: "Rooted", holds: true, kind: 12, name: 0 },
+    Sign { word: "Silenced", holds: true, kind: 7, name: 0 },
+    Sign { word: "Knocked back", holds: true, kind: 31, name: 0 },
+    Sign { word: "Disarmed", holds: true, kind: 32, name: 0 },
+    Sign { word: "Blinded", holds: true, kind: 26, name: 0 },
+    Sign { word: "Nearsighted", holds: true, kind: 20, name: 0 },
+    Sign { word: "Stasis", holds: false, kind: 0, name: 0x1948234 }, // zhonyasringshield
+    Sign { word: "Invulnerable", holds: false, kind: 18, name: 0 },
+    Sign { word: "Exhausted", holds: false, kind: 0, name: 0x8a8bae4 }, // SummonerExhaust
+    Sign { word: "Ignited", holds: false, kind: 0, name: 0x6364f24 }, // SummonerDot
+    Sign { word: "Elder", holds: false, kind: 0, name: 0x8ac4f96 }, // ElderDragonBuff
+    Sign { word: "Baron", holds: false, kind: 0, name: 0xe0d6482 }, // ExaltedWithBaronNashor
+    Sign { word: "Slowed", holds: true, kind: 11, name: 0 },
+    Sign { word: "Wounded", holds: false, kind: 0, name: 0x223a744 }, // GrievousWound
+    Sign { word: "Ghost", holds: false, kind: 0, name: 0x64acc95 }, // SummonerHaste
+    Sign { word: "Red buff", holds: false, kind: 0, name: 0xcc98d72 }, // BlessingoftheLizardElder
+    Sign { word: "Blue buff", holds: false, kind: 0, name: 0x47bcf1d }, // CrestoftheAncientGolem
+]
+
+// Names go before types, as Zhonya's also makes invulnerable.
+priv fn sign_of(b: Boon) -> Option<u64> {
+    for i in 0..EFFECTS.len() { if EFFECTS[i].kind == 0 && EFFECTS[i].name == b.name { return .Some(i) } }
+    for i in 0..EFFECTS.len() { if EFFECTS[i].kind != 0 && EFFECTS[i].kind == b.kind { return .Some(i) } }
+    .None
+}
+
+// By champion and in time order. What is never removed stays to the end.
+priv fn effects(boons: Vec<Boon>, base: u32) -> Vec<Vec<Effect>> {
+    let out: Vec<Vec<Effect>> = []
+    for _ in 0u64..10 { out.push([]) }
+    // The place of a running buff by champion and slot.
+    let running: Map<u32, u64> = Map.new()
+    for b in boons {
+        let .Some(slot) = champion_slot(b.unit, base) else { continue }
+        let key = slot.to_u32() * 1024 + b.slot
+        if running.lookup(key) is .Some(i) {
+            if out[slot][i].until == NEVER { out[slot][i].until = b.time }
+            running.remove(key)
+        }
+        if !b.added { continue }
+        let .Some(what) = sign_of(b) else { continue }
+        running.insert(key, out[slot].len())
+        out[slot].push(Effect { from: b.time, until: NEVER, what, by: champion_slot(b.caster, base) })
+    }
+    move out
+}
+
+// How long each champion held the victim in which way, within a time. What overlaps counts once.
+@derive(Copy)
+pub struct Hold {
+    by: u64
+    what: u64
+    seconds: f64
+}
+
+pub fn holds(all: Vec<Effect>, from: f64, to: f64) -> Vec<Hold> {
+    let out: Vec<Hold> = []
+    let last: Vec<f64> = []
+    for e in all {
+        let .Some(by) = e.by else { continue }
+        if !EFFECTS[e.what].holds || e.until <= from || e.from >= to { continue }
+        let i: u64 = 0
+        while i < out.len() && (out[i].by != by || out[i].what != e.what) { i += 1 }
+        if i == out.len() {
+            out.push(Hold { by, what: e.what, seconds: 0.0 })
+            last.push(from)
+        }
+        let start = std.f64.max(e.from, last[i])
+        let end = std.f64.min(e.until, to)
+        if end > start {
+            out[i].seconds += end - start
+            last[i] = end
+        }
+    }
+    out.sort_by { a, b => a.what.cmp(b.what) }
+    move out
+}

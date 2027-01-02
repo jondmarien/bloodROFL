@@ -107,7 +107,7 @@ fn roster(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
         let shield: (f64, f64) = if wait >= 0.0 { (0.0, 0.0) } else { guard(f, i, at) }
         let ends = bar_of(share, shield.1)
         let home = wait < 0.0 && homeward(f, i, at) is .Some(_)
-        let name = v.style(ui.Style { color: .Some(if wait >= 0.0 { gray() } else { ink_of(a.team) }), font: ui.Font { size_pt: 13.0 } })
+        let name = bold(mut v, 13.0, if wait >= 0.0 { gray() } else { ink_of(a.team) })
         let card = v.style(ui.Style {
             pad: ui.Insets { left: 6.0, top: 4.0, right: 6.0, bottom: 5.0 }, radius: 6.0,
             bg: if picked == .Some(i) { .Some(ui.Color.srgb(44, 50, 60, 1.0)) } else { .None }, hover_bg: .Some(ui.Color.srgb(36, 40, 48, 1.0)),
@@ -115,9 +115,15 @@ fn roster(f: replay.Film, picked: Option<u64>, at: f64, mut v: ui.View<Msg>) {
         v.col_ix(i, ui.Box { gap: 2.0, style: card }) { mut v =>
             v.on_click(Msg.Pick(i))
             v.describe_label(a.name)
-            v.row("line", ui.Box { justify: .SpaceBetween }) { mut v =>
+            let state = if wait >= 0.0 { (if at + wait > f.seconds { "dead" } else { "back in ${wait.to_u64() + 1}" }) } else if home { "recalling" } else if shield.0 >= 1.0 { "${(share * 100.0 + 0.5).to_u64()}% +${(shield.0 + 0.5).to_u64()}" } else { "${(share * 100.0 + 0.5).to_u64()}%" }
+            v.row("line", ui.Box { gap: 5.0, h: .Fixed(18.0), align: .Center }) { mut v =>
                 v.text("name", a.name, name)
-                v.text("state", if wait >= 0.0 { (if at + wait > f.seconds { "dead" } else { "back in ${wait.to_u64() + 1}" }) } else if home { "recalling" } else if shield.0 >= 1.0 { "${(share * 100.0 + 0.5).to_u64()}% + ${(shield.0 + 0.5).to_u64()} shield" } else { "${(share * 100.0 + 0.5).to_u64()}%" }, if home { going } else { quiet })
+                if wait < 0.0 {
+                    let on = fitting(tags_at(f, i, at), a.name, state)
+                    for k in 0..on.len() { tag(mut v, k, on[k]) }
+                }
+                v.rect("space", ui.Box { h: .Fixed(1.0) })
+                v.text("state", state, if home { going } else { quiet })
             }
             if i < f.ledgers.len() {
                 let l = f.ledgers[i]
@@ -172,8 +178,8 @@ fn first_event(count: u64, past: u64, rows: u64, held: Option<f64>) -> u64 {
     if want > count - rows { count - rows } else { want }
 }
 
-// Every kill and objective. What is still to come is gray.
-fn happenings(f: replay.Film, lines: Vec<str>, held: Option<f64>, at: f64, side: f32, mut v: ui.View<Msg>) {
+// Every kill and objective. What is still to come is gray. The death that is shown below has a frame.
+fn happenings(f: replay.Film, lines: Vec<str>, shown: Option<(u64, f64)>, held: Option<f64>, at: f64, side: f32, mut v: ui.View<Msg>) {
     let count = f.events.len()
     let past: u64 = 0
     for e in f.events { if e.time <= at { past += 1 } }
@@ -186,7 +192,9 @@ fn happenings(f: replay.Film, lines: Vec<str>, held: Option<f64>, at: f64, side:
             v.text("none", "No kills and no objectives", quiet)
         }
         for i in first..last {
+            let framed = if shown is .Some(d) { f.events[i].victim == .Some(d.0) && f.events[i].time == d.1 } else { false }
             let style = v.style(ui.Style {
+                border_w: 1.0, border: .Some(if framed { ui.Color.srgb(84, 92, 110, 1.0) } else { ui.Color.clear() }),
                 color: .Some(if i < past { ink_of(f.events[i].team) } else { gray() }), text_align: .Some(.Left), radius: 4.0,
                 pad: ui.Insets { left: 6.0, top: 3.0, right: 6.0, bottom: 3.0 }, font: ui.Font { size_pt: 12.0, tabular_digits: true },
                 bg: .Some(if i + 1 == past { ui.Color.srgb(44, 50, 60, 1.0) } else { ui.Color.clear() }), hover_bg: .Some(ui.Color.srgb(36, 40, 48, 1.0)),
@@ -201,6 +209,7 @@ fn happenings(f: replay.Film, lines: Vec<str>, held: Option<f64>, at: f64, side:
         _ => .Pass,
     } })
 }
+
 fn dot(time: f64, gold: f64, across: f32, up: f32) -> ui.canvas.Pt {
     ui.canvas.Pt.new(time.to_f32() * across, GRAPH / 2.0 - gold.to_f32() * up)
 }

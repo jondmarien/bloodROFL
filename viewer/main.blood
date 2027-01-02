@@ -2,7 +2,7 @@ namespace viewer
 
 // Plays a match from its replay file on a drawn map. Nothing here comes from the game's art.
 
-@derive(Copy, Eq) enum Msg { Tick, Play, Back, Ahead, Faster, Open, Seek(f32), Pick(u64), Jump(u64), Roll(f64) }
+@derive(Copy, Eq) enum Msg { Tick, Play, Back, Ahead, Faster, Open, Seek(f32), Pick(u64), Jump(u64), Roll(f64), Leave }
 
 struct Show {
     film: Option<replay.Film> = .None
@@ -12,6 +12,8 @@ struct Show {
     picked: Option<u64> = .None
     // The first event in the list after a turn of the wheel. Else the list follows the match.
     held: Option<f64> = .None
+    // The fight shown below the events.
+    fight: Option<replay.Fight> = .None
     note: str = ""
     at: f64 = 0.0
     speed: f64 = 1.0
@@ -139,12 +141,51 @@ fn spells(f: replay.Film, at: f64, side: f32, mut c: ui.canvas.Ctx) {
     c.set_clip(ui.Rect.new(0.0, 0.0, side, side))
     for a in f.aims {
         if a.time > at { break }
-        if at - a.time >= SHOWN { continue }
+        if a.flown || at - a.time >= SHOWN { continue }
         let left = (1.0 - (at - a.time) / SHOWN).to_f32()
         let ink = ink_of(f.actors[a.slot].team).with_alpha(0.9 * left)
         let to = spot(a.to.x, a.to.z, side)
         c.line(spot(a.from.x, a.from.z, side), to, stroke(2.0, ink))
         circle(mut c, to, 5.0, 2.0, ink)
+    }
+}
+
+// How long the trail of a missile is, in units of the map.
+const TRAIL: f64 = 420.0
+
+// Spells have a bright head and a trail. Attacks are small dots. A spell whose speed is not known is hollow.
+fn shots(f: replay.Film, at: f64, side: f32, mut c: ui.canvas.Ctx) {
+    c.set_clip(ui.Rect.new(0.0, 0.0, side, side))
+    let low: u64 = 0
+    let high = f.flights.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if f.flights[mid].time < at - replay.LONGEST { low = mid + 1 } else { high = mid }
+    }
+    for i in low..f.flights.len() {
+        let m = f.flights[i]
+        if m.time > at { break }
+        if at >= m.until { continue }
+        let q = m.at(at)
+        let p = spot(q.x, q.z, side)
+        let ink = ink_of(f.actors[m.slot].team)
+        if m.kind == replay.FlightKind.Attack {
+            disc(mut c, p, 2.0, ink)
+            continue
+        }
+        let b = m.at(std.f64.max(m.time, at - 0.2))
+        let x = q.x - b.x
+        let z = q.z - b.z
+        let long = std.f64.sqrt(x * x + z * z)
+        let cut = if long > TRAIL { TRAIL / long } else { 1.0 }
+        c.line(spot(q.x - x * cut, q.z - z * cut, side), p, stroke(3.0, ink.with_alpha(0.45)))
+        if m.kind == replay.FlightKind.Guess {
+            disc(mut c, p, 3.6, ui.Color.srgb(14, 15, 18, 1.0))
+            circle(mut c, p, 3.4, 1.4, ink)
+        } else {
+            disc(mut c, p, 4.0, ink)
+            disc(mut c, p, 2.2, pale())
+        }
     }
 }
 
@@ -214,6 +255,7 @@ fn draw(s: Show, mut v: ui.View<Msg>) {
                     v.canvas("minions", all) { mut c, _ => crowd(f, s.at, side, "minion", mut c) }
                     v.canvas("pets", all) { mut c, _ => crowd(f, s.at, side, "pet", mut c) }
                     v.canvas("spells", all) { mut c, _ => spells(f, s.at, side, mut c) }
+                    v.canvas("shots", all) { mut c, _ => shots(f, s.at, side, mut c) }
                     v.canvas("heroes", all) { mut c, _ => heroes(f, s.at, side, mut c) }
                     names(f, s.at, side, mut v)
                 }
@@ -222,8 +264,12 @@ fn draw(s: Show, mut v: ui.View<Msg>) {
                     v.col("details", ui.Box { gap: 2.0, pad: ui.Insets { left: 6.0, top: 12.0, right: 6.0, bottom: 0.0 } }) { mut v => details(f, s.picked, s.at, mut v) }
                 }
                 if fit.events {
-                    happenings(f, s.lines, s.held, s.at, side, mut v)
-                }            }
+                    v.col("record", ui.Box { w: .Fixed(EVENTS), h: .Fixed(side), gap: FIGHT_GAP }) { mut v =>
+                        happenings(f, s.lines, if s.fight is .Some(w) { .Some((w.victim, w.to)) } else { .None }, s.held, s.at, side - (if s.fight is .Some(w) { fight_height(w, side) + FIGHT_GAP } else { 0.0 }), mut v)
+                        if s.fight is .Some(w) { breakdown(f, w, s.at, fight_height(w, side), mut v) }
+                    }
+                }
+            }
             if fit.graph { graph(f, s.at, size.w - 32.0, mut v) }
             v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.button("back", "-10 s", .Back)
@@ -253,6 +299,7 @@ fn load(mut s: Show, path: str) needs { replay.Win } {
     for e in film.events { s.lines.push("${clock(e.time)}  ${told(film, e)}") }
     s.picked = .None
     s.held = .None
+    s.fight = .None
     s.film = .Some(move film)
     s.at = 0.0
     s.last_ns = 0
@@ -286,7 +333,11 @@ fn on(mut s: Show, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { replay.Win, ui
         .Seek(x) => s.at = x.to_f64()
         .Pick(slot) => s.picked = if s.picked == .Some(slot) { .None } else { .Some(slot) }
         .Roll(row) => s.held = .Some(row)
-        .Jump(i) => if s.film is .Some(f) { s.at = lead_in(f.events[i].time) }
+        .Jump(i) => if s.film is .Some(f) {
+            s.at = lead_in(f.events[i].time)
+            s.fight = if f.events[i].victim is .Some(v) { fight_at(f, v, f.events[i].time) } else { .None }
+        }
+        .Leave => s.fight = .None
         .Open => {
             let picked = ui.desktop.open_files(ui.desktop.OpenFileOptions { title: .Some("Open a replay"), allowed_extensions: ["rofl"] }) catch {
                 e => {

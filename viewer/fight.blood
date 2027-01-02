@@ -1,0 +1,316 @@
+namespace viewer
+
+// The fight before a death: how the health went, who did what to the champion, and what it hit back.
+
+const FIGHT_GAP: f32 = 14.0
+const FIGHT: f32 = 274.0
+const CURVE: f32 = 44.0
+// Points of the health line that are told apart, so that a long fight fits on one canvas.
+const COLUMNS: f64 = 54.0
+const CAUSE: f32 = 116.0
+
+fn orange() -> ui.Color { ui.Color.srgb(232, 161, 90, 1.0) }
+fn violet() -> ui.Color { ui.Color.srgb(150, 130, 255, 1.0) }
+fn green() -> ui.Color { ui.Color.srgb(88, 214, 120, 1.0) }
+fn edge() -> ui.Color { ui.Color.srgb(42, 46, 55, 1.0) }
+
+// None if the hits could not be read.
+fn fight_at(f: replay.Film, victim: u64, time: f64) -> Option<replay.Fight> {
+    if f.hits.is_empty() { return .None }
+    let since: f64 = -1.0
+    for d in f.actors[victim].dead { if d.0 < time { since = std.f64.max(since, d.0) } }
+    let w = replay.fight_of(f.hits, victim, time, since)
+    if victim < f.effects.len() {
+        // What holds a champion often comes right before the first hit.
+        for h in replay.holds(f.effects[victim], w.from - 1.0, time) {
+            if f.actors[h.by].team == f.actors[victim].team { continue }
+            let known = false
+            for s in w.taken { if s.who == replay.Origin.Champion(h.by) { known = true } }
+            if !known { w.taken.push(replay.Share { who: .Champion(h.by) }) }
+            w.holds.push(h)
+        }
+    }
+    .Some(move w)
+}
+
+// As high as it needs to be, if that leaves enough of the events.
+fn fight_height(w: replay.Fight, side: f32) -> f32 {
+    let rows: u64 = 0
+    for s in w.taken { rows += if s.who is .Champion(_) { s.parts.len() } else { 0 } }
+    let need = 112.0 + 34.0 * w.taken.len().to_f32() + 20.0 * (rows + w.holds.len()).to_f32() + (if w.dealt.is_empty() { 0.0 } else { 38.0 + 19.0 * w.dealt.len().to_f32() })
+    std.f32.min(need, side * 0.6)
+}
+
+fn whole(x: f64) -> u64 { (x + 0.5).to_u64() }
+
+fn grouped(x: f64) -> str {
+    let n = whole(x)
+    if n < 1000 { return "$n" }
+    let rest = n % 1000
+    "${n / 1000},${if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }}$rest"
+}
+
+fn total(all: Vec<replay.Share>) -> f64 {
+    let sum: f64 = 0.0
+    for s in all { sum += s.amount.sum() }
+    sum
+}
+
+fn tenths_of(x: f64) -> str {
+    let n = (x * 10.0 + 0.5).to_u64()
+    "${n / 10}.${n % 10}"
+}
+
+fn effect_ink(what: u64) -> ui.Color {
+    match replay.EFFECTS[what].word {
+        "Slowed" | "Ghost" => ui.Color.srgb(150, 190, 235, 1.0),
+        "Ignited" => ui.Color.srgb(255, 140, 70, 1.0),
+        "Wounded" | "Red buff" => red(),
+        "Blue buff" => blue(),
+        "Baron" => ui.Color.srgb(190, 140, 255, 1.0),
+        "Elder" => cyan(),
+        _ => ui.Color.srgb(255, 200, 90, 1.0),
+    }
+}
+
+// A word for what is on a champion.
+fn tag(mut v: ui.View<Msg>, ix: u64, what: u64) {
+    let ink = effect_ink(what)
+    let chip = v.style(ui.Style { radius: 4.0, bg: .Some(ink.with_alpha(0.07)), border_w: 1.0, border: .Some(ink.with_alpha(0.35)), pad: ui.Insets { left: 5.0, top: 0.0, right: 5.0, bottom: 0.0 } })
+    let word = bold(mut v, 10.0, ink)
+    v.row_at("tag", ix, ui.Box { w: .Hug, h: .Fixed(16.0), align: .Center, style: chip }) { mut v => v.text("word", replay.EFFECTS[what].word, word) }
+}
+
+// What is on a champion at the moment. What matters most comes first.
+fn tags_at(f: replay.Film, slot: u64, at: f64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if slot >= f.effects.len() { return move out }
+    for e in f.effects[slot] {
+        if e.from > at { break }
+        if at >= e.until { continue }
+        let known = false
+        for w in out { if w == e.what { known = true } }
+        if !known { out.push(e.what) }
+    }
+    out.sort_by { a, b => a.cmp(b) }
+    move out
+}
+
+// As many of them as fit between the name and the health. Letters are about seven wide in a name and six elsewhere.
+fn fitting(all: Vec<u64>, name: str, state: str) -> Vec<u64> {
+    let room = (ROSTER - 24.0).to_u64()
+    let used = name.len() * 8 + state.len() * 7
+    let out: Vec<u64> = []
+    for what in all {
+        used += replay.EFFECTS[what].word.len() * 6 + 17
+        if used > room { break }
+        out.push(what)
+    }
+    move out
+}
+
+// What part `x` is of all.
+fn share_text(x: f64, all: f64) -> str {
+    let percent = x / std.f64.max(1.0, all) * 100.0
+    if percent > 0.0 && percent < 0.5 { "<1%" } else { "${whole(percent)}%" }
+}
+
+fn brief(text: str) -> str { if text.len() > 19 { "${text[..text.floor_char_boundary(18)]}…" } else { text.clone() } }
+
+fn origin_name(f: replay.Film, who: replay.Origin, victim: u64) -> str {
+    match who {
+        .Champion(i) => if i == victim { "Itself" } else { f.actors[i].name.clone() },
+        .Turret => "Turret",
+        .Minion => "Minions",
+        .Monster => "Monsters",
+        .Other => "Something else",
+    }
+}
+
+fn origin_ink(f: replay.Film, who: replay.Origin, victim: u64) -> ui.Color {
+    match who {
+        .Champion(i) => ink_of(f.actors[i].team),
+        .Monster | .Other => ink_of(0),
+        _ => ink_of(300 - f.actors[victim].team),
+    }
+}
+
+// The health from the start of the fight to the death, as steps.
+fn curve(f: replay.Film, w: replay.Fight, from: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = [(from, vigor(f, w.victim, from))]
+    if w.victim >= f.health.len() { return move out }
+    let wide = (w.to - from) / COLUMNS
+    for h in f.health[w.victim] {
+        if h.time <= from { continue }
+        if h.time >= w.to { break }
+        let last = out.len() - 1
+        if h.share == out[last].1 { continue }
+        if last > 0 && h.time - out[last].0 < wide { out[last].1 = h.share } else { out.push((h.time, h.share)) }
+    }
+    out.push((w.to, 0.0))
+    move out
+}
+
+fn level(share: f64) -> f32 { 4.0 + (1.0 - std.f64.min(share, 1.0)).to_f32() * (CURVE - 8.0) }
+
+fn slope(points: Vec<(f64, f64)>, mut c: ui.canvas.Ctx) {
+    let from = points[0].0
+    let across = FIGHT / std.f64.max(0.1, points[points.len() - 1].0 - from).to_f32()
+    let ink = ui.canvas.StrokeStyle { width: 1.5, ink: green() }
+    for i in 1..points.len() {
+        let x = (points[i - 1].0 - from).to_f32() * across
+        let next = (points[i].0 - from).to_f32() * across
+        let y = level(points[i - 1].1)
+        let middle = (x + next) / 2.0
+        c.line(ui.canvas.Pt.new(middle, CURVE - 2.0), ui.canvas.Pt.new(middle, y), ui.canvas.StrokeStyle { width: next - x, ink: green().with_alpha(0.06) })
+        c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(next, y), ink)
+        c.line(ui.canvas.Pt.new(next, y), ui.canvas.Pt.new(next, level(points[i].1)), ink)
+    }
+}
+
+// A dot for each hit of a champion, and a line for the moment that the map shows.
+fn marks(f: replay.Film, w: replay.Fight, from: f64, at: f64, mut c: ui.canvas.Ctx) {
+    let across = FIGHT / std.f64.max(0.1, w.to - from).to_f32()
+    let ink = ink_of(300 - f.actors[w.victim].team)
+    let last: f32 = -9.0
+    for time in w.marks {
+        let x = std.f32.min((time - from).to_f32() * across, FIGHT)
+        if x - last < 4.0 { continue }
+        last = x
+        // The health follows a hit within a tenth of a second.
+        let left = if time >= w.to - 0.1 { 0.0 } else { vigor(f, w.victim, time + 0.1) }
+        disc(mut c, ui.canvas.Pt.new(std.f32.min(x, FIGHT - 3.0), level(left)), 2.8, ink)
+    }
+    if at >= from && at <= w.to {
+        let x = (at - from).to_f32() * across
+        c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, CURVE), ui.canvas.StrokeStyle { width: 1.5, ink: pale() })
+    }
+}
+
+// A bar of one part, colored by the kind of damage.
+fn bar(b: replay.Blend, most: f64, wide: f32, mut c: ui.canvas.Ctx) {
+    let scale = (wide - 5.0) / std.f64.max(1.0, most).to_f32()
+    // Each lies on the one that reaches further, so that all ends are round.
+    for p in [(b.sum(), b.pure, pale()), (b.physical + b.magic, b.magic, violet()), (b.physical, b.physical, orange())] {
+        if p.1 <= 0.0 { continue }
+        c.line(ui.canvas.Pt.new(2.5, 3.0), ui.canvas.Pt.new(2.5 + p.0.to_f32() * scale, 3.0), stroke(5.0, p.2))
+    }
+}
+
+fn bold(mut v: ui.View<Msg>, size: f32, ink: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink), font: ui.Font { size_pt: size, face: ui.FACE_SEMIBOLD, explicit_face: true, tabular_digits: true } })
+}
+
+fn rule(mut v: ui.View<Msg>, key: str) {
+    let line = v.style(ui.Style { bg: .Some(edge()) })
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: line })
+}
+
+// The key of a spell looks like one. Attacks, items and the rest only have an outline.
+fn keycap(mut v: ui.View<Msg>, key: str) {
+    let spell = key == "Q" || key == "W" || key == "E" || key == "R"
+    let cap = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(ui.Color.srgb(59, 66, 80, 1.0)), bg: if spell { .Some(ui.Color.srgb(43, 48, 58, 1.0)) } else { .None } })
+    let letter = bold(mut v, 10.0, if spell { pale() } else { gray() })
+    v.row("key", ui.Box { w: .Fixed(20.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: cap }) { mut v => v.text("letter", key, letter) }
+}
+
+fn breakdown(f: replay.Film, w: replay.Fight, at: f64, height: f32, mut v: ui.View<Msg>) {
+    let quiet = small(mut v, gray())
+    let plain = small(mut v, pale())
+    let right = v.style(ui.Style { color: .Some(pale()), text_align: .Some(.Right), font: ui.Font { size_pt: 12.0, tabular_digits: true } })
+    let pale_right = v.style(ui.Style { color: .Some(gray()), text_align: .Some(.Right), font: ui.Font { size_pt: 12.0, tabular_digits: true } })
+    let heavy = bold(mut v, 13.0, pale())
+    let title = bold(mut v, 15.0, pale())
+    let close = v.style(ui.Style { color: .Some(gray()), hover_color: .Some(pale()), font: ui.Font { size_pt: 12.0 }, pad: ui.Insets { left: 8.0, top: 2.0, right: 1.0, bottom: 2.0 } })
+    let all = total(w.taken)
+    let took = std.f64.max(1.0, w.to - w.from)
+    let from = std.f64.min(w.from - 0.5, w.to - 3.0)
+    let most: f64 = 1.0
+    let kinds = replay.Blend {}
+    for s in w.taken {
+        kinds.physical += s.amount.physical
+        kinds.magic += s.amount.magic
+        kinds.pure += s.amount.pure
+        for p in s.parts { most = std.f64.max(most, p.amount.sum()) }
+    }
+    v.scroll("fight", ui.Box { w: .Fixed(EVENTS), h: .Fixed(height) }) { mut v =>
+        v.col("all", ui.Box { w: .Fixed(FIGHT + 12.0), gap: 8.0, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+            v.col("head", ui.Box { gap: 1.0 }) { mut v =>
+                v.row("top", ui.Box { justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("title", "${f.actors[w.victim].name} died at ${clock(w.to)}", title)
+                    v.button_styled("close", "Close", close, .Leave)
+                }
+                v.text("sum", "${grouped(all)} damage in ${whole(took)} ${if whole(took) == 1 { "second" } else { "seconds" }}, from ${whole(vigor(f, w.victim, w.from - 0.05) * 100.0)}% health", quiet)
+            }
+            if w.victim < f.health.len() {
+                let points = curve(f, w, from)
+                v.stack("curve", ui.Box { w: .Fixed(FIGHT), h: .Fixed(CURVE) }) { mut v =>
+                    v.on_drag(|ev| if ev.kind is .Start || ev.kind is .Move { .Some(Msg.Seek(from.to_f32() + ev.ratio_x() * (w.to - from).to_f32())) } else { .None })
+                    v.canvas("health", ui.Size { w: FIGHT, h: CURVE }) { mut c, _ => slope(points, mut c) }
+                    v.canvas("hits", ui.Size { w: FIGHT, h: CURVE }) { mut c, _ => marks(f, w, from, at, mut c) }
+                }
+            }
+            for i in 0..w.taken.len() {
+                let s = w.taken[i]
+                let name = bold(mut v, 13.0, origin_ink(f, s.who, w.victim))
+                v.col_at("share", i, ui.Box { gap: 4.0 }) { mut v =>
+                    rule(mut v, "rule")
+                    v.row("line", ui.Box { align: .Center }) { mut v =>
+                        v.text_box("who", origin_name(f, s.who, w.victim), .Fill, .Hug, name)
+                        v.text("amount", grouped(s.amount.sum()), heavy)
+                        v.text_box("part", share_text(s.amount.sum(), all), .Fixed(38.0), .Hug, pale_right)
+                    }
+                    if s.who is .Champion(_) {
+                        for k in 0..s.parts.len() {
+                            let p = s.parts[k]
+                            let cause = f.causes[p.cause]
+                            v.row_at("part", k, ui.Box { gap: 7.0, h: .Fixed(16.0), align: .Center }) { mut v =>
+                                keycap(mut v, cause.key)
+                                v.text_box("name", brief(cause.name), .Fixed(CAUSE), .Hug, plain)
+                                let wide = FIGHT - 20.0 - CAUSE - 38.0 - 21.0
+                                v.canvas("bar", ui.Size { w: wide, h: 6.0 }) { mut c, _ => bar(p.amount, most, wide, mut c) }
+                                v.text_box("amount", grouped(p.amount.sum()), .Fixed(38.0), .Hug, right)
+                            }
+                        }
+                        for k in 0..w.holds.len() {
+                            let h = w.holds[k]
+                            if s.who != replay.Origin.Champion(h.by) { continue }
+                            v.row_at("hold", k, ui.Box { gap: 7.0, h: .Fixed(16.0), align: .Center }) { mut v =>
+                                tag(mut v, 0, h.what)
+                                v.text("time", "for ${tenths_of(h.seconds)} s", plain)
+                            }
+                        }
+                    }
+                }
+            }
+            v.row("legend", ui.Box { gap: 14.0 }) { mut v =>
+                for i in 0u64..3 {
+                    let k = [("Physical", kinds.physical, orange()), ("Magic", kinds.magic, violet()), ("True", kinds.pure, pale())][i]
+                    if k.1 < 0.5 { continue }
+                    let dot = v.style(ui.Style { bg: .Some(k.2), radius: 2.0 })
+                    v.row_at("kind", i, ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+                        v.text("name", k.0, quiet)
+                    }
+                }
+            }
+            if !w.dealt.is_empty() {
+                v.col("back", ui.Box { gap: 4.0 }) { mut v =>
+                    rule(mut v, "rule")
+                    v.row("line", ui.Box { justify: .SpaceBetween }) { mut v =>
+                        v.text("who", "${f.actors[w.victim].name} dealt back", heavy)
+                        v.text("amount", grouped(total(w.dealt)), heavy)
+                    }
+                    for i in 0..w.dealt.len() {
+                        let s = w.dealt[i]
+                        let name = small(mut v, origin_ink(f, s.who, w.victim))
+                        v.row_at("to", i, ui.Box { justify: .SpaceBetween }) { mut v =>
+                            v.text("who", origin_name(f, s.who, w.victim), name)
+                            v.text("amount", grouped(s.amount.sum()), plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

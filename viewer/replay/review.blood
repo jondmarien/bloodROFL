@@ -59,6 +59,8 @@ pub struct Aim {
     spell: u64
     from: Point
     to: Point
+    // It has a flight, which shows more than a line.
+    flown: bool = false
 }
 
 // What the shields of a champion hold from then on. `share` is that of its maximum health.

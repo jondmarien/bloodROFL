@@ -1,0 +1,82 @@
+namespace replay
+
+priv fn hidden_by(plain: fn(u8) -> u8, want: u8) -> u8 {
+    for b in 0u32..256 { if plain(b.to_u8()) == want { return b.to_u8() } }
+    0
+}
+
+priv fn push_number(mut out: Vec<u8>, value: u32, plain: fn(u8) -> u8) {
+    let rest = value
+    while rest > 127 {
+        out.push(hidden_by(plain, ((rest & 127) | 128).to_u8()))
+        rest = rest >> 7
+    }
+    out.push(hidden_by(plain, rest.to_u8()))
+}
+
+// A stun of two seconds in slot 9 by champion 3: no lone bytes, no stacks, no second hash.
+priv fn stun(name: u32) -> Vec<u8> {
+    let flags: u64 = (4u64 << 9) | (1u64 << 12) | (2u64 << 17) | (1u64 << 20) | (1u64 << 27) | (5u64 << 38)
+    let out: Vec<u8> = []
+    for k in 0u32..6 { out.push(((flags >> (8 * k)) & 255).to_u8()) }
+    out.push(hidden_by(plain_kind, 5))
+    out.push(9)
+    push_number(mut out, 0x154, plain_caster)
+    push_number(mut out, name, plain_added_name)
+    move out
+}
+
+test "a buff tells its type, its slot, who gave it and its name" {
+    let raw = stun(0x64acc95)
+    let .Some(b) = read_boon(raw.view_of(), 7.0, 0x40000151) else { assert false }
+    assert b.added && b.kind == 5 && b.slot == 9 && b.caster == 0x40000154 && b.name == 0x64acc95 && b.time == 7.0
+    // It has to fill its block, and nothing breaks if it does not.
+    for n in 0..raw.len() { assert read_boon(raw.view_of()[..n], 7.0, 1) is .None }
+    raw.push(0)
+    assert read_boon(raw.view_of(), 7.0, 1) is .None
+}
+
+test "the end of a buff names its slot" {
+    let raw: Vec<u8> = [7, 0]
+    push_number(mut raw, 0x64acc95, plain_removed_name)
+    raw.push(9)
+    let .Some(b) = read_end_of_boon(raw.view_of(), 8.0, 0x40000151) else { assert false }
+    assert !b.added && b.slot == 9 && b.name == 0x64acc95
+    for n in 0..raw.len() { assert read_end_of_boon(raw.view_of()[..n], 8.0, 1) is .None }
+}
+
+priv fn one_to_one(f: fn(u8) -> u8) -> bool {
+    let seen: Vec<bool> = Vec.filled(256, false)
+    for b in 0u32..256 { seen[f(b.to_u8()).to_u64()] = true }
+    for s in seen { if !s { return false } }
+    true
+}
+
+test "the sums of buffs are one to one" {
+    assert one_to_one(plain_added_name) && one_to_one(plain_caster) && one_to_one(plain_removed_name) && one_to_one(plain_kind)
+}
+
+priv fn boon(time: f64, slot: u32, added: bool, kind: u8, name: u32) -> Boon { Boon { time, unit: 102, slot, name, added, kind, caster: 107 } }
+
+test "an effect lasts until it is removed, and a slot can be used again" {
+    let all = effects([
+        boon(1.0, 4, true, 5, 1), boon(1.5, 5, true, 27, 2), boon(2.0, 4, false, 0, 1), boon(3.0, 4, true, 11, 3), boon(4.0, 4, true, 12, 4),
+        // Ignite has a type of its own and Zhonya's makes invulnerable, but the name says more.
+        boon(5.0, 6, true, 13, 0x6364f24), boon(6.0, 7, true, 18, 0x1948234),
+    ], 100)
+    let mine = all[2]
+    assert all.len() == 10 && all[3].is_empty() && mine.len() == 5
+    assert EFFECTS[mine[0].what].word == "Stunned" && mine[0].from == 1.0 && mine[0].until == 2.0 && mine[0].by == .Some(7)
+    assert EFFECTS[mine[1].what].word == "Slowed" && mine[1].until == 4.0 && EFFECTS[mine[2].what].word == "Rooted" && mine[2].until == NEVER
+    assert EFFECTS[mine[3].what].word == "Ignited" && EFFECTS[mine[4].what].word == "Stasis"
+}
+
+test "what holds twice at once counts once" {
+    let all: Vec<Effect> = [
+        Effect { from: 1.0, until: 3.0, what: 1, by: .Some(7) }, Effect { from: 2.0, until: 4.0, what: 1, by: .Some(7) },
+        Effect { from: 2.0, until: 9.0, what: 1, by: .Some(8) }, Effect { from: 2.0, until: 9.0, what: 16, by: .Some(8) }, Effect { from: 2.0, until: 9.0, what: 1 },
+    ]
+    let sum = holds(all, 0.0, 5.0)
+    assert sum.len() == 2 && sum[0].by == 7 && sum[0].seconds == 3.0 && sum[1].by == 8 && sum[1].seconds == 3.0
+    assert holds(all, 9.0, 12.0).is_empty()
+}

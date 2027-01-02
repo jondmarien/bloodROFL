@@ -1,0 +1,175 @@
+namespace replay
+
+// Missiles of champions as someone draws them: from where, to where, and where they are in between.
+
+// `Guess` is a spell whose own packet does not tell its speed. It is drawn to where it was aimed.
+@derive(Copy, Eq)
+pub enum FlightKind { Spell, Attack, Guess }
+
+@derive(Copy)
+pub struct Flight {
+    time: f64
+    // When it hit something, or ended.
+    until: f64
+    slot: u64
+    kind: FlightKind
+    from: Point
+    // The far end of its range, which it need not reach.
+    to: Point
+    // 0 if it is not known. Then it flies evenly until it ends.
+    speed: f64 = 0.0
+    gain: f64 = 0.0
+}
+
+// The median is 0.3 seconds and 1 of 100 takes longer than five. What seems to take longer than
+// this is an end that was missed.
+pub const LONGEST: f64 = 12.0
+
+priv fn apart(a: Point, b: Point) -> f64 {
+    let x = b.x - a.x
+    let z = b.z - a.z
+    std.f64.sqrt(x * x + z * z)
+}
+
+pub fn Flight.at(f: Flight, time: f64) -> Point {
+    let whole = apart(f.from, f.to)
+    let past = time - f.time
+    let gone = if f.speed > 0.0 { f.speed * past + f.gain * past * past / 2.0 } else { whole * past / (f.until - f.time) }
+    let share = if whole > 0.0 { std.f64.max(0.0, std.f64.min(gone / whole, 1.0)) } else { 0.0 }
+    Point { x: f.from.x + (f.to.x - f.from.x) * share, z: f.from.z + (f.to.z - f.from.z) * share }
+}
+
+// What happens to a missile, by its id and then by time. Minions use the same few ids again and
+// again, so a missile is an id and the time of its launch.
+@derive(Copy)
+priv struct Turn {
+    unit: u32
+    time: f64
+    // 0 for an end, 1 for a touch and 2 for a launch.
+    what: u64
+    by: u32
+}
+
+priv fn order(t: Turn) -> u64 { (t.time * 10000.0).to_u64() * 4 + t.what }
+
+priv fn turns(missiles: Vec<Missile>, sparks: Vec<Spark>) -> Vec<Turn> {
+    let out: Vec<Turn> = []
+    for m in missiles { out.push(Turn { unit: m.unit, time: m.time, what: 2, by: 0 }) }
+    for s in sparks {
+        if s.packet == 503 || s.packet == 562 { out.push(Turn { unit: s.unit, time: s.time, what: 0, by: 0 }) }
+        else if s.packet == 1021 { out.push(Turn { unit: s.unit, time: s.time, what: 1, by: 0 }) }
+        else if s.packet == 95 { out.push(Turn { unit: s.unit, time: s.time, what: 2, by: s.by }) }
+    }
+    out.sort_by { a, b => a.unit.cmp(b.unit).then(order(a).cmp(order(b))) }
+    move out
+}
+
+// The first turn of a missile from that time on.
+priv fn first_turn(all: Vec<Turn>, unit: u32, time: f64) -> u64 {
+    let low: u64 = 0
+    let high = all.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if all[mid].unit < unit || (all[mid].unit == unit && all[mid].time < time) { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+// When the missile that was launched at `time` ends, or last touches something, before its id is used again.
+priv fn ending(all: Vec<Turn>, unit: u32, time: f64) -> Option<f64> {
+    let touched: Option<f64> = .None
+    let i = first_turn(all, unit, time)
+    while i < all.len() && all[i].unit == unit {
+        let t = all[i]
+        if t.what == 0 { return .Some(t.time) }
+        if t.what == 1 { touched = .Some(t.time) }
+        if t.what == 2 && t.time > time + 0.001 { break }
+        i += 1
+    }
+    touched
+}
+
+// When `by` launches this missile after a cast or an attack at `time`.
+priv fn launched(all: Vec<Turn>, unit: u32, by: u32, time: f64) -> Option<f64> {
+    if unit == 0 { return .None }
+    let i = first_turn(all, unit, time - 0.01)
+    while i < all.len() && all[i].unit == unit && all[i].time < time + 1.5 {
+        if all[i].what == 2 && all[i].by == by { return .Some(all[i].time) }
+        i += 1
+    }
+    .None
+}
+
+priv fn add_flight(mut out: Vec<Flight>, f: Flight) {
+    if f.until > f.time && f.until - f.time <= LONGEST && apart(f.from, f.to) >= 50.0 { out.push(f) }
+}
+
+// The flights of champions by time. Aims that have one are marked, so that they need no line.
+priv fn flights(missiles: Vec<Missile>, sparks: Vec<Spark>, casts: Vec<Cast>, base: u32, cast: Vec<Actor>, mut aimed: Vec<Aim>) -> Vec<Flight> {
+    let all = turns(missiles, sparks)
+    let made: Map<u32, bool> = Map.new()
+    let out: Vec<Flight> = []
+    // With the time until each ends.
+    let mine: Vec<Vec<(Missile, f64)>> = []
+    for _ in 0u64..10 { mine.push([]) }
+    for m in missiles {
+        made.insert(m.unit, true)
+        let .Some(slot) = champion_slot(m.by, base) else { continue }
+        // Many spells make two missiles at once that fly the same way.
+        let twin = false
+        let k = mine[slot].len()
+        while k > 0 && mine[slot][k - 1].0.time == m.time {
+            k -= 1
+            let o = mine[slot][k].0
+            if o.from.x == m.from.x && o.from.z == m.from.z && o.to.x == m.to.x && o.to.z == m.to.z { twin = true }
+        }
+        let whole = apart(m.from, m.to)
+        let until = ending(all, m.unit, m.time)
+        // What has arrived is not in the air any more, even if its end comes later.
+        let arrives: Option<f64> = if m.speed > 0.0 && (!m.bent || until is .None) { .Some(m.time + whole / m.speed) } else { .None }
+        let end = if until is .Some(t) { if arrives is .Some(a) { std.f64.min(t, a) } else { t } } else if arrives is .Some(a) { a } else { m.time }
+        let took = end - m.time
+        mine[slot].push((m, took))
+        if twin { continue }
+        // A steady gain in speed brings it to its end in time. That halves the error of those that speed up.
+        let gain = if m.bent && m.speed > 0.0 && took > 0.0 { 2.0 * (whole - m.speed * took) / (took * took) } else { 0.0 }
+        add_flight(mut out, Flight { time: m.time, until: end, slot, kind: .Spell, from: m.from, to: m.to, speed: m.speed, gain })
+    }
+    for s in sparks {
+        if s.packet != 1131 && s.packet != 1266 { continue }
+        let .Some(slot) = champion_slot(s.by, base) else { continue }
+        if made.lookup(s.unit) is .Some(_) { continue }
+        let .Some(go) = launched(all, s.unit, s.by, s.time) else { continue }
+        let .Some(until) = ending(all, s.unit, go) else { continue }
+        let .Some(from) = cast[slot].at(go) else { continue }
+        add_flight(mut out, Flight { time: go, until, slot, kind: .Attack, from, to: s.spot })
+    }
+    for c in casts {
+        let .Some(slot) = champion_slot(c.unit, base) else { continue }
+        let .Some((from, to)) = c.aim else { continue }
+        let own = false
+        // A beam is there at once, and nobody would see it fly. It keeps its line.
+        let seen = false
+        for o in mine[slot] {
+            let m = o.0
+            if m.time >= c.time - 0.01 && m.time < c.time + 1.5 && m.aim.x == to.x && m.aim.z == to.z {
+                own = true
+                if o.1 >= 0.1 { seen = true }
+            }
+        }
+        if !own {
+            for unit in [c.long_name, c.short_name] {
+                if own || made.lookup(unit) is .Some(_) { continue }
+                let .Some(go) = launched(all, unit, c.unit, c.time) else { continue }
+                let .Some(until) = ending(all, unit, go) else { continue }
+                let before = out.len()
+                add_flight(mut out, Flight { time: go, until, slot, kind: .Guess, from, to })
+                own = out.len() > before
+                seen = own
+            }
+        }
+        if seen { for i in 0..aimed.len() { if aimed[i].time == c.time && aimed[i].slot == slot { aimed[i].flown = true } } }
+    }
+    out.sort_by { a, b => (a.time * 10000.0).to_u64().cmp((b.time * 10000.0).to_u64()) }
+    move out
+}
