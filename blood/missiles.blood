@@ -1,11 +1,11 @@
 namespace replay
 
 // Missiles on 16.24: packet 448 creates one for a spell, 95 launches one for an attack or a
-// cast, and 503 or 562 ends it. How the fields and the tables were found and tested:
+// cast, and 503 or 562 ends it. 411 comes with every launch. How the fields and the tables were found and tested:
 // docs/research/16.24-missiles.md
 // Never extend this to another build without the same evidence.
 
-// Most seen in one replay: 7,000 missiles of packet 448 and 60,000 of the small packets.
+// Most seen in one replay: 7,000 missiles of packet 448 and 90,000 of the small packets.
 priv const MAX_MISSILES: u64 = 65536
 priv const MAX_SPARKS: u64 = 524288
 
@@ -289,11 +289,11 @@ priv fn keep_missile(mut events: Events, packet: u16, unit: u32, payload: [u8], 
         if read_missile(payload, time, unit) is .Some(m) {
             if events.missiles.len() >= MAX_MISSILES { fail problem(.Limit, "missiles") }
             events.missiles.push(m)
-        }
+        } else { events.lost_missiles += 1 }
         return
     }
     let spark: Option<Spark> = match packet {
-        503 | 562 | 1021 => .Some(Spark { time, packet, unit }),
+        503 | 562 | 1021 | 411 => .Some(Spark { time, packet, unit }),
         95 => {
             let plain: Vec<u8> = []
             for i in 1..std.num.min(payload.len(), 5) { plain.push(plain_launched(payload[i])) }

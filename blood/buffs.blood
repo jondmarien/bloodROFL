@@ -114,3 +114,88 @@ priv fn keep_boon(mut boons: Vec<Boon>, packet: u16, unit: u32, payload: [u8], t
     if boons.len() >= MAX_BOONS { fail problem(.Limit, "buffs") }
     boons.push(b)
 }
+
+@derive(std.Json)
+priv struct Buff {
+    startedMs: u64
+    endedMs: Option<u64>
+    slot: u64
+    type: u64
+    kind: Option<str>
+    nameHash: str
+    caster: Option<u64>
+}
+
+@derive(std.Json)
+priv struct BuffReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Placer>> = .None
+    buffs: Option<Vec<Buff>> = .None
+}
+
+// Only types that a readable name confirms. Polymorph (10) and suppression (25) are missing, because
+// they rest on a public list alone.
+priv fn buff_word(kind: u8) -> Option<str> {
+    .Some(match kind {
+        2 => "helps",
+        3 => "hurts",
+        4 => "spellShield",
+        5 => "stun",
+        7 => "silence",
+        8 => "taunt",
+        11 => "slow",
+        12 => "root",
+        13 => "damageOverTime",
+        14 => "heal",
+        15 => "haste",
+        18 => "invulnerable",
+        20 => "nearSight",
+        23 => "charm",
+        24 => "poison",
+        26 => "blind",
+        29 => "flee",
+        30 => "knockUp",
+        31 => "knockBack",
+        32 => "disarm",
+        _ => return .None,
+    })
+}
+
+// By start. A removal never names another buff than the one in its slot. It may find the slot empty,
+// as no event adds the buffs that run from the start. A buff added to a taken slot ends the one there.
+priv fn buff_list(boons: Vec<Boon>, base: u32) -> Vec<Buff> fails { Fault } {
+    let out: Vec<Buff> = []
+    // The place in `out` of a running buff, and its name, by champion and slot.
+    let running: Map<u32, (u64, u32)> = Map.new()
+    for b in boons {
+        let .Some(slot) = champion_slot(b.unit, base) else { continue }
+        // The hash has 28 bits.
+        if b.name >> 28 != 0 { fail problem(.Conflict, "buff-name") }
+        let key = slot.to_u32() * 1024 + b.slot
+        if running.lookup(key) is .Some(now) {
+            if !b.added && now.1 != b.name { fail problem(.Conflict, "buff-slot") }
+            out[now.0].endedMs = .Some(to_ms(b.time))
+            running.remove(key)
+        }
+        if !b.added { continue }
+        running.insert(key, (out.len(), b.name))
+        let hash = "0x"
+        std.text.push_hex_u64(mut hash, b.name.to_u64(), 7)
+        out.push(Buff {
+            startedMs: to_ms(b.time), endedMs: .None, slot, type: b.kind.to_u64(), kind: buff_word(b.kind),
+            nameHash: move hash, caster: champion_slot(b.caster, base),
+        })
+    }
+    move out
+}
+
+priv fn buffs(s: Study) -> BuffReport fails { Fault } {
+    let .Some(base) = s.base else { return BuffReport { version: s.version.clone() } }
+    let all = buff_list(s.events.boons, base)?
+    let players: Vec<Placer> = []
+    for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
+    BuffReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), buffs: .Some(move all) }
+}

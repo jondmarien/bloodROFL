@@ -328,6 +328,8 @@ class TestDeaths(Feed):
                      ["pings"], ["pings", self.file, "x"], ["pings", self.file],
                      ["recalls"], ["recalls", self.file, "x"], ["recalls", self.file],
                      ["paths"], ["paths", self.file, "x"], ["paths", self.file],
+                     ["buffs"], ["buffs", self.file, "x"], ["buffs", self.file],
+                     ["missiles"], ["missiles", self.file, "x"], ["missiles", self.file],
                      ["all"], ["all", self.file, "x"], ["all", self.file]):
             p = subprocess.run([EXE, *args], capture_output=True, timeout=TIMEOUT)
             self.assertEqual((p.returncode, p.stdout), (1, b""))
@@ -1839,6 +1841,104 @@ class TestPaths(Feed):
         for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d))):
             report = self.call(deaths, **fields)
             self.assertEqual((report["timeline"], report["units"]), ("unverified", None))
+
+
+def mixed(v):
+    return (v & 0x55) << 1 | v >> 1 & 0x55
+
+
+def hidden(data, hide):
+    return bytes(hide(b) & 255 for b in data)
+
+
+# Plain byte to hidden byte in buffs. Evidence: docs/research/16.24-buffs.md
+ADDED_NAME = lambda x: mixed(rotl(mixed(rotl(x + 0x55 & 255, 3)) ^ 0x16, 6)) + 0x1f
+BUFF_CASTER = lambda x: mixed(rotl(x + 0xef & 255, 6) + 0x63 & 255) ^ 0x78
+REMOVED_NAME = lambda x: rotl(x + 0x17 & 255, 5) ^ 0xff
+BUFF_TYPE = lambda x: rotl(0xe8 - x & 255, 5)
+
+
+def add_buff(slot, kind, name, caster):
+    """One second long, without stacks and without a second hash."""
+    flags = 4 << 9 | 1 << 12 | 6 << 17 | 1 << 20 | 1 << 27 | 5 << 38
+    return flags.to_bytes(6, "little") + hidden([kind], BUFF_TYPE) + bytes([slot]) + hidden(varint(caster & 0xffffff), BUFF_CASTER) + hidden(varint(name), ADDED_NAME)
+
+
+def remove_buff(slot, name):
+    return b"\x07\x00" + hidden(varint(name), REMOVED_NAME) + bytes([slot])
+
+
+class TestBuffs(Feed):
+    COMMAND = "buffs"
+
+    def buffs(self, *rows, **fields):
+        """Each row is (seconds, packet, slot of the player, payload)."""
+        return self.call(self.FEED, blocks=rows, **fields)
+
+    def test_feed(self):
+        for base in KILLERS:
+            report = self.buffs((5, 1127, 0, remove_buff(1, 77)), (10, 311, 0, add_buff(9, 5, 0x64acc95, base + 7)), (11, 311, 9, add_buff(9, 10, 3, 0x40000700)),
+                                (12.5, 1127, 0, remove_buff(9, 0x64acc95)), (13, 311, 0, add_buff(9, 11, 4, base)), (14, 311, 0, add_buff(9, 2, 5, base)),
+                                (15, 311, 40, b"not a champion"), base=base)
+            self.assertEqual([(p["slot"], p["champion"], p["team"]) for p in report["players"]], [(i, f"Hero{i}", 100 if i < 5 else 200) for i in range(10)])
+            self.assertEqual((report["schemaVersion"], report["format"], report["timeline"], report["buffs"]), (1, 2, "ok", [
+                dict(startedMs=10000, endedMs=12500, slot=0, type=5, kind="stun", nameHash="0x64acc95", caster=7),
+                dict(startedMs=11000, endedMs=None, slot=9, type=10, kind=None, nameHash="0x0000003", caster=None),
+                dict(startedMs=13000, endedMs=14000, slot=0, type=11, kind="slow", nameHash="0x0000004", caster=0),
+                dict(startedMs=14000, endedMs=None, slot=0, type=2, kind="helps", nameHash="0x0000005", caster=0)]))
+
+    def test_refusals(self):
+        good = add_buff(9, 5, 0x64acc95, 0x40000151)
+        for packet, payload in ((311, good), (1127, remove_buff(9, 0x64acc95))):
+            for bad in [payload[:size] for size in range(len(payload))] + [payload + b"\0"]:
+                result = self.buffs((10, packet, 0, bad))
+                self.assertIsInstance(result, bytes)
+                self.assertIn(b"Unsupported stage=buff byte=", result)
+        self.assertIn(b"Conflict stage=buff-slot", self.buffs((10, 311, 0, good), (11, 1127, 0, remove_buff(9, 1))))
+        self.assertIn(b"Conflict stage=buff-name", self.buffs((10, 311, 0, add_buff(9, 5, 1 << 28, 0x40000151))))
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {})):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["players"], report["buffs"]), ("unverified", None, None))
+
+
+# Plain byte to hidden byte in the small packets of missiles. Evidence: docs/research/16.24-missiles.md
+SPOT = lambda x: rotl(mixed(rotl(x, 1)), 2)
+LAUNCHED = lambda x: rotl(mixed(rotl(x - 128 & 255, 4) ^ 56), 2) ^ 255
+BOLT = 0x40000800
+BOLT_IN_ATTACK = b"\x89\x72"  # The same id by the table of attacks, which has no formula.
+
+
+def shoot(launch, stop, slot, place, size=True):
+    """An attack half a second before the launch, which packet 411 follows, and the stop."""
+    me = 0x40000151 + slot
+    attack = bytes(4) + BOLT_IN_ATTACK + hidden(pack("<fff", place[0], 50, place[1]), SPOT)
+    return [(launch - 0.5, 1131, me, attack), (launch, 95, me, b"\0" + hidden(varint(BOLT & 0xffffff), LAUNCHED)), (stop, 503, BOLT, b"\0")] + [(launch, 411, BOLT, b"\0")] * size
+
+
+class TestMissiles(Feed):
+    COMMAND = "missiles"
+    MOVES = [(5, moves(entry(0x40000153, 100, (3000, 3000), (3200, 3000))))]
+
+    def test_feed(self):
+        # The id is used twice. Slot 3 was never seen, so nobody knows where its attack starts.
+        report = self.call(self.FEED, moves=self.MOVES, more=shoot(6, 6.25, 2, (3100.5, 3600)) + shoot(20, 20.5, 2, (3200, 2500)) + shoot(30, 30.5, 3, (3200, 2500)))
+        self.assertEqual([(p["slot"], p["champion"], p["team"]) for p in report["players"]], [(i, f"Hero{i}", 100 if i < 5 else 200) for i in range(10)])
+        self.assertEqual((report["schemaVersion"], report["format"], report["timeline"], report["missiles"]), (1, 2, "ok", [
+            {"launchedMs": 6000, "endedMs": 6250, "slot": 2, "kind": "attack", "from": [3100, 3000], "to": [3100.5, 3600], "speed": None},
+            {"launchedMs": 20000, "endedMs": 20500, "slot": 2, "kind": "attack", "from": [3200, 3000], "to": [3200, 2500], "speed": None}]))
+
+    def test_refusals(self):
+        self.assertIn(b"Conflict stage=missile-launch", self.call(self.FEED, moves=self.MOVES, more=shoot(6, 6.25, 2, (3100, 3600), size=False)))
+        unread = lambda n: [(10 + i / 100, 448, BOLT + i, b"short") for i in range(n)]
+        self.assertEqual(self.call(self.FEED, more=unread(99))["missiles"], [])  # Too few to tell.
+        self.assertIn(b"Conflict stage=missile-count", self.call(self.FEED, more=unread(100)))
+
+    def test_unverified(self):
+        for deaths, fields in ((self.FEED, dict(version=b"16.24.846.9499")), ([], {}), (self.FEED, dict(base=0x4000003d))):
+            report = self.call(deaths, **fields)
+            self.assertEqual((report["timeline"], report["players"], report["missiles"]), ("unverified", None, None))
 
 
 class TestAll(Feed):

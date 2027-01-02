@@ -173,3 +173,65 @@ priv fn flights(missiles: Vec<Missile>, sparks: Vec<Spark>, casts: Vec<Cast>, ba
     out.sort_by { a, b => (a.time * 10000.0).to_u64().cmp((b.time * 10000.0).to_u64()) }
     move out
 }
+
+@derive(std.Json)
+priv struct Shot {
+    launchedMs: u64
+    endedMs: u64
+    slot: u64
+    kind: str
+    from: Vec<f64>
+    to: Vec<f64>
+    speed: Option<f64>
+}
+
+@derive(std.Json)
+priv struct MissileReport {
+    schemaVersion: u64 = 1
+    format: u64 = 2
+    version: str
+    timeline: str = "unverified"
+    players: Option<Vec<Placer>> = .None
+    missiles: Option<Vec<Shot>> = .None
+}
+
+priv fn moment(s: Spark) -> u64 { (s.unit.to_u64() << 32) | to_ms(s.time) }
+
+// Each of 174,816 launches studied has a packet 411 of the same missile at that time.
+// Policy: of the packets 448, 0.8% do not read in exactly one way, and at most 3.8% in one replay.
+priv fn check_missiles(e: Events) fails { Fault } {
+    let sized: Map<u64, bool> = Map.new()
+    for s in e.sparks { if s.packet == 411 { sized.insert(moment(s), true) } }
+    for s in e.sparks { if s.packet == 95 && sized.lookup(moment(s)) is .None { fail problem(.Conflict, "missile-launch") } }
+    let all = e.missiles.len() + e.lost_missiles
+    if all >= 100 && e.lost_missiles * 10 > all { fail problem(.Conflict, "missile-count") }
+}
+
+priv fn missiles(s: Study) -> MissileReport fails { Fault } {
+    let base = s.base ?? 0
+    // The one who fires a packet 448 was learned with these champion ids only.
+    if base != 0x40000151 { return MissileReport { version: s.version.clone() } }
+    if s.duration > 4096000 { fail problem(.Limit, "duration") }
+    check_motion(s, base)?
+    check_missiles(s.events)?
+    let cast = actors(s, base)
+    for i in 0..cast.len() {
+        // The last blocks can be later than the length of the match.
+        cast[i].gone = std.f64.MAX
+        // After a death nobody knows where a champion is until its next step.
+        for m in s.events.marks { if m.packet == 197 && m.param == cast[i].unit { cast[i].dead.push((m.time, m.time)) } }
+    }
+    let aimed: Vec<Aim> = []
+    let all: Vec<Shot> = []
+    for f in flights(s.events.missiles, s.events.sparks, s.events.casts, base, cast, mut aimed) {
+        all.push(Shot {
+            launchedMs: to_ms(f.time), endedMs: to_ms(f.until), slot: f.slot,
+            kind: match f.kind { .Spell => "spell", .Attack => "attack", .Guess => "cast" },
+            from: [tenths(f.from.x), tenths(f.from.z)], to: [tenths(f.to.x), tenths(f.to.z)],
+            speed: if f.speed > 0.0 { .Some(tenths(f.speed)) } else { .None },
+        })
+    }
+    let players: Vec<Placer> = []
+    for p in s.people { players.push(Placer { slot: p.slot, champion: p.champion.clone(), team: p.team }) }
+    MissileReport { version: s.version.clone(), timeline: "ok", players: .Some(move players), missiles: .Some(move all) }
+}
