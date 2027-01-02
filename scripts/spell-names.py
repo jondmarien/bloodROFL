@@ -19,9 +19,10 @@ for key, champion in sorted(listed["data"].items(), key=lambda c: c[0].lower()):
     for text in texts:
         if not text.isprintable() or any(c in text for c in '"$\\'):
             sys.exit(f"cannot be written as text: {text!r}")
-    if len(texts) != 7:
+    scripts = [s["id"] for s in champion["spells"]]
+    if len(texts) != 7 or any(not s.isidentifier() for s in scripts):
         sys.exit(f"{key} does not have four spells")
-    rows.append('    Kit { id: "%s", name: "%s", passive: "%s", q: "%s", w: "%s", e: "%s", r: "%s" },\n' % tuple(texts))
+    rows.append('    Kit { id: "%s", name: "%s", passive: "%s", q: "%s", w: "%s", e: "%s", r: "%s", scripts: "%s" },\n' % (*texts, " ".join(scripts)))
 table = f"priv const KITS: [Kit; {len(rows)}] = [\n" + "".join(rows) + "]\n"
 code = target.read_text(encoding="utf-8")
 code, tables = re.subn(r"priv const KITS: .*?\n\]\n", lambda _: table, code, flags=re.S)

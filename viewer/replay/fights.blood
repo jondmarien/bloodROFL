@@ -82,17 +82,40 @@ priv fn origins(s: Study, base: u32) -> Map<u32, Origin> {
     move out
 }
 
-priv fn harms(s: Study, base: u32) -> Vec<Harm> {
+// Every hit on a champion, and the causes that they point to. The first cause is that of hits which no
+// champion dealt.
+priv fn harms(s: Study, base: u32, books: Vec<Ledger>) -> (Vec<Harm>, Vec<Cause>) {
     let known = origins(s, base)
+    let champions: Vec<str> = []
+    for p in s.people { champions.push(p.champion.clone()) }
+    let book = book_of(champions)
+    let runes = runes_of(s.stats)
     let out: Vec<Harm> = []
+    let causes: Vec<Cause> = [Cause { key: "?", name: "Unknown" }]
+    let places: Map<str, u64> = Map.new()
     for h in s.events.hits {
         let .Some(slot) = champion_slot(h.target, base) else { continue }
         let from: Origin = if champion_slot(h.source, base) is .Some(k) { .Champion(k) }
             else if turret(h.source) is .Some(_) { .Turret }
             else if known.lookup(h.source) is .Some(o) { o } else { .Other }
-        out.push(Harm { time: h.time, from, slot, kind: h.kind, amount: h.amount, cause: (h.kind % 4).to_u64() })
+        let cause: u64 = 0
+        if from is .Champion(by) {
+            let items: Vec<u64> = []
+            // Only these need to know what the champion carries.
+            if h.effect == 0 || h.effect == ITEMS_SHARE {
+                if by < books.len() { if books[by].bag_at(h.time) is .Some(bag) { for o in bag { if o is .Some(id) { items.push(id) } } } }
+            }
+            let (key, name) = cause_of(book, champions, by, h, items, if by < runes.len() { runes[by].clone() } else { [] })
+            let text = "${LETTERS[key]} $name"
+            if places.lookup(text) is .Some(at) { cause = at } else {
+                cause = causes.len()
+                causes.push(Cause { key: LETTERS[key].clone(), name })
+                places.insert(move text, cause)
+            }
+        }
+        out.push(Harm { time: h.time, from, slot, kind: h.kind, amount: h.amount, cause })
     }
-    move out
+    (move out, move causes)
 }
 
 priv fn add_to(mut all: Vec<Share>, who: Origin, h: Harm) {

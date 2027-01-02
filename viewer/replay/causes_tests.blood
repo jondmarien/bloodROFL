@@ -1,0 +1,38 @@
+namespace replay
+
+priv fn struck(effect: u32, kind: u8, detail: u32) -> Hit { Hit { time: 9.0, source: 1, target: 2, kind, amount: 50.0, effect, detail } }
+
+test "a hit is named after the spell, whoever cast it" {
+    let champions: Vec<str> = ["Lux", "Sylas"]
+    let book = book_of(champions)
+    // The case of the letters does not matter to the game.
+    assert name_hash("LuxLightBinding") == 0x7eb0427 && name_hash("luxlightbinding") == 0x7eb0427
+    assert cause_of(book, champions, 0, struck(0x7eb0427, 20, 256), [], []) == (0u64, "Light Binding")
+    // A spell of another champion keeps its own name.
+    assert cause_of(book, champions, 1, struck(0x7eb0427, 20, 256), [], []) == (0u64, "Light Binding")
+    assert cause_of(book, champions, 0, struck(0x6dce555, 20, 256), [], []) == (1u64, "Prismatic Barrier")
+    assert cause_of(book, champions, 0, struck(0x63295b2, 19, 256), [], []) == (5u64, "Attacks")
+    assert cause_of(book, champions, 0, struck(0x6364f24, 22, 256), [], []) == (6u64, "Ignite")
+    // No guess for the rest.
+    assert cause_of(book, champions, 0, struck(0x1234567, 20, 256), [], []) == (9u64, "Unknown")
+}
+
+test "items and runes that share an effect are told by what the champion has" {
+    let none: Map<u32, Script> = Map.new()
+    let one: Vec<str> = ["Lux"]
+    assert cause_of(none, one, 0, struck(0, 20, 0x3c), [], []) == (7u64, "Blackfire Torch")
+    assert cause_of(none, one, 0, struck(0, 20, 256), [6653], []) == (7u64, "Liandry's Torment")
+    assert cause_of(none, one, 0, struck(0, 20, 256), [], []) == (7u64, "Items")
+    assert cause_of(none, one, 0, struck(0x6a4229fc, 20, 0x69), [3118], []) == (7u64, "Malignance")
+    assert cause_of(none, one, 0, struck(0xf86f3d33, 20, 0x3c), [], []) == (8u64, "Deathfire Touch")
+    assert cause_of(none, one, 0, struck(0xf86f3d33, 22, 256), [], [8126]) == (8u64, "Cheap Shot")
+    assert cause_of(none, one, 0, struck(0xf86f3d33, 22, 256), [], [8143]) == (8u64, "Sudden Impact")
+    // With both, or neither, it stays open.
+    assert cause_of(none, one, 0, struck(0xf86f3d33, 22, 256), [], [8126, 8143]) == (8u64, "Runes")
+}
+
+test "the runes come from the scoreboard" {
+    let runes = runes_of("[{\"SKIN\":\"Lux\",\"PERK0\":\"8112\",\"PERK1\":\"8126\",\"PERK5\":\"8236\"},{\"SKIN\":\"Ryze\"}]")
+    assert runes.len() == 2 && has(runes[0], 8126) && has(runes[0], 8236) && !has(runes[0], 8143) && !has(runes[1], 8126)
+    assert runes_of("not a scoreboard").len() == 0
+}

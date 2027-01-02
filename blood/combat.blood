@@ -15,6 +15,10 @@ priv struct Hit {
     target: u32
     kind: u8
     amount: f64
+    // The hash of the script that caused it, 0 if there is none. Some have 32 bits and are shared.
+    effect: u32 = 0
+    // A byte that tells some of those apart, still hidden, and 256 if there is none.
+    detail: u32 = 256
 }
 
 // `slot` is the game's own number: 0 to 3 are Q, W, E and R.
@@ -60,6 +64,28 @@ priv fn plain_slot(b: u8) -> u8 {
     0xd4 - b
 }
 
+@overflow(wrap)
+priv fn plain_effect(b: u8) -> u8 { (rolled(b ^ 0x8e, 6) - 0x74) ^ 0x04 }
+
+// The effect and the detail of a hit, between the target and the amount. Selectors of three bits in the
+// first four bytes say what is stored. Docs: docs/research/16.24-effects.md
+priv fn hit_effect(payload: [u8], start: u64, end: u64) -> (u32, u32) {
+    let flags = std.bytes.load_u32_le(payload, 0)
+    let effect: u64 = 0
+    if (flags >> 19) & 5 != 0 {
+        let at = start
+        while at < end && at < start + 5 {
+            let b = plain_effect(payload[at])
+            effect = effect | ((b & 127).to_u64() << (7 * (at - start).to_u32()))
+            at += 1
+            if b < 128 { break }
+        }
+    }
+    let told = (flags >> 10) & 7
+    let detail: u32 = if told == 3 || told == 5 || end <= start { 256 } else { payload[end - 1].to_u32() }
+    ((effect & 0xffffffff).to_u32(), detail)
+}
+
 // The unit that hits, after four header bytes, as a 7-bit varint without its top
 // 0x40. Also gives the position after it.
 priv fn hit_source(payload: [u8], at: u64) -> (u32, u64) fails { Fault } {
@@ -96,7 +122,9 @@ priv fn keep_hit(mut hits: Vec<Hit>, payload: [u8], time: f64, target: u32, at: 
     // two were never seen on a champion.
     let code = (payload[3] & 1) * 4 + (payload[2] >> 6)
     let amount: f64 = 0.0
-    if code == 2 || code == 4 || code == 5 || code == 6 {
+    let stored = code == 2 || code == 4 || code == 5 || code == 6
+    let (effect, detail) = hit_effect(payload, pos, if stored && n >= pos + 4 { n - 4 } else { n })
+    if stored {
         if n - pos < 4 { fail at_byte(.Unsupported, "damage", at) }
         let bits: u32 = 0
         for i in n - 4..n { bits = (bits << 8) | plain_amount(payload[i]).to_u32() }
@@ -108,7 +136,7 @@ priv fn keep_hit(mut hits: Vec<Hit>, payload: [u8], time: f64, target: u32, at: 
         fail at_byte(.Unsupported, "damage-amount", at)
     }
     if hits.len() >= MAX_HITS { fail problem(.Limit, "damage") }
-    hits.push(Hit { time, source, target, kind, amount })
+    hits.push(Hit { time, source, target, kind, amount, effect, detail })
 }
 
 // Ends of the only spot that every cast has: two fixed bytes, a direction of four

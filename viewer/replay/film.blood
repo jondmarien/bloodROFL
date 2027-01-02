@@ -217,13 +217,13 @@ pub fn film(path: str) -> Film needs { Win } fails { Refused } {
         refused.push("damage")
         DamageReport { version: "" }
     } } }
-    let hits = if hurt.hits is .Some(_) { harms(s, base) } else { [] }
     let books = ledgers(s, base, money, tally)
+    let (hits, causes): (Vec<Harm>, Vec<Cause>) = if hurt.hits is .Some(_) { harms(s, base, books) } else { ([], []) }
     for i in 0..s.people.len() { cast[i].name = title_of(cast[i].name) }
     let lead = lead_of(books)
     Film {
         version: s.version.clone(), seconds: end, actors: move cast, health: move vigor, shields: move shields,
-        aims: move aimed, flights: move shots, effects: if s.events.boons.is_empty() { [] } else { effects(s.events.boons, base) }, hits: move hits, causes: [Cause { key: "E", name: "Magic" }, Cause { key: "?", name: "Unknown" }, Cause { key: "T", name: "True" }, Cause { key: "A", name: "Physical" }], buildings: if without(refused, "objectives") && s.events.notes.is_empty() { [] } else { buildings(s.events.notes) }, wards: move stakes, events: events(kills, taken.objectives ?? []),
+        aims: move aimed, flights: move shots, effects: if s.events.boons.is_empty() { [] } else { effects(s.events.boons, base) }, hits: move hits, causes: move causes, buildings: if without(refused, "objectives") && s.events.notes.is_empty() { [] } else { buildings(s.events.notes) }, wards: move stakes, events: events(kills, taken.objectives ?? []),
         ledgers: move books, lead: move lead, recalls: move channels, refused: move refused,
     }
 }

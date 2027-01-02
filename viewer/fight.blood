@@ -277,7 +277,7 @@ fn breakdown(f: replay.Film, w: replay.Fight, at: f64, height: f32, mut v: ui.Vi
                             let cause = f.causes[p.cause]
                             v.row_at("part", k, ui.Box { gap: 7.0, h: .Fixed(16.0), align: .Center }) { mut v =>
                                 keycap(mut v, cause.key)
-                                v.text_box("name", brief(cause.name), .Fixed(CAUSE), .Hug, plain)
+                                v.text_box("name", if cause.key == "A" { "${cause.name}, ${p.hits} ${if p.hits == 1 { "hit" } else { "hits" }}" } else { brief(cause.name) }, .Fixed(CAUSE), .Hug, plain)
                                 let wide = FIGHT - 20.0 - CAUSE - 38.0 - 21.0
                                 v.canvas("bar", ui.Size { w: wide, h: 6.0 }) { mut c, _ => bar(p.amount, most, wide, mut c) }
                                 v.text_box("amount", grouped(p.amount.sum()), .Fixed(38.0), .Hug, right)

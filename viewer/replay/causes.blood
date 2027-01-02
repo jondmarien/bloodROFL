@@ -1,0 +1,215 @@
+namespace replay
+
+// What caused a hit: the spell, attack, item or rune behind the effect of the damage packet. Which names
+// are public, which were made up and fit, and how that was tested: docs/research/16.24-effects.md
+
+// The letter on the key. Spells come first and by their number.
+priv const LETTERS: [str; 10] = ["Q", "W", "E", "R", "P", "A", "S", "I", "Ru", "?"]
+priv const PASSIVE_KEY: u64 = 4
+priv const ATTACK_KEY: u64 = 5
+priv const SUMMONER_KEY: u64 = 6
+priv const ITEM_KEY: u64 = 7
+priv const RUNE_KEY: u64 = 8
+priv const UNKNOWN_KEY: u64 = 9
+
+// What the game puts behind the name of a spell for its missiles and attacks.
+priv const ENDINGS: [str; 10] = ["", "Missile", "Missile2", "MissileReturn", "Mis", "Return", "Attack", "Attack2", "Damage", "2"]
+
+// Names that do not follow from those of the spells. Each starts with its champion or its spell.
+priv struct More {
+    key: u64
+    names: str
+}
+
+priv const MORE: [More; 46] = [
+    More { key: 0, names: "AatroxQ3 AhriOrbofDeception ApheliosCalibrumQ ApheliosCrescendumQ ApheliosGravitumQ ApheliosInfernumQ" },
+    More { key: 0, names: "ApheliosSeverumQ BlindingDart EliseSpiderQCast GangplankQProceed GangplankQProceedCrit GnarBigQ" },
+    More { key: 0, names: "GnarBigQMissile GragasQToggle GravesQLineMis HeimerdingerQUlt JaxLeapStrike JhinQMisBounce KSanteQ3" },
+    More { key: 0, names: "KaisaQEvolved KaisaQLeftMissile1 KaisaQLeftMissile2 KaisaQLeftMissile3 KaisaQLeftMissile4" },
+    More { key: 0, names: "KaisaQLeftMissile5 KaisaQLeftMissile6 KaisaQRightMissile1 KaisaQRightMissile2 KaisaQRightMissile3" },
+    More { key: 0, names: "KaisaQRightMissile4 KaisaQRightMissile5 KaisaQRightMissile6 KarmaQMissileMantra KhazixQLong" },
+    More { key: 0, names: "LuluQMissileTwo MelQMissile1 MelQMissile10 MelQMissile3 MelQMissile4 MelQMissile5 MelQMissile6" },
+    More { key: 0, names: "MelQMissile7 MelQMissile8 MelQMissile9 NilahQWrapper PantheonQTap PoppyQSpell QiyanaQ_Grass QiyanaQ_Rock" },
+    More { key: 0, names: "QiyanaQ_Water RenataQRecast RengarQEmp RengarQEmpAttack SealFateMissile SeraphineQSecondaryMissile" },
+    More { key: 0, names: "ShyvanaDoubleAttack ShyvanaDoubleAttackDragon SkarnerVirulentSlash SyndraQUpgrade Takedown TaliyahQMisBig" },
+    More { key: 0, names: "ThreshQLeap UdyrQ2Activation UdyrQAttack1 VayneTumbleUltAttack ViegoQDoubleAttack ViegoQPassive" },
+    More { key: 0, names: "ViktorPowerTransfer ViktorQBuff YasuoQ1 YasuoQ2Wrapper YasuoQ3Mis YasuoQ3Wrapper YasuoQE1 YoneQ3" },
+    More { key: 0, names: "YoneQ3Missile YunaraQBounceCritMissile YunaraQBounceMissile YunaraQCrit YunaraQCrit2 YuumiQSpellPassive" },
+    More { key: 0, names: "ZaahenQ2Attack ZeriQPassive ZoeQRecast ZyraQPlant ZyraQPlantMissile" },
+    More { key: 1, names: "AhriFoxFire AhriWDamageMissile BardWDirectHeal BardWHealthPack BlueCardAttack CarpetBombMega" },
+    More { key: 1, names: "DrMundoWRecast EkkoWPassive EliseSpiderW GnarBigW GoldCardAttack HeimerdingerWUlt KSanteW_AllOut" },
+    More { key: 1, names: "KaisaWEvolved KaynAssW KhazixWLong KindredWolfBasicAttack KledWAttack1 KledWAttack3 KledWAttack4" },
+    More { key: 1, names: "MoveQuick NamiWEnemy NamiWMissileEnemy NeekoWPassive NunuWSnowballMissile NunuW_Recast" },
+    More { key: 1, names: "PantheonWEmpoweredAttack Pounce QuinnWEnhanced RedCardAttack RenektonExecute RenektonSuperExecute" },
+    More { key: 1, names: "RengarWEmp ShacoBoxSpell ShyvanaImmolateDragon ShyvanaImmolationAura SionWDetonate SyndraWCast" },
+    More { key: 1, names: "UdyrWAttack1 VarusWBasicAttack VarusWBasicAttack2 ViktorGravitonField VolleyRank2 VolleyRank3 VolleyRank4" },
+    More { key: 1, names: "VolleyRank5 YuumiWCast YuumiWEndWrapper ZiggsWToggle" },
+    More { key: 2, names: "AhriSeduce AkaliEb CamilleEDash2 EliseSpiderEDescent EliseSpiderEInitial FizzEBuffer FizzETwo" },
+    More { key: 2, names: "GarenECancel GnarBigE HeimerdingerEUlt JaxCounterStrike JaxEmpowerTwo KSanteEAllyDash KaisaEAttack3" },
+    More { key: 2, names: "KaisaEAttack4 KaisaEEvolved KaisaEPAttack KatarinaEDagger KhazixELong KindredEWolfMissile" },
+    More { key: 2, names: "LuxLightstrikeToggle NunuESnowballBurstFire NunuESnowballMissile PantheonEShieldSlam RakanECast" },
+    More { key: 2, names: "RakanECastXaya RakanERecast RenektonDice RengarEEmp RengarEEmpMis ShyvanaFireball ShyvanaFireballDragon2" },
+    More { key: 2, names: "SkarnerExoskeleton SkarnerFracture Swipe SyndraE5 ViktorDeathRay ViktorEAugMissile XinZhaoEBasicAttack" },
+    More { key: 2, names: "ZyraEPlant ZyraEPlantAttack ZyraEPlantAttack2" },
+    More { key: 3, names: "AhriTumble AkaliRb AkshanRCancel AnnieRController AnnieTibbersBasicAttack AnnieTibbersBasicAttack2" },
+    More { key: 3, names: "DravenRDoublecast EliseRSpider GravesChargeShotShot HallucinateGuide JaxRApexForm JaxRPassive" },
+    More { key: 3, names: "JaxRPassiveAttack JaxRelentlessAssault JaxRelentlessAssaultSpellPassive JhinRShot JhinRShotMis" },
+    More { key: 3, names: "JhinRShotMis4 KSanteREndEarly KaisaRSpellPassive KalistaRAllyDash KalistaRAllyDashCantCast1" },
+    More { key: 3, names: "KalistaRAllyDashCantCast2 KalistaRAllyDashCantCast3 LeblancRE LeblancREMissile LeblancRQ LeblancRW" },
+    More { key: 3, names: "LucianRDisable MaokaiRMisExtra MonkeyKingSpinToWinLeave NunuR_Recast OrnnRCharge OrnnRWave OrnnRWave2" },
+    More { key: 3, names: "PoppyRSpell PykeRSpellPassive QuinnRFinale RivenIzunaBlade RivenWindslashMissileCenter" },
+    More { key: 3, names: "RivenWindslashMissileLeft ShyvanaTransformCast SkarnerImpale SwainRSoulFlare TaliyahRBlowUp TalonRToggle" },
+    More { key: 3, names: "TeemoRCast UdyrRAttack1 UrgotRRecast ViktorChaosStorm ViktorChaosStormGuide YorickBigGhoulBasicAttack" },
+    More { key: 3, names: "YorickRSpellPassive ZyraRSplash" },
+    More { key: 4, names: "KalistaPassiveBuff KhazixPassiveEvoTracker KindredPassiveManager LeonaSunlightPassive" },
+    More { key: 4, names: "LuxIlluminationPassive NocturneUmbraBladesAttack NunuBloodBoilAttack1 SionPassiveSpeed" },
+    More { key: 4, names: "XinZhaoPassiveCritAttack YorickGhoulMeleeBasicAttack ZiggsPassiveBuff" },
+    More { key: 5, names: "AkaliBasicAttackPassive AkaliBasicAttackPassiveMelee BraumBasicAttackPassiveOverride EkkoBasicAttackP1" },
+    More { key: 5, names: "EkkoBasicAttackP2 EkkoBasicAttackP3 FiddleSticksBasicAttackMelee GnarBigBasicAttack GnarBigBasicAttack2" },
+    More { key: 5, names: "GravesBasicAttackSpread KledRiderBasicAttack KledRiderBasicAttack2 MelBasicAttackEnhanced" },
+    More { key: 5, names: "SionBasicAttackPassive SionBasicAttackTower2 VayneUltAttack" },
+]
+
+// Hashes without a name, or whose name says nothing to a player. Runes here were told by their owners.
+priv struct Told {
+    hash: u32
+    key: u64
+    name: str
+}
+
+priv const TOLD: [Told; 19] = [
+    Told { hash: 0x6364f24, key: 6, name: "Ignite" }, Told { hash: 0x190f1f9, key: 6, name: "Smite" }, Told { hash: 0x299b182, key: 6, name: "Smite" },
+    Told { hash: 0xc850825, key: 6, name: "Smite" }, Told { hash: 0x97f2c54, key: 6, name: "Snowball" }, Told { hash: 0x3bbb755, key: 6, name: "Snowball" },
+    Told { hash: 0xdf892, key: 8, name: "Summon Aery" }, Told { hash: 0x3a5dc23, key: 8, name: "Arcane Comet" }, Told { hash: 0xc2cfd53, key: 8, name: "Arcane Comet" },
+    Told { hash: 0x7c34f11, key: 8, name: "Lethal Tempo" }, Told { hash: 0x7c34f12, key: 8, name: "Lethal Tempo" }, Told { hash: 0xbc6ec11, key: 8, name: "Lethal Tempo" },
+    Told { hash: 0xbc6ec12, key: 8, name: "Lethal Tempo" }, Told { hash: 0x43308e5, key: 7, name: "Luden's Echo" }, Told { hash: 0x43cd8b5, key: 7, name: "Hextech Rocketbelt" },
+    Told { hash: 0x879d445, key: 7, name: "Hextech Rocketbelt" }, Told { hash: 0x77949a5, key: 7, name: "Stridebreaker" }, Told { hash: 0xd79d365, key: 7, name: "Tiamat" },
+    Told { hash: 0xe794905, key: 7, name: "Profane Hydra" },
+]
+
+// Two effects of 32 bits that many champions share.
+priv const ITEMS_SHARE: u32 = 0x6a4229fc
+priv const RUNES_SHARE: u32 = 0xf86f3d33
+
+// The ELF hash of a name in lower case, as the game stores it.
+pub fn name_hash(name: str) -> u32 {
+    let h: u64 = 0
+    for i in 0..name.len() {
+        h = h * 16 + std.text.ascii_lower(name.byte(i)).to_u64()
+        h = (h ^ ((h & 0xf0000000) >> 24)) & 0x0fffffff
+    }
+    h.to_u32()
+}
+
+// `owner` is the slot of the champion whose spell it is, 10 if that does not matter.
+@derive(Copy)
+priv struct Script {
+    key: u64
+    owner: u64
+}
+
+priv fn note(mut book: Map<u32, Script>, name: str, key: u64, owner: u64) {
+    let h = name_hash(name)
+    if book.lookup(h) is .None { book.insert(h, Script { key, owner }) }
+}
+
+// Every script name of ten champions that is known or likely. Public names go before what is only likely.
+// All ten are in one book, because some champions take the spells of others.
+priv fn book_of(champions: Vec<str>) -> Map<u32, Script> {
+    let book: Map<u32, Script> = Map.new()
+    for i in 0..champions.len() {
+        let .Some(k) = kit_of(champions[i]) else { continue }
+        let key: u64 = 0
+        for name in KITS[k].scripts.split(" ") {
+            note(mut book, name, key, i)
+            key += 1
+        }
+    }
+    for m in MORE { for name in m.names.split(" ") { note(mut book, name, m.key, 10) } }
+    for i in 0..champions.len() {
+        let c = champions[i]
+        for n in 1u64..7 {
+            let number = if n == 1 { "" } else { "$n" }
+            note(mut book, "${c}BasicAttack$number", ATTACK_KEY, i)
+            if n < 5 { note(mut book, "${c}CritAttack$number", ATTACK_KEY, i) }
+        }
+    }
+    for i in 0..champions.len() {
+        let c = champions[i]
+        for ending in ENDINGS {
+            if kit_of(c) is .Some(k) {
+                let key: u64 = 0
+                for name in KITS[k].scripts.split(" ") {
+                    note(mut book, "$name$ending", key, i)
+                    key += 1
+                }
+            }
+            for key in 0u64..4 { note(mut book, "$c${LETTERS[key]}$ending", key, i) }
+            note(mut book, "${c}Passive$ending", PASSIVE_KEY, i)
+            note(mut book, "${c}P$ending", PASSIVE_KEY, i)
+        }
+    }
+    move book
+}
+
+priv fn spell_name(champion: str, key: u64) -> str {
+    let .Some(k) = kit_of(champion) else { return LETTERS[key].clone() }
+    match key {
+        0 => KITS[k].q.clone(),
+        1 => KITS[k].w.clone(),
+        2 => KITS[k].e.clone(),
+        3 => KITS[k].r.clone(),
+        _ => KITS[k].passive.clone(),
+    }
+}
+
+priv fn has(all: Vec<u64>, one: u64) -> bool {
+    for a in all { if a == one { return true } }
+    false
+}
+
+priv fn item_cause(h: Hit, items: Vec<u64>) -> str {
+    let magic = h.kind == 20
+    if h.effect == 0 {
+        if magic && h.detail == 0x3c { return "Blackfire Torch" }
+        if magic && h.detail == 256 && has(items, 6653) { return "Liandry's Torment" }
+    } else if magic && h.detail == 0x69 {
+        // All of these deal it, so it is told by what the champion carries.
+        for o in [(3118u64, "Malignance"), (3068, "Sunfire Aegis"), (6664, "Hollow Radiance"), (6660, "Bami's Cinder")] { if has(items, o.0) { return o.1.clone() } }
+    }
+    "Items"
+}
+
+priv fn rune_cause(h: Hit, runes: Vec<u64>) -> str {
+    if h.kind == 20 && h.detail == 0x69 { return "Scorch" }
+    if h.kind == 20 && h.detail == 0x3c { return "Deathfire Touch" }
+    if h.kind == 22 && h.detail == 256 {
+        let cheap = has(runes, 8126)
+        if cheap != has(runes, 8143) { return if cheap { "Cheap Shot" } else { "Sudden Impact" } }
+    }
+    "Runes"
+}
+
+// The key and the name of what a champion hit with. `items` is what it carried then and `runes` what it chose.
+priv fn cause_of(book: Map<u32, Script>, champions: Vec<str>, by: u64, h: Hit, items: Vec<u64>, runes: Vec<u64>) -> (u64, str) {
+    if h.effect == ITEMS_SHARE && h.kind == 22 && h.detail == 4 { return (UNKNOWN_KEY, "A buff of the team") }
+    if h.effect == 0 || h.effect == ITEMS_SHARE { return (ITEM_KEY, item_cause(h, items)) }
+    if h.effect == RUNES_SHARE { return (RUNE_KEY, rune_cause(h, runes)) }
+    for t in TOLD { if t.hash == h.effect { return (t.key, t.name.clone()) } }
+    let .Some(s) = book.lookup(h.effect) else { return (UNKNOWN_KEY, "Unknown") }
+    if s.key == ATTACK_KEY { return (ATTACK_KEY, "Attacks") }
+    (s.key, spell_name(champions[if s.owner < 10 { s.owner } else { by }], s.key))
+}
+
+// The runes of each player, by the numbers of Data Dragon. Empty if the scoreboard does not say.
+priv fn runes_of(stats: str) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let all = entries(stats) catch { _ => return [] }
+    for fields in all {
+        let m = Metadata { duration: 0, chunks: 0, keyframes: 0, count: 1, fields: fields.clone() }
+        let own: Vec<u64> = []
+        for i in 0u64..6 { own.push(number(m, "PERK$i") catch { _ => 0 }) }
+        out.push(move own)
+    }
+    move out
+}
