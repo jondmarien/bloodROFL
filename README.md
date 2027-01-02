@@ -6,7 +6,7 @@
 
 Two small Windows programs: one turns `.rofl` files into scoreboards, timelines and tidy filenames, the other plays them on a map. No game client, no network, no Python or Rust at run time.
 
-[![Release v0.7.0](https://img.shields.io/badge/release-v0.7.0-8b5cf6)](https://github.com/jondmarien/bloodROFL/releases/tag/v0.7.0)
+[![Release v0.8.0](https://img.shields.io/badge/release-v0.8.0-8b5cf6)](https://github.com/jondmarien/bloodROFL/releases/tag/v0.8.0)
 [![Blood 0.0.28](https://img.shields.io/badge/lang-Blood_0.0.28-b91c1c)](https://github.com/anomalyco/blood)
 [![Windows x64](https://img.shields.io/badge/runs_on-Windows_x64-0078d4)](#-quick-start)
 [![Zstandard 1.5.7](https://img.shields.io/badge/zstd-1.5.7-4a5568)](THIRD-PARTY-NOTICES.md)
@@ -27,12 +27,13 @@ League saves a replay of every match you download, but Riot does not document th
 - 📊 **Scoreboards.** KDA, gold, CS, damage, vision, items and objectives for one player.
 - 📁 **Whole folders.** Up to 64 replays as JSON or CSV, with wins, losses and KDA totals in the JSON.
 - 🏷️ **Readable filenames.** `QA-1.rofl` becomes `QA-1_Ahri_Win_9k3d11a.rofl`, with a dry run first and no overwriting.
-- ⚔️ **Kills and score.** Every death with killer, assists and respawn, and the running KDA. This and the next four are for patch 16.24.
+- ⚔️ **Kills and score.** Every death with killer, assists and respawn, and the running KDA. This and the next five are for patch 16.24.
 - 🏰 **Objectives.** Dragons, barons, heralds, grubs, turrets, inhibitors and the nexus, with who took them.
 - 💥 **Fights.** Every hit on a champion, their health at each change, and the spells they cast.
+- ✨ **Buffs and missiles.** Every buff and crowd control on a champion with its source and length, and every missile with its path, speed and target.
 - 💰 **Economy.** Levels, gold and CS per minute, and every item bought, sold or swapped.
 - 🗺️ **Map.** Champion positions, enemy vision, wards, pings, recalls, minion waves and jungle monsters.
-- 🎬 **Match viewer.** Plays a 16.24 replay on a drawn map, with missiles, crowd control and the gold lead. Click a kill to see how it happened. [How to use it](#-match-viewer).
+- 🎬 **Match viewer.** Plays a 16.24 replay on a drawn map, with missiles, buffs, crowd control and the gold lead. Click a kill to see which spells, items and runes did it. [How to use it](#-match-viewer).
 - 🔍 **Integrity check.** Walks every record, compressed frame and block of 13 exact game builds.
 - 🔒 **Private by default.** Output leaves out player names, account IDs and full filenames. Only the match ID is kept.
 
@@ -119,7 +120,7 @@ A `null` means that the field does not apply, that no champion is named, or that
 
 ![The match viewer 12:47 into a match, close up on a fight. Lux is rooted for 1.6 seconds while a missile of Kai'Sa flies in. Beside the map are both teams with their scores and tags such as Ghost and Ignited, the list of kills and objectives, and what killed Lux: health falling over seven seconds, and the damage of every spell, attack, item and rune of Kai'Sa, Ryze and Milio. Below is the gold graph.](docs/images/match-viewer.png)
 
-`rofl-viewer.exe` plays a 16.24 replay on a drawn map, without the game and without its art: champions with names, health and shields, minion waves, monsters, buildings and wards. Missiles fly to where they really ended, a line shows where other spells were aimed, and a ring fills up while a champion recalls. Beside the map are both teams with level, score, CS, and tags such as `Stunned`, `Baron` or `Ignited`, the items of the champion you click, a list of every kill and objective that you can click to jump there, and a graph of the gold lead.
+`rofl-viewer.exe` plays a 16.24 replay on a drawn map, without the game and without its art: champions with names, health and shields, minion waves, monsters, buildings and wards. Missiles speed up, slow down and follow their target as the replay says, a line shows where other spells were aimed, and a ring fills up while a champion recalls. Beside the map are both teams with level, score, CS, and tags such as `Stunned`, `Baron` or `Ignited`, the items and buffs of the champion you click, a list of every kill and objective that you can click to jump there, and a graph of the gold lead.
 
 **Click a kill and the map zooms in on the fight.** A panel shows how the health of the victim went, which spells, attacks, items and runes of every attacker did how much damage, and how long each of them stunned, rooted or slowed it. Below stands what the victim dealt back.
 
@@ -143,16 +144,16 @@ It is in the [release ZIP](#download) since v0.7.0. To open a replay, do one of 
 | See how somebody died | Click the kill. The map zooms in, and the fight stands below the list. **Close** ends it |
 | See the whole map during a fight | Click **Whole map** on the map |
 | Get a bigger map | Click **Teams**, **Events** or **Gold** at the bottom right, or press T, E or G, to make them small. **Hide lists**, or H, takes teams and events away |
-| See the items and gold of a champion | Click it in the team list |
+| See the items, gold and buffs of a champion | Click it in the team list |
 | Open another replay | Ctrl+O |
 
-Make the window large: the list needs a width of 1,150 and the graph a height of 700. It needs Windows 10 or later with Direct3D 12, and shows 16.24 replays of the normal game mode only. For any other file it says why it cannot show it. The [guide](docs/BLOOD-USAGE.md#match-viewer) explains what you see, and how to build the viewer yourself.
+Make the window large: the list needs a width of 1,150, or 794 if teams and events are small, and the graph a height of 700. It needs Windows 10 or later with Direct3D 12, and shows 16.24 replays of the normal game mode only. For any other file it says why it cannot show it. The [guide](docs/BLOOD-USAGE.md#match-viewer) explains what you see, and how to build the viewer yourself.
 
 ## 🚀 Quick start
 
 ### Download
 
-1. Get `rofl-blood-windows-x64.zip` from the [v0.7.0 release](https://github.com/jondmarien/bloodROFL/releases/tag/v0.7.0) and extract it. It has `rofl.exe` for the commands and `rofl-viewer.exe`, the [match viewer](#-match-viewer).
+1. Get `rofl-blood-windows-x64.zip` from the [v0.8.0 release](https://github.com/jondmarien/bloodROFL/releases/tag/v0.8.0) and extract it. It has `rofl.exe` for the commands and `rofl-viewer.exe`, the [match viewer](#-match-viewer).
 2. Compare both programs with the included `SHA256SUMS.txt`:
 
 ```powershell
@@ -191,7 +192,7 @@ Player names are case-sensitive. Only `summary`, `batch` and `rename` need the f
 | Any other ROFL2 build | Work if the metadata is valid, `inspect` reports `unverified` | Reports `unverified` and walks nothing |
 | Older containers, such as 13.10 and 13.11 | ❌ Refused | ❌ Refused |
 
-The timelines work on 16.24.845.1217 and 16.24.846.9498 and report `unverified` for everything else. `objectives`, `units`, `pings` and `recalls` know the ids of one kind of game only, and report `unverified` for a replay with other champion ids. A nearby patch is never assumed to work. See the [exact build list](docs/BLOOD-USAGE.md#check-transport).
+The timelines work on 16.24.845.1217 and 16.24.846.9498 and report `unverified` for everything else. `objectives`, `units`, `pings`, `recalls` and `missiles` know the ids of one kind of game only, and report `unverified` for a replay with other champion ids. A nearby patch is never assumed to work. See the [exact build list](docs/BLOOD-USAGE.md#check-transport).
 
 ## 🔭 How it works
 
@@ -208,7 +209,7 @@ flowchart LR
     REC --> ZSTD["Inflate<br/>Zstandard"]
     ZSTD --> BLK["Walk blocks<br/>lengths and clocks"]
     BLK --> CHECK["🔍 transport"]
-    BLK --> DIE["⚔️ kills · 🏰 objectives · 💥 fights<br/>💰 economy · 🗺️ map<br/>16.24 only"]
+    BLK --> DIE["⚔️ kills · 🏰 objectives · 💥 fights<br/>✨ buffs · missiles · 💰 economy · 🗺️ map<br/>16.24 only"]
     BLK -. "not decoded" .-> EVT["All other packets"]
 ```
 
@@ -230,6 +231,8 @@ Each timeline checks itself against other parts of the same file before it print
 | `wards` | Wards and control wards per player | 1,232 wards, all equal |
 | `pings` | Counters stored about once a minute | 24,300 of 24,300 |
 | `recalls` | Finished 8 or 4 seconds after the start | 589 of 590 |
+| `buffs` | A removal names the buff that its slot holds | 117,384 of 117,384 |
+| `missiles` | Place of spell missiles against the snapshots, median error | 0.5 map units |
 
 The [studies](#-docs) have the full evidence and the open points.
 
@@ -237,7 +240,7 @@ The [format research](docs/research/legacy-builds.md) and [16.24 notes](docs/res
 
 ## ⚡ Speed
 
-Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.7.0, and [every release is timed again](docs/benchmarks/releases.md):
+Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-12700K. These figures are for v0.7.0. Later releases are [timed against the one before](docs/benchmarks/releases.md), without Rust:
 
 | Workload | Rust median | Blood median | Rust ÷ Blood | p95, Rust / Blood |
 |---|---:|---:|---:|---:|
@@ -247,15 +250,17 @@ Blood and Rust programs doing the same work, on one Windows 11 PC with an i7-127
 | Transport, batch A | 445.87 ms | 340.33 ms | **1.31×** | 494.77 / 363.20 ms |
 | Transport, batch B | 474.89 ms | 356.89 ms | **1.33×** | 548.89 / 389.62 ms |
 
-Sessions vary, and one scoreboard was close to a tie in this one, with a slower p95 for Blood. When all programs take turns, Blood leads by 6 to 10% on one scoreboard and by 35 to 45% on seven, and no release is slower than the one before beyond the noise. A timeline takes about 84 to 116 ms on a 16.24 replay, all 14 together 156 ms and `paths` 197 ms, with no Rust counterpart to compare.
+Sessions vary, and one scoreboard was close to a tie in this one, with a slower p95 for Blood. When all programs take turns, Blood leads by 6 to 10% on one scoreboard and by 35 to 45% on seven, and no release up to v0.7.0 is slower than the one before beyond the noise.
+
+**v0.8.0 against v0.7.0:** every command is within about 3%, except `all`. It takes 23% longer, because it has two more timelines. A timeline takes about 90 to 126 ms on a 16.24 replay, `missiles` 169 ms, all 16 together 214 ms and `paths` 219 ms, with no Rust counterpart to compare.
 
 Every output was checked for correctness and no sample was dropped. This session had no stalls. Earlier ones had unexplained ones of up to 4.7 seconds for Blood and 2.6 for Rust. The Rust side is a comparator written for this test, not the `rofl-x` command, and part of the transport gap comes from how each side calls Zstandard. These numbers compare two programs, not two languages.
 
 ## 🚧 Limits
 
-- **One patch.** The 15 timelines read 16.24 only, and rest on ten replays. Other builds need the same study first.
+- **One patch.** The 17 timelines read 16.24 only, and rest on ten replays. Other builds need the same study first.
 - **Not everything is known.** `casts` misses about 3% of the casts that the scoreboard counts, and says how many per player. `pings` has a place for 1,583 of 2,183 pings. `items` can be `null` for a player whose inventory does not add up. Health is given for champions only.
-- **Most packets are not decoded.** The [survey](docs/research/16.24-packets.md) lists all 283 types with what is proved, likely or unknown. Attack animations and skill points are among the open ones. Buffs are read, but about half of them have no readable name.
+- **Most packets are not decoded.** The [survey](docs/research/16.24-packets.md) lists all 283 types with what is proved, likely or unknown. Attack animations and skill points are among the open ones. Buffs are read, but about one in five has no known name, and about 2% of the damage between champions has no known source.
 - **Structure, not content.** These replays carry no checksum, so changed payload bytes can go unnoticed.
 - **Long 16.24 games.** `transport` and the timelines refuse them from about 67 minutes of play. The clock rule was only studied in shorter games.
 - **Windows x64 only,** and the released programs are unsigned.

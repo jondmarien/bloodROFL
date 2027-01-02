@@ -388,7 +388,7 @@ its command gives, and the others are still there. The exit code is then 0, so c
 `errors` is empty. If the deaths are refused, all others would be too, and the command fails
 with exit 1 and no output. For a build that is not supported every timeline is `unverified`.
 
-It reads the replay once for all of them, so it takes little longer than a single timeline.
+It reads the replay once for all of them, so it takes only about twice as long as a single timeline.
 Only if a block stops that reading, it reads again for each timeline, which takes one to two
 seconds.
 
